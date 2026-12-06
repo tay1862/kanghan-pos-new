@@ -404,6 +404,7 @@ try {
   };
   let lost=false;
   let kioskPosts=0;
+  let orderPosts=0;
   const mobileFetch=async (url,options)=>{
     const target=new URL(url);
     assert.equal(target.origin,shellOrigin);
@@ -415,6 +416,10 @@ try {
     if(target.pathname==='/api/v1/tickets' && options.method==='POST'){
       kioskPosts++;
       if(!lost){assert.ok(res.ok);lost=true;throw new Error('Synthetic loss after D1 committed');}
+    }
+    if(/^\/api\/v1\/tickets\/[^/]+\/orders$/.test(target.pathname) && options.method==='POST'){
+      orderPosts++;
+      if(orderPosts===1){assert.ok(res.ok);throw new Error('Synthetic loss after D1 committed order');}
     }
     return res;
   };
@@ -450,6 +455,33 @@ try {
     assert.equal(await recoveredQueue.read(scope),null);
     assert.equal((await db.prepare('SELECT count(*) n FROM tickets WHERE id=?').bind(request.body.clientTicketId).first()).n,1);
     console.log('PASS: mobile transport + persistent SQLite slot recover a lost ticket response from real D1, no second POST');
+    const catalog=await relaunched.read('/products','GET',{loc:scope.locationId,userId:scope.userId});
+    const product=catalog.products.find(x=>x.available===1&&(x.id==='qa-fish'||x.id==='fried-rice'))??catalog.products.find(x=>x.available===1);
+    assert.ok(product);
+    const ticket=recovered.data.id;
+    const draft=[{product,quantity:1,note:'ບໍ່ເຜັດ'}];
+    await recoveredQueue.writeDraft(scope,ticket,draft);
+    const order=command(`/tickets/${ticket}/orders`,scope,randomUUID(),{
+      catalogVersion:catalog.catalogVersion,items:[{productId:product.id,quantity:1,note:draft[0].note}],
+    });
+    assert.equal(await recoveredQueue.prepare(order),true);
+    assert.deepEqual(await runCommand(relaunched,scope,order,'submit'),{state:'uncertain'});
+    sqlite.close();
+    sqlite=new DatabaseSync(diskPath);
+    const restored=await bridge();
+    assert.deepEqual(await restored.readDraft(scope,ticket),draft);
+    const savedOrder=await restored.read(scope);
+    assert.deepEqual(savedOrder,order);
+    const finished=await runCommand(relaunched,scope,savedOrder,'recover');
+    assert.equal(finished.state,'committed');
+    await restored.confirmCommitted(savedOrder);
+    assert.deepEqual(await restored.readDraft(scope,ticket),[]);
+    assert.equal(await restored.read(scope),null);
+    const after=await relaunched.read(`/tickets/${ticket}`,'GET',{loc:scope.locationId,userId:scope.userId});
+    assert.equal(after.portions.length,1);
+    assert.equal(orderPosts,1);
+    console.log('PASS: dropped order ACK; SQLite draft and command reopen, receipt clears both, one POST and one portion');
+
   }finally{
     sqlite.close();
     await rm(localDir,{recursive:true,force:true});

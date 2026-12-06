@@ -45,7 +45,8 @@ export function useCommand(api:Client,open:QueueFactory,userId:string,locationId
       attempted=true;
       const out=await runCommand(api,scope,entry,retry?'recover':'submit');
       if(out.state==='committed'||out.state==='blocked'){
-        await queue.confirm(entry);
+        if(out.state==='committed')await queue.confirmCommitted(entry);
+        else await queue.confirm(entry);
         setJob(null);
       }
       setResult(out);

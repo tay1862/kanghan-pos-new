@@ -1,3 +1,4 @@
+import { localSchema,localStorage } from './local';
 import { command } from './command';
 import type { Command,Scope } from './command';
 
@@ -20,7 +21,9 @@ export async function openQueue(sql:QueueSql,apiOrigin:string){
     PRIMARY KEY(api_origin,user_id,location_id)
   )`);
   const args=(scope:Scope)=>[apiOrigin,scope.userId,scope.locationId];
+  await sql.execAsync(localSchema);
   return {
+    ...localStorage(sql,args),
     async readCursor(scope:Scope){
       const row=await sql.getFirstAsync<{cursor:number}>(`SELECT cursor FROM local_sync_v1
         WHERE api_origin=? AND user_id=? AND location_id=?`,...args(scope));

@@ -1,12 +1,14 @@
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import { useCallback,useEffect,useState } from 'react';
+import { useCallback,useEffect,useRef,useState } from 'react';
 import { ActivityIndicator,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useColorScheme } from 'react-native';
 import { apiOrigin,createClient,Failure } from './api';
 import type { Catalog,Client,Detail,Identity,Ticket,Unit } from './api';
 import { nativeQueue } from './native-queue';
 import { useCommand } from './use-command';
 import { useLocationUpdates } from './sync';
+import type { DraftLine } from './local';
+import type { Outcome,Scope } from './command';
 
 export type Language='lo'|'th'|'en';
 const labels={
@@ -32,9 +34,9 @@ const operations={
     recovery:'Outcome unknown. Check the existing command before sending another.',recover:'Check existing command',committed:'Saved',conflict:'Data changed. Refresh and review.',closed:'The business day is not open',request:'Request bill',move:'Move table',addOrder:'Add order',send:'Send to production',note:'Note',plus:'Add',minus:'Remove',total:'Subtotal before discount and tax',sold:'Sold out',review:'Review order',updated:'Price or availability changed. Refresh and review.'},
 };
 const extra={
-  lo:{search:'ຄົ້ນຫາ',merge:'ລວມບິນ',mergeInto:'ເລືອກບິນປາຍທາງ',confirmMerge:'ຢືນຢັນລວມບິນ',void:'ຍົກເລີກສ່ວນນີ້',reason:'ເຫດຜົນ',confirmVoid:'ຢືນຢັນຍົກເລີກ',pick:'ເລືອກ',active:'ກຳລັງເຮັດ',history:'ຍົກເລີກແລ້ວ',sent:'ສົ່ງຄົວເວລາ',sync:'ມີຂໍ້ມູນໃໝ່. ກົດໂຫຼດໃໝ່ເມື່ອພ້ອມ.',availability:'ເມນູໝົດ',reopen:'ເປີດຂາຍ',close:'ໝາຍວ່າໝົດ',cartReset:'ເມນູປ່ຽນ. ໄດ້ລຶບກະຕ່າຮ່າງ ກະລຸນາເລືອກໃໝ່.'},
-  th:{search:'ค้นหา',merge:'รวมบิล',mergeInto:'เลือกบิลปลายทาง',confirmMerge:'ยืนยันรวมบิล',void:'ยกเลิกจานนี้',reason:'เหตุผล',confirmVoid:'ยืนยันยกเลิก',pick:'เลือก',active:'กำลังทำ',history:'ยกเลิกแล้ว',sent:'ส่งครัวเมื่อ',sync:'มีข้อมูลใหม่ โหลดใหม่เมื่อพร้อม',availability:'เมนูหมด',reopen:'เปิดขาย',close:'ทำเครื่องหมายว่าหมด',cartReset:'เมนูเปลี่ยนแล้ว ล้างตะกร้าร่างแล้ว กรุณาเลือกใหม่'},
-  en:{search:'Search',merge:'Merge tickets',mergeInto:'Choose the destination ticket',confirmMerge:'Confirm merge',void:'Void this portion',reason:'Reason',confirmVoid:'Confirm void',pick:'Select',active:'In progress',history:'Cancelled',sent:'Sent to production at',sync:'New updates. Refresh when ready.',availability:'Menu availability',reopen:'Make available',close:'Mark sold out',cartReset:'The menu changed. The draft cart was cleared; choose items again.'},
+  lo:{search:'ຄົ້ນຫາ',merge:'ລວມບິນ',mergeInto:'ເລືອກບິນປາຍທາງ',confirmMerge:'ຢືນຢັນລວມບິນ',void:'ຍົກເລີກສ່ວນນີ້',reason:'ເຫດຜົນ',confirmVoid:'ຢືນຢັນຍົກເລີກ',pick:'ເລືອກ',active:'ກຳລັງເຮັດ',history:'ຍົກເລີກແລ້ວ',sent:'ສົ່ງຄົວເວລາ',sync:'ມີຂໍ້ມູນໃໝ່. ກົດໂຫຼດໃໝ່ເມື່ອພ້ອມ.',availability:'ເມນູໝົດ',reopen:'ເປີດຂາຍ',close:'ໝາຍວ່າໝົດ'},
+  th:{search:'ค้นหา',merge:'รวมบิล',mergeInto:'เลือกบิลปลายทาง',confirmMerge:'ยืนยันรวมบิล',void:'ยกเลิกจานนี้',reason:'เหตุผล',confirmVoid:'ยืนยันยกเลิก',pick:'เลือก',active:'กำลังทำ',history:'ยกเลิกแล้ว',sent:'ส่งครัวเมื่อ',sync:'มีข้อมูลใหม่ โหลดใหม่เมื่อพร้อม',availability:'เมนูหมด',reopen:'เปิดขาย',close:'ทำเครื่องหมายว่าหมด'},
+  en:{search:'Search',merge:'Merge tickets',mergeInto:'Choose the destination ticket',confirmMerge:'Confirm merge',void:'Void this portion',reason:'Reason',confirmVoid:'Confirm void',pick:'Select',active:'In progress',history:'Cancelled',sent:'Sent to production at',sync:'New updates. Refresh when ready.',availability:'Menu availability',reopen:'Make available',close:'Mark sold out'},
 };
 const appOrigin=apiOrigin(process.env.EXPO_PUBLIC_KANGHAN_API_ORIGIN);
 const client=appOrigin?createClient(appOrigin,SecureStore):null;
@@ -57,6 +59,27 @@ type Pane='tickets'|'catalog'|'production';
 type AvailabilityProduct={id:string;name:string;available:number};
 type Page={kind:'availability';value:{catalogVersion:number;products:AvailabilityProduct[];nextCursor:string|null}}|{kind:'tickets';rows:Ticket[];next:number|null}|{kind:'catalog';rows:Catalog['products'];next:string|null}|
   {kind:'production';rows:Unit[];next:string|null}|{kind:'detail';value:Detail};
+type Local=ReturnType<typeof nativeQueue>;
+type Submit=(route:string,body:Record<string,unknown>)=>Promise<Outcome<unknown>|undefined>;
+const localLabels={
+  lo:{stale:'ອອບລາຍ: ຂໍ້ມູນທີ່ເຄີຍໂຫຼດ',draft:'ອໍເດີຮ່າງ · ຍັງບໍ່ສົ່ງ',verify:'ໂຫຼດເມນູລ່າສຸດ ແລ້ວກວດລາຄາແລະລາຍການກ່ອນສົ່ງ',unsaved:'ຍັງບັນທຶກຮ່າງບໍ່ໄດ້',save:'ບັນທຶກຮ່າງຄືນ'},
+  th:{stale:'ออฟไลน์: ข้อมูลจากการโหลดครั้งก่อน',draft:'ออเดอร์ร่าง · ยังไม่ส่ง',verify:'โหลดเมนูล่าสุดแล้วตรวจราคาและรายการก่อนส่ง',unsaved:'ยังบันทึกร่างไม่ได้',save:'บันทึกร่างอีกครั้ง'},
+  en:{stale:'Offline: previously downloaded data',draft:'Draft order · not sent',verify:'Reload the menu and review current prices and items before sending',unsaved:'Draft could not be saved',save:'Retry saving draft'},
+};
+type CacheResult<T>={value:T;savedAt?:number};
+async function cachedRead<T>(open:Local,scope:Scope,key:string,read:()=>Promise<T>):Promise<CacheResult<T>>{
+  let value:T;
+  try{value=await read();}
+  catch(err){
+    if(!(err instanceof Failure)||err.code!=='NETWORK')throw err;
+    const cached=await open().then(db=>db.readCache<T>(scope,key)).catch(()=>undefined);
+    if(!cached)throw err;
+    return cached;
+  }
+  // A cache write failure must not turn a successful server read into an offline result.
+  await open().then(db=>db.writeCache(scope,key,value)).catch(()=>{});
+  return {value};
+}
 type Layout={ink:string;panel:string;brand:string};
 function Action({title,press,style,disabled=false,selected=false}:{title:string;press:()=>void;style:Layout;disabled?:boolean;selected?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityState={{disabled,selected}} disabled={disabled} onPress={press}
@@ -104,8 +127,8 @@ export function SessionScreen({locale,setLocale}:{locale:Language;setLocale:(x:L
   }
   async function signOut(){
     if(!client||busy)return;
-    setBusy(true);
-    try{setNotice(!await client.logout());setMe(null);setError(undefined);}
+    setBusy(true);setMe(null);
+    try{setNotice(!await client.logout());setError(undefined);}
     catch(e){setError(e);}
     finally{setBusy(false);}
   }
@@ -186,6 +209,7 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     if(out?.state==='committed'){setPosition('');setDuplicatePosition(undefined);setGeneration(n=>n+1);}
     if(out?.state==='blocked' && out.code==='DUPLICATE_POSITION' && typeof body?.position==='string') setDuplicatePosition(body.position);
     if(out?.state==='quarantined' && out.code==='UNAUTHENTICATED')onExpired();
+    return out;
   };
   const canMutate=tx.loaded&&!tx.busy&&!tx.job;
   const code=tx.result?.state==='blocked'?tx.result.code:undefined;
@@ -209,7 +233,7 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     {message && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>{message}</Text>}
     {tx.job && <Action title={o.recover} style={style} disabled={!tx.loaded||tx.busy} press={()=>void submit()}/>}
     {(pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
-      locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge}/>}
+      locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge} open={queue} userId={userId}/>}
     </View>
   </View>;
 }
@@ -239,7 +263,7 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
     }).catch(e=>{
       if(!active)return;
       setPage(undefined);setError(e);
-      if(e instanceof Failure&&e.code==='UNAUTHENTICATED')onExpired();
+      if(e instanceof Failure&&['UNAUTHENTICATED','FORBIDDEN'].includes(e.code))onExpired();
     }).finally(()=>{if(active)setPending(false);});
     return ()=>{active=false;};
   },[api,userId,loc,before,manual,revision,onExpired]);
@@ -250,7 +274,7 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
       refresh(n=>n+1);
     }catch(e){
       setError(e);
-      if(e instanceof Failure&&e.code==='UNAUTHENTICATED')onExpired();
+      if(e instanceof Failure&&['UNAUTHENTICATED','FORBIDDEN'].includes(e.code))onExpired();
       if(e instanceof Failure&&['FORBIDDEN','NOT_FOUND','SCOPE_CHANGED'].includes(e.code))setPage(undefined);
     }finally{setMarking(undefined);}
   }
@@ -271,13 +295,15 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
     </>}
   </View>;
 }
-function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,submit,onRefresh}:{
+function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId}:{
   api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void;
-  canMutate:boolean;position:string;onRefresh:()=>void;submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
+  canMutate:boolean;position:string;onRefresh:()=>void;submit:Submit;open:Local;userId:string;
 }){
   const t=labels[locale],o=operations[locale],e=extra[locale];
   const [ticket,setTicket]=useState<string>();
   const [state,stage]=useState<Page>();
+  const [savedAt,setSavedAt]=useState<number>();
+  const canMutate=allowMutation&&savedAt===undefined;
   const [error,setError]=useState<unknown>();
   const [pending,setPending]=useState(true);
   const [reload,refresh]=useState(0);
@@ -294,14 +320,14 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,
   useEffect(()=>{
     let active=true;
     const load=async():Promise<Page>=>{
-      if(ticket) return {kind:'detail',value:await api.read<Detail>(`/tickets/${ticket}`,'GET',{loc})};
+      if(ticket) return {kind:'detail',value:await api.read<Detail>(`/tickets/${ticket}`,'GET',{loc,userId})};
       const query={after:cursor??undefined,search:search||undefined,limit:24};
       if(pane==='tickets'){
-        const page=await api.read<{tickets:Ticket[];nextCursor:number|null}>('/tickets','GET',{loc,query});
+        const page=await api.read<{tickets:Ticket[];nextCursor:number|null}>('/tickets','GET',{loc,userId,query});
         return {kind:'tickets',rows:page.tickets,next:page.nextCursor};
       }
       if(pane==='catalog'){
-        const page=await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{loc,query});
+        const page=await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{loc,userId,query});
         return {kind:'catalog',rows:page.products,next:page.nextCursor};
       }
       if(filter==='AVAILABILITY') return {kind:'availability',value:await api.read<{
@@ -310,13 +336,14 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,
       const page=await api.read<{units:Unit[];nextCursor:string|null}>(`/stations/${station}/tasks`,'GET',{loc,query:{after:cursor??undefined,status:filter}});
       return {kind:'production',rows:page.units,next:page.nextCursor};
     };
-    load().then(x=>{if(active)stage(x);}).catch(e=>{
+    const input=pane==='production'?load().then(value=>({value,savedAt:undefined})):cachedRead(open,{userId,locationId:loc},JSON.stringify([pane,ticket,cursor,search]),load);
+    input.then(x=>{if(active){stage(x.value);setSavedAt(x.savedAt);}}).catch(e=>{
       if(!active)return;
-      if(e instanceof Failure&&e.code==='UNAUTHENTICATED'){onExpired();return;}
+      if(e instanceof Failure&&['UNAUTHENTICATED','FORBIDDEN'].includes(e.code)){onExpired();return;}
       setError(e);
     }).finally(()=>{if(active)setPending(false);});
     return ()=>{active=false;};
-  },[api,loc,pane,station,ticket,reload,cursor,search,filter,onExpired]);
+  },[api,loc,pane,station,ticket,reload,cursor,search,filter,onExpired,open,userId]);
   function change(next:()=>void){setPending(true);stage(undefined);setError(undefined);selectUnit([]);setProduct(undefined);setReason('');next();}
   function choose(x:Unit){
     selectUnit(old=>old.some(u=>u.id===x.id)?old.filter(u=>u.id!==x.id):
@@ -341,6 +368,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,
     </View>}
     {selection.length>1 && <Action title={`${bulkAction==='START'?o.start:o.ready} ×${selection.length}`} style={style} disabled={!canMutate}
       press={()=>void submit('/production/units/bulk',{action:bulkAction,units:selection.map(u=>({id:u.id,expectedVersion:u.version}))})}/>}
+    {savedAt!==undefined && <Text style={[s.copy,{color:style.ink}]}>{localLabels[locale].stale} · {new Date(savedAt).toLocaleString(formats[locale])}</Text>}
     {pending && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
     {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
     {state && state.kind!=='detail' && state.kind!=='availability' && !state.rows.length && <Text style={[s.copy,{color:style.ink}]}>{t.empty}</Text>}
@@ -384,7 +412,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,
           style={style} disabled={!canMutate}/>}
       </View>}
       {['OPEN','BILL_REQUESTED'].includes(state.value.status) && <OrderDraft ticket={state.value.id} api={api} loc={loc}
-        locale={locale} style={style} enabled={canMutate} submit={submit}/>}
+        locale={locale} style={style} enabled={allowMutation} online={canMutate} submit={submit} open={open} userId={userId} onExpired={onExpired}/>}
       {['OPEN','BILL_REQUESTED'].includes(state.value.status) &&
         <Action title={e.merge} style={style} press={()=>setMerge(!merge)} selected={merge} disabled={!canMutate}/>}
       {merge && <MergePicker api={api} loc={loc} source={state.value} locale={locale} style={style} canMutate={canMutate} submit={submit}/>}
@@ -405,7 +433,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,
 }
 function MergePicker({api,loc,source,locale,style,canMutate,submit}:{
   api:Client;loc:string;source:Detail;locale:Language;style:Layout;canMutate:boolean;
-  submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
+  submit:Submit;
 }){
   const t=labels[locale],e=extra[locale];
   const [query,setQuery]=useState('');
@@ -445,80 +473,119 @@ function MergePicker({api,loc,source,locale,style,canMutate,submit}:{
       press={()=>void submit('/tickets/merge',{sourceId:source.id,targetId:target.id,sourceVersion:source.version,targetVersion:target.version})}/>}
   </View>;
 }
-function OrderDraft({ticket,api,loc,locale,style,enabled,submit}:{
-  ticket:string;api:Client;loc:string;locale:Language;style:Layout;enabled:boolean;
-  submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
+type CatalogPage=Catalog&{nextCursor:string|null};
+function OrderDraft({ticket,api,loc,locale,style,enabled,online,submit,open,userId,onExpired}:{
+  ticket:string;api:Client;loc:string;locale:Language;style:Layout;enabled:boolean;online:boolean;
+  submit:Submit;open:Local;userId:string;onExpired:()=>void;
 }){
-  const o=operations[locale],t=labels[locale],e=extra[locale];
-  const [catalog,setCatalog]=useState<Catalog&{nextCursor?:string|null}>();
-  const [draft,setDraft]=useState<Record<string,{quantity:number;note:string}>>({});
-  const [seen,setSeen]=useState<Catalog['products']>([]);
+  const o=operations[locale],t=labels[locale],e=extra[locale],l=localLabels[locale];
+  const [catalog,setCatalog]=useState<CatalogPage>();
+  const [fresh,setFresh]=useState<Map<string,Catalog['products'][number]>>(new Map());
+  const [savedAt,setSavedAt]=useState<number>();
+  const [draft,setDraft]=useState<DraftLine[]>([]);
+  const latest=useRef<DraftLine[]>([]);
+  const revision=useRef(0);
+  const [loaded,setLoaded]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const [saveFailed,setSaveFailed]=useState(false);
   const [searchText,setSearchText]=useState('');
   const [search,setSearch]=useState('');
-  const [reset,setReset]=useState(false);
   const [review,setReview]=useState(false);
+  const [showDraft,setShowDraft]=useState(true);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState<unknown>();
-  const selected=seen.filter(p=>draft[p.id]?.quantity>0);
-  const qty=selected.reduce((n,p)=>n+draft[p.id].quantity,0);
-  const subtotal=selected.reduce((n,p)=>n+draft[p.id].quantity*p.priceLak,0);
-  async function load(append=false){
-    setLoading(true);setError(undefined);setReview(false);setReset(false);
-    const value=append?search:searchText.trim();
-    try{
-      const next=await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{
-        loc,query:{limit:24,search:value||undefined,after:append?(catalog?.nextCursor??undefined):undefined},
-      });
-      if(catalog && next.catalogVersion!==catalog.catalogVersion){
-        const clean=append?await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{loc,query:{limit:24,search:value||undefined}}):next;
-        setReset(qty>0);setDraft({});setSeen(clean.products);setCatalog(clean);
-      }else{
-        setCatalog(append && catalog?{...next,products:[...new Map([...catalog.products,...next.products].map(p=>[p.id,p])).values()]}:next);
-        setSeen(old=>[...new Map([...old,...next.products].map(p=>[p.id,p])).values()]);
-      }
-      setSearch(value);
-    }catch(err){setError(err);}
-    finally{setLoading(false);}
-  }
-  function step(id:string,diff:number){
-    setDraft(old=>{
-      const entry=old[id]??{quantity:0,note:''};
-      const next=Math.max(0,entry.quantity+diff);
-      if(diff>0&&(qty>=30||(!entry.quantity&&selected.length>=12)))return old;
-      return {...old,[id]:{...entry,quantity:next}};
+  const scope={userId,locationId:loc};
+  useEffect(()=>{
+    let active=true;
+    open().then(db=>db.readDraft({userId,locationId:loc},ticket)).then(lines=>{
+      if(active){latest.current=lines;setDraft(lines);setLoaded(true);}
+    }).catch(err=>{if(active)setError(err);});
+    return ()=>{active=false;};
+  },[open,userId,loc,ticket]);
+
+  function persist(lines:DraftLine[]){
+    latest.current=lines;
+    setDraft(lines);
+    const id=++revision.current;
+    setSaving(true);setSaveFailed(false);setReview(false);
+    open().then(db=>db.writeDraft(scope,ticket,lines)).then(()=>{
+      if(id===revision.current)setSaving(false);
+    }).catch(()=>{
+      if(id===revision.current){setSaving(false);setSaveFailed(true);}
     });
   }
-  const products=review?selected:catalog?.products??[];
-  const allowed=enabled && !loading && qty>0 && selected.every(x=>x.available===1) && Number.isSafeInteger(subtotal);
+  const qty=draft.reduce((n,x)=>n+x.quantity,0);
+  const selected=draft.map(x=>({...x,product:fresh.get(x.product.id)??x.product}));
+  const subtotal=selected.reduce((n,x)=>n+x.product.priceLak*x.quantity,0);
+  async function load(append=false){
+    setLoading(true);setError(undefined);setReview(false);
+    const value=append?search:searchText.trim();
+    const fetchPage=(after?:string)=>cachedRead(open,scope,JSON.stringify(['order-catalog',value,after]),()=>
+      api.read<CatalogPage>('/products','GET',{loc,userId,query:{limit:24,search:value||undefined,after}}));
+    try{
+      let result=await fetchPage(append?catalog?.nextCursor??undefined:undefined);
+      if(append&&catalog&&catalog.catalogVersion!==result.value.catalogVersion) result=await fetchPage();
+      const next=result.value,same=catalog?.catalogVersion===next.catalogVersion;
+      setSavedAt(result.savedAt);
+      setCatalog(append&&same&&catalog?{...next,products:[...new Map([...catalog.products,...next.products].map(p=>[p.id,p])).values()]}:next);
+      setFresh(old=>result.savedAt!==undefined?new Map():new Map([...(same?old:[]),...next.products.map(p=>[p.id,p] as const)]));
+      setSearch(value);
+      setShowDraft(false);
+    }catch(err){
+      setFresh(new Map());setError(err);
+      if(err instanceof Failure&&['UNAUTHENTICATED','FORBIDDEN'].includes(err.code))onExpired();
+    }finally{setLoading(false);}
+  }
+  function step(product:DraftLine['product'],diff:number){
+    const lines=latest.current;
+    const item=lines.find(x=>x.product.id===product.id);
+    if(diff>0&&(lines.reduce((n,x)=>n+x.quantity,0)>=30||(!item&&lines.length>=12)))return;
+    const quantity=(item?.quantity??0)+diff;
+    if(!item&&quantity<=0)return;
+    persist(item?lines.flatMap(x=>x===item?(quantity>0?[{...x,quantity}]:[]):[x]):[...lines,{product,quantity,note:''}]);
+  }
+  const products=review||showDraft?selected.map(x=>x.product):catalog?.products??[];
+  const editable=enabled&&loaded&&!loading;
+  const allowed=editable&&online&&!saving&&!saveFailed&&qty>0
+    &&selected.every(x=>fresh.get(x.product.id)?.available===1)&&Number.isSafeInteger(subtotal);
   return <View style={s.section}>
-    <Action title={catalog?t.refresh:o.addOrder} style={style} press={()=>void load()} disabled={!enabled||loading}/>
+    <Action title={catalog?t.refresh:o.addOrder} style={style} press={()=>void load()} disabled={!editable}/>
     {loading && <ActivityIndicator color={style.brand} accessibilityLabel={t.wait}/>}
     {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
-    {reset && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{e.cartReset}</Text>}
+    {savedAt!==undefined && <Text style={[s.copy,{color:style.ink}]}>{l.stale} · {new Date(savedAt).toLocaleString(formats[locale])}</Text>}
+    {qty>0 && <Action title={`${l.draft} (${qty})`} style={style} selected={showDraft} press={()=>{setReview(false);setShowDraft(!showDraft);}}/>}
+    {qty>0 && !allowed && <Text style={[s.copy,{color:style.ink}]}>{l.verify}</Text>}
+    {saveFailed && <View style={s.row}>
+      <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{l.unsaved}</Text>
+      <Action title={l.save} style={style} press={()=>persist(latest.current)}/>
+    </View>}
     {catalog && !review && <View style={s.row}>
       <TextInput accessibilityLabel={e.search} value={searchText} onChangeText={setSearchText} maxLength={80}
         placeholder={e.search} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
-      <Action title={e.search} style={style} press={()=>void load()} disabled={!enabled||loading}/>
+      <Action title={e.search} style={style} press={()=>void load()} disabled={!editable}/>
     </View>}
-    {products.map(p=><View key={p.id} style={s.section}>
-      <Text style={[s.copy,{color:style.ink}]}>{p.name} · {amount(p.priceLak,locale)}{p.available!==1?` · ${o.sold}`:''}</Text>
-      {review?<Text style={[s.copy,{color:style.ink}]}>×{draft[p.id].quantity} {draft[p.id].note}</Text>:<View style={s.row}>
-        <Action title={o.minus} style={style} press={()=>step(p.id,-1)} disabled={!enabled||!draft[p.id]?.quantity}/>
-        <Text style={[s.copy,{color:style.ink}]}>{draft[p.id]?.quantity??0}</Text>
-        <Action title={o.plus} style={style} press={()=>step(p.id,1)} disabled={!enabled||p.available!==1||qty>=30||(!draft[p.id]?.quantity&&selected.length>=12)}/>
-      </View>}
-      {!review && draft[p.id]?.quantity>0 && <TextInput accessibilityLabel={`${p.name}: ${o.note}`} value={draft[p.id].note}
-        editable={enabled} onChangeText={note=>setDraft(old=>({...old,[p.id]:{...old[p.id],note}}))}
-        maxLength={250} placeholder={o.note} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand}]}/>}
-    </View>)}
-    {catalog?.nextCursor && !review && <Action title={t.more} style={style} press={()=>void load(true)} disabled={!enabled||loading}/>}
-    {catalog && qty>0 && <Text style={[s.copy,{color:style.ink}]}>{o.total}: {amount(subtotal,locale)}</Text>}
+    {products.map(p=>{
+      const row=draft.find(x=>x.product.id===p.id);
+      return <View key={p.id} style={s.section}>
+        <Text style={[s.copy,{color:style.ink}]}>{p.name} · {amount(p.priceLak,locale)}{p.available!==1?` · ${o.sold}`:''}</Text>
+        {review?<Text style={[s.copy,{color:style.ink}]}>×{row?.quantity} {row?.note}</Text>:<View style={s.row}>
+          <Action title={o.minus} style={style} press={()=>step(p,-1)} disabled={!editable||!row}/>
+          <Text style={[s.copy,{color:style.ink}]}>{row?.quantity??0}</Text>
+          <Action title={o.plus} style={style} press={()=>step(p,1)} disabled={!editable||p.available!==1||qty>=30||(!row&&draft.length>=12)}/>
+        </View>}
+        {!review && row && <TextInput accessibilityLabel={`${p.name}: ${o.note}`} value={row.note}
+          editable={editable} onChangeText={note=>persist(latest.current.map(x=>x.product.id===p.id?{...x,note}:x))}
+          maxLength={250} placeholder={o.note} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand}]}/>}
+      </View>;
+    })}
+    {catalog?.nextCursor && !review && !showDraft && <Action title={t.more} style={style} press={()=>void load(true)} disabled={!editable}/>}
+    {qty>0 && <Text style={[s.copy,{color:style.ink}]}>{o.total}: {amount(subtotal,locale)}</Text>}
     {catalog && !review && <Action title={o.review} style={style} press={()=>setReview(true)} disabled={!allowed}/>}
     {catalog && review && <View style={s.row}>
       <Action title={t.back} style={style} press={()=>setReview(false)} disabled={!enabled}/>
       <Action title={o.send} style={style} disabled={!allowed} press={()=>void submit(`/tickets/${ticket}/orders`,{
-        catalogVersion:catalog.catalogVersion,items:selected.map(p=>({productId:p.id,...draft[p.id]})),
-      })}/>
+        catalogVersion:catalog.catalogVersion,items:selected.map(({product,quantity,note})=>({productId:product.id,quantity,note})),
+      }).then(out=>{if(out?.state==='blocked'){setReview(false);setFresh(new Map());}})}/>
     </View>}
   </View>;
 }

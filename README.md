@@ -41,3 +41,7 @@ Provision and reset requests are idempotent. Passwords are never included in com
 - `GET /api/v1/notifications?before=...&limit=...&unread=1`: own records, newest first; `unread` is optional. Ready reaches all active members; new orders reach assigned production and bill requests reach Owner. Membership and current role/station visibility are checked on reads and acknowledgement.
 - `PATCH /api/v1/notifications/:id/read`: idempotently sets the current user's read timestamp; it never updates the order or production status.
 - Migration 0007 creates inbox recipients in the same transaction as new events. It does not backfill older synthetic events or infer old memberships. No automatic event pruning or DO/provider delivery is configured. Ready position/source cards, grouped alerts, deep links, background delivery and physical-device acceptance are not yet implemented or verified.
+
+### Local drafts and cached reads
+
+Unsent orders for an existing ticket are stored separately by API origin, signed-in account, location and ticket. While signed in, previously loaded ticket and catalog pages may be shown on a network failure for up to 24 hours with a timestamp. An unsent draft is never shown as delivered. Review current catalog items before sending, and recover uncertain submissions by their original command receipt. Native airplane-mode, cold-start, revocation and relaunch acceptance are still pending.

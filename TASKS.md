@@ -9,7 +9,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T02 | Blocked | Physical DPDA M804 + representative Android/iPhone unavailable for paper, cut and recovery tests. |
 | T03 | Ready for review | D1 emulator checked concurrent commands, replay, conflict and rollback; not hosted D1. |
 | T04 | Blocked | Local reconnect/dedup spike passed. Shop Wi-Fi and native push not tested. |
-| T05 | In progress | Frozen Bun workspace, lint, typecheck, units, bundle and local integration. [GitHub CI passed for the catalog and scoped replay checkpoint](https://github.com/tay1862/kanghan-pos-new/actions/runs/47635960824); inbox/snapshot verified locally. |
+| T05 | In progress | Frozen Bun workspace, lint, typecheck, units, bundle and local integration. [GitHub CI passed for the catalog and scoped replay checkpoint](https://github.com/tay1862/kanghan-pos-new/actions/runs/47635960824); [GitHub CI also passed the inbox/snapshot checkpoint](https://github.com/tay1862/kanghan-pos-new/actions/runs/47644130209). |
 | T06 | In progress | Localized mobile preview; all 25 screens and physical accessibility acceptance incomplete. |
 | T07 | In progress | Local D1 tests cover Owner staff provisioning/listing, versioned role and station changes, activation, reset, session revocation and signed mobile authentication. No public signup. Production Owner bootstrap, MFA and recovery pending. |
 | T08 | In progress | Auth/core/order/staff migrations applied to disposable D1. Command receipt, audit and outbox atomic; injected failure rolled back. Hosted migrations and recovery not tested. |
@@ -24,7 +24,8 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T18–T19 | In progress | Mobile ticket and catalog search/paging, cart across same-version pages, merge confirmation, Pending portion void with reason, and station queue/history, same-ticket bulk controls and availability are wired. Contracts and disposable D1 verified, not native UI/device E2E. Owner catalog administration and realtime pending. V1 uses item notes, not modifiers, per the requirements. |
 | T20 | In progress | Foreground snapshot/replay with SQLite cursor scoped to origin, account and location, localized inbox, unread count and read acknowledgement. No native device validation, deep links, Ready grouping or background push yet. |
 | T21 | Not started | Finance UI. |
-| T22–T23 | In progress | Scoped SQLite single pending-command slot and recovery via server receipt or exact same key; Unit tests and a bridge between the mobile transport, a reopened SQLite file and the real local D1 passed. After a response was dropped, the original receipt recovered the ticket with no second POST. Move/merge/void and availability recover known receipts only; no automatic resend without fresh review. Full outbox, draft cache, backoff and native relaunch/device fault tests pending. |
+| T22 | In progress | Existing-ticket order drafts reopen from SQLite; cached ticket/catalog reads show age and never authorize submission. Stale drafts require fresh catalog review. Cold start while disconnected and physical U17/U29 are not verified. |
+| T23 | In progress | Lost ticket and order responses after a D1 commit were recovered from the original receipt after reopening SQLite. The committed draft and command clear atomically; known rejection retains the draft. Full offline outbox, dependency ordering, backoff, conflict UI and physical UAT remain pending. |
 | T24 | Not started | Full Owner administration UI. |
 | T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
 | T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |
