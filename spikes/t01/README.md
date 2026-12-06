@@ -17,3 +17,10 @@ node probes/t04.mjs
 ```
 
 They use the local Miniflare runtime only. Their outputs are not proof of hosted D1, real staff logins, network coverage, native push delivery, or financial readiness.
+
+The test-only auth probe additionally exercises a disposable user in local D1. Do not expose this fixture as an auth endpoint:
+
+```sh
+bunx --no-install wrangler deploy --dry-run --config probes/auth/wrangler.jsonc --outdir "$PWD/dist/auth"
+node probes/auth.mjs
+```

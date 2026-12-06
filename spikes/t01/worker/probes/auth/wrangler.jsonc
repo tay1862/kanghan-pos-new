@@ -1,0 +1,1 @@
+{"name":"kanghan-auth-local-fixture","main":"src.ts","compatibility_date":"2026-12-06","compatibility_flags":["nodejs_compat"],"workers_dev":false,"d1_databases":[{"binding":"DB","database_name":"kanghan-auth-local-fixture","database_id":"00000000-0000-4000-8000-000000000002"}]}
