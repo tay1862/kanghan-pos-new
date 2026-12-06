@@ -9,6 +9,7 @@ import { ApiError,execute,guard,record,statement } from './commands';
 import type {C,Env} from './http';
 import { cash,command,err,input,json,requireRole,uuid,ver } from './http';
 import { registerOrderRoutes } from './orders';
+import { registerKds } from './kds';
 import { registerCatalogAdmin } from './catalog-admin';
 import { registerMergeRoute } from './merge';
 import { registerSyncRoutes } from './sync';
@@ -209,6 +210,7 @@ registerStaffRoutes(app);
 registerBusinessSettings(app);
 registerSyncRoutes(app);
 registerOrderRoutes(app);
+registerKds(app);
 registerCatalogAdmin(app);
 registerMergeRoute(app);
 app.post('/api/v1/tickets/:id/:action',async c=>{

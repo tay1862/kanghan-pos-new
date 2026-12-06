@@ -116,6 +116,20 @@ try {
   assert.equal(kQueue.units[0].position,'ໂຕະ 12');
   assert.equal(kQueue.units[0].note,'ບໍ່ເຜັດ');
   assert.equal('priceLak' in kQueue.units[0],false);
+  assert.deepEqual(kQueue.counts,{pending:4,preparing:0});
+  assert.equal(new Set(kQueue.units.map(x=>x.batchId)).size,2);
+  assert.equal(new Set(kQueue.units.map(x=>x.itemId)).size,2);
+  assert.ok(kQueue.units.every(x=>x.ticketNo===a.ticketNo&&x.startedAt===null&&x.finishedAt===null));
+  const queuePath='/api/v1/stations/kitchen/tasks';
+  const pageByNo=await check(await send(queuePath+'?limit=2&search='+encodeURIComponent('#'+a.ticketNo),{cookie:kds}),200);
+  assert.equal(pageByNo.units.length,2);
+  assert.ok(pageByNo.nextCursor);
+  const nextByLabel=await check(await send(queuePath+'?limit=2&search='+encodeURIComponent('ໂຕະ 12')+
+    '&after='+encodeURIComponent(pageByNo.nextCursor),{cookie:kds}),200);
+  assert.equal(nextByLabel.nextCursor,null);
+  assert.deepEqual([...pageByNo.units,...nextByLabel.units].map(x=>x.id),kQueue.units.map(x=>x.id));
+  await check(await send(queuePath+'?after=invalid',{cookie:kds}),400,'INVALID_INPUT');
+  await check(await send(queuePath+'?window=24h',{cookie:kds}),400,'INVALID_INPUT');
   await check(await send('/api/v1/stations/bar/tasks',{cookie:kds}),403,'FORBIDDEN');
   const u=o1.items[0].unitIds[0];
   const base='/production/units/';
@@ -123,6 +137,11 @@ try {
   await check(await post(base+u+'/ready',kds,{expectedVersion:1}),409,'STATE_CONFLICT');
   const races=await Promise.all([post(base+u+'/start',kds,{expectedVersion:1}),post(base+u+'/start',kds,{expectedVersion:1})]);
   assert.deepEqual(races.map(r=>r.status).sort(),[200,409]);
+  const cooking=await check(await send(queuePath+'?status=PREPARING',{cookie:kds}),200);
+  assert.deepEqual(cooking.counts,{pending:3,preparing:1});
+  assert.equal(cooking.units[0].id,u);
+  assert.ok(cooking.units[0].startedAt>=cooking.units[0].submittedAt);
+  assert.equal(cooking.units[0].finishedAt,null);
   assert.equal((await check(await post(base+u+'/ready',kds,{expectedVersion:2}),200)).status,'READY');
   const state=await db.prepare('SELECT status FROM production_units WHERE id=?').bind(o1.items[0].unitIds[1]).first();
   assert.equal(state.status,'PENDING');
@@ -164,7 +183,11 @@ try {
   const cancelled=await check(await send('/api/v1/stations/bar/tasks?status=CANCELLED',{cookie:owner}),200);
   assert.ok(cancelled.units.some(x=>x.id===bar.unitIds[0] && x.status==='CANCELLED' && !Number.isNaN(Date.parse(x.submittedAt))));
   const ready=await check(await send('/api/v1/stations/kitchen/tasks?status=READY',{cookie:kds}),200);
-  assert.ok(ready.units.some(x=>x.id===u && x.status==='READY'));
+  assert.ok(ready.units.some(x=>x.id===u && x.status==='READY'&&x.finishedAt>=x.startedAt));
+  const recent=await check(await send(queuePath+'?status=READY&window=24h&search='+a.ticketNo,{cookie:kds}),200);
+  assert.deepEqual(recent.units.map(x=>x.id),[u]);
+  assert.ok(cancelled.units.every(x=>typeof x.finishedAt==='string'));
+  console.log('PASS: kitchen ticket/date search, chronological pagination, exact counts and wait/Start/Ready/cancel times');
   console.log('PASS: bulk failure has no partial updates; successful bulk, start-vs-cancel one winner; late cancellation denied; subtotal and history conserved');
   const destination=parallel.find(t=>t.position==='18');
   const otherBatch=await check(await post('/tickets/'+destination.id+'/orders',owner,{...payload,items:[payload.items[1]]}),201);
@@ -482,6 +505,11 @@ try {
   assert.ok(ownerReplay.events.some(e=>e.type==='ticket.bill_requested'));
   assert.ok(!staffReplay.events.some(e=>e.type==='ticket.bill_requested'));
   assert.ok(kitchenReplay.events.some(e=>e.type==='production.ready'));
+  assert.ok(kitchenReplay.events.some(e=>e.type==='production.started'&&e.entityId===u));
+  assert.ok(kitchenReplay.events.some(e=>e.type==='ticket.merged'&&e.entityId===destination.id));
+  assert.ok(!kitchenReplay.events.some(e=>e.type==='order.item_voided'&&e.entityId===bar.id));
+  const movedKds=await check(await send(queuePath+'?status=READY&search='+destination.ticketNo,{cookie:kds}),200);
+  assert.ok(movedKds.units.some(x=>x.id===u&&x.ticketId===destination.id&&x.position==='18'));
   assert.ok(kitchenReplay.events.some(e=>e.type==='order.submitted' && e.entityId===o1.batchId));
   assert.ok(!kitchenReplay.events.some(e=>e.type==='order.submitted' && e.entityId===otherBatch.batchId));
   assert.ok(kitchenReplay.events.some(e=>e.type==='product.availability.changed'));

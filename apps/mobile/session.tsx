@@ -15,6 +15,7 @@ import { useLocationUpdates } from './sync';
 import { PushPreferences,pushAvailable } from './push-device';
 import { pushNoticeId,resolvePushNotice } from './push-notice';
 import { modeFor,modePanes,modesFor,openingPane } from './workspace-mode';
+import { groupKds,unitElapsed } from './kds-view';
 import { useOrderOutbox } from './use-order-outbox';
 import { canReviewOrder } from './outbox';
 import type { PendingOrder,PendingUnit } from './outbox';
@@ -70,7 +71,7 @@ const statusName=(s:string,locale:Language)=>(statusLabels[locale] as Record<str
 type Pane='tickets'|'catalog'|'production'|'ownerCatalog';
 type AvailabilityProduct={id:string;name:string;available:number};
 type Page={kind:'availability';value:{catalogVersion:number;products:AvailabilityProduct[];nextCursor:string|null}}|{kind:'tickets';rows:Ticket[];next:number|null}|{kind:'catalog';rows:Catalog['products'];next:string|null}|
-  {kind:'production';rows:Unit[];next:string|null}|{kind:'detail';value:Detail};
+  {kind:'production';rows:Unit[];next:string|null;counts:{pending:number;preparing:number};asOf:number;receivedAt:number}|{kind:'detail';value:Detail};
 type Local=ReturnType<typeof nativeQueue>;
 type Submit=(route:string,body:Record<string,unknown>)=>Promise<Outcome<unknown>|undefined>;
 type Enqueue=(ticket:string,body:Record<string,unknown>)=>Promise<boolean>;
@@ -585,13 +586,21 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpe
     </>}
   </View>;
 }
+const kdsLabels={
+  lo:{all:'ທຸກມື້',day:'24 ຊົ່ວໂມງຫຼ້າສຸດ',week:'7 ມື້ຫຼ້າສຸດ',wait:'ລໍເຮັດ',preparing:'ກຳລັງເຮັດ',
+    whole:'ລວມທັງຈຸດ',batch:'ຮອບສົ່ງ',elapsed:'ເວລາຜ່ານໄປ',finished:'ສຳເລັດເວລາ',allPending:'ເລືອກຈານລໍເຮັດ',allPreparing:'ເລືອກຈານກຳລັງເຮັດ'},
+  th:{all:'ทุกวัน',day:'24 ชั่วโมงล่าสุด',week:'7 วันล่าสุด',wait:'รอทำ',preparing:'กำลังทำ',
+    whole:'รวมทั้งจุด',batch:'รอบส่ง',elapsed:'เวลาที่ผ่านไป',finished:'เวลาจบงาน',allPending:'เลือกจานที่รอทำ',allPreparing:'เลือกจานที่กำลังทำ'},
+  en:{all:'All dates',day:'Last 24 hours',week:'Last 7 days',wait:'Pending',preparing:'Preparing',
+    whole:'Whole station',batch:'Order round',elapsed:'Elapsed',finished:'Finished at',allPending:'Select pending portions',allPreparing:'Select preparing portions'},
+};
 function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId,orderEnabled,pendingOrders,enqueueOrder,acknowledged,pendingUnits,enqueueUnit,unitRevision,remoteRevision,owner,initialTicket,onDismissTicket}:{
   api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void;
   canMutate:boolean;position:string;onRefresh:()=>void;submit:Submit;open:Local;userId:string;
   orderEnabled:boolean;pendingOrders:PendingOrder[];enqueueOrder:Enqueue;acknowledged?:{versions:Record<string,number>};
   pendingUnits:PendingUnit[];enqueueUnit:EnqueueUnit;unitRevision:number;remoteRevision:number;owner:boolean;initialTicket?:string;onDismissTicket:()=>void;
 }){
-  const t=labels[locale],o=operations[locale],e=extra[locale];
+  const t=labels[locale],o=operations[locale],e=extra[locale],k=kdsLabels[locale];
   const [ticket,setTicket]=useState<string|undefined>(initialTicket);
   const [state,stage]=useState<Page>();
   const [savedAt,setSavedAt]=useState<number>();
@@ -603,6 +612,8 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
   const [searchText,setSearchText]=useState('');
   const [search,setSearch]=useState('');
   const [filter,setFilter]=useState<string>();
+  const [timeWindow,setTimeWindow]=useState<'all'|'24h'|'7d'>('all');
+  const [clock,setClock]=useState(Date.now);
   const [selection,selectUnit]=useState<Unit[]>([]);
   const [rerouting,setRerouting]=useState<string>();
   const [unitSubmissionError,setUnitSubmissionError]=useState(false);
@@ -627,23 +638,36 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
       if(filter==='AVAILABILITY') return {kind:'availability',value:await api.read<{
         catalogVersion:number;products:AvailabilityProduct[];nextCursor:string|null
       }>(`/stations/${station}/availability`,'GET',{loc,query:{after:cursor??undefined}})};
-      const page=await api.read<{units:Unit[];nextCursor:string|null}>(`/stations/${station}/tasks`,'GET',{loc,userId,query:{after:cursor??undefined,status:filter}});
-      return {kind:'production',rows:page.units,next:page.nextCursor};
+      const page=await api.read<{units:Unit[];nextCursor:string|null;counts:{pending:number;preparing:number};asOf:number}>(
+        `/stations/${station}/tasks`,'GET',{loc,userId,query:{after:cursor??undefined,status:filter,
+          search:search||undefined,window:timeWindow,limit:48}});
+      return {kind:'production',rows:page.units,next:page.nextCursor,counts:page.counts,asOf:page.asOf,receivedAt:Date.now()};
     };
     const input=pane==='production'&&filter==='AVAILABILITY'?load().then(value=>({value,savedAt:undefined})):
-      cachedRead(open,{userId,locationId:loc},JSON.stringify(pane==='production'?[pane,station,filter,cursor]:[pane,ticket,cursor,search]),load);
+      cachedRead(open,{userId,locationId:loc},JSON.stringify(pane==='production'?['kds-v2',station,filter,cursor,search,timeWindow]:[pane,ticket,cursor,search]),load);
     input.then(x=>{if(active){stage(x.value);setSavedAt(x.savedAt);}}).catch(e=>{
       if(!active)return;
       if(e instanceof Failure&&['UNAUTHENTICATED','FORBIDDEN'].includes(e.code)){onExpired();return;}
       setError(e);
     }).finally(()=>{if(active)setPending(false);});
     return ()=>{active=false;};
-  },[api,loc,pane,station,ticket,reload,cursor,search,filter,onExpired,open,userId]);
+  },[api,loc,pane,station,ticket,reload,cursor,search,filter,timeWindow,onExpired,open,userId]);
   function change(next:()=>void){setPending(true);stage(undefined);setError(undefined);selectUnit([]);setProduct(undefined);setReason('');setRerouting(undefined);next();}
   function choose(x:Unit){
     selectUnit(old=>old.some(u=>u.id===x.id)?old.filter(u=>u.id!==x.id):
       old.length<25 && (!old.length||(old[0].status===x.status&&old[0].ticketId===x.ticketId))?[...old,x]:old);
   }
+  function chooseGroup(rows:Unit[],status:'PENDING'|'PREPARING'){
+    const eligible=rows.filter(u=>u.status===status&&!pendingUnits.some(p=>p.id===u.id)).slice(0,25);
+    if(!eligible.length)return;
+    selectUnit(old=>old.length===eligible.length&&eligible.every(u=>old.some(x=>x.id===u.id))?[]:eligible);
+  }
+  useEffect(()=>{
+    if(pane!=='production'||filter||savedAt!==undefined)return;
+    setClock(Date.now());
+    const timer=setInterval(()=>setClock(Date.now()),15000);
+    return ()=>clearInterval(timer);
+  },[pane,filter,savedAt]);
   const confirmedRevision=ticket?acknowledged?.versions[ticket]??0:0;
   useEffect(()=>{if(confirmedRevision)refresh(n=>n+1);},[confirmedRevision]);
   useEffect(()=>{
@@ -662,7 +686,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
       {ticket && <Action title={t.back} press={()=>change(()=>{setTicket(undefined);onDismissTicket();})} style={style}/>}
       <Action title={t.refresh} press={()=>change(()=>{setCursor(null);refresh(reload+1);onRefresh();})} style={style} disabled={pending}/>
     </View>
-    {!ticket && pane!=='production' && <View style={s.row}>
+    {!ticket&&(pane!=='production'||filter!=='AVAILABILITY')&&<View style={s.row}>
       <TextInput accessibilityLabel={e.search} value={searchText} onChangeText={setSearchText} maxLength={80}
         placeholder={e.search} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
       <Action title={e.search} style={style} disabled={pending}
@@ -671,7 +695,12 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
     {pane==='production' && <View style={s.row}>
       {[[undefined,e.active],['READY',o.ready],['CANCELLED',e.history],['AVAILABILITY',e.availability]].map(([key,label])=>
         <Action key={label} title={label as string} style={style} selected={key===filter} disabled={pending||key===filter}
-          press={()=>change(()=>{setFilter(key);setCursor(null);})}/>)}
+          press={()=>change(()=>{setFilter(key);setTimeWindow('all');setCursor(null);})}/>)}
+    </View>}
+    {pane==='production'&&(filter==='READY'||filter==='CANCELLED')&&<View style={s.row}>
+      {(['all','24h','7d'] as const).map((period,index)=><Action key={period} title={[k.all,k.day,k.week][index]}
+        style={style} selected={timeWindow===period} disabled={pending||period===timeWindow}
+        press={()=>change(()=>{setCursor(null);setTimeWindow(period);})}/>)}
     </View>}
     {selection.length>1 && <Action title={`${bulkAction==='START'?o.start:o.ready} ×${selection.length}`} style={style} disabled={!canMutate}
       press={()=>void submit('/production/units/bulk',{action:bulkAction,units:selection.map(u=>({id:u.id,expectedVersion:u.version}))})}/>}
@@ -683,23 +712,47 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
       press={()=>change(()=>{setMerge(false);setVoiding(undefined);setReason('');setTicket(x.id);})} style={style}/>)}
     {state?.kind==='catalog' && state.rows.map(x=><Text key={x.id} style={[s.copy,{color:style.ink}]}>{x.name} · {amount(x.priceLak,locale)}</Text>)}
     {pane==='production'&&unitSubmissionError&&<Text accessibilityRole="alert" style={{color:style.ink}}>{productionQueueLabels[locale].failed}</Text>}
-    {state?.kind==='production' && state.rows.map(x=><View key={x.id} style={s.row}>
-      <Text style={[s.copy,{color:style.ink}]}>{x.position} · {x.name} · {statusName(x.status,locale)}{x.note?` · ${x.note}`:''}</Text>
-      <Text style={[s.copy,{color:style.ink}]}>{e.sent} {new Date(x.submittedAt).toLocaleTimeString(formats[locale],{hour:'2-digit',minute:'2-digit'})}</Text>
-      {['PENDING','PREPARING'].includes(x.status) && <>
-        <Action title={x.status==='PENDING'?o.start:o.ready}
-          press={()=>{setUnitSubmissionError(false);
-            void enqueueUnit(x.id,x.status==='PENDING'?'start':'ready',x.version).then(ok=>{if(!ok)setUnitSubmissionError(true);});
-          }} style={style} disabled={!orderEnabled||pending||error!==undefined||pendingUnits.some(u=>u.id===x.id)}/>
-        {owner&&x.status==='PENDING'&&<Action title={rerouteAction(locale)} selected={rerouting===x.id} style={style} disabled={!canMutate}
-          press={()=>setRerouting(rerouting===x.id?undefined:x.id)}/>}
-        {owner&&x.status==='PENDING'&&rerouting===x.id&&<OwnerReroute key={`${x.id}:${x.version}`} api={api} unit={x} station={station}
-          loc={loc} userId={userId} locale={locale} theme={style} enabled={canMutate} submit={submit} onExpired={onExpired}/>}
-        {pendingUnits.some(u=>u.id===x.id) && <Text accessibilityLiveRegion="polite" style={{color:style.ink}}>{productionQueueLabels[locale].provisional}</Text>}
-        <Action title={e.pick} press={()=>choose(x)} selected={selection.some(u=>u.id===x.id)} style={style}
-          disabled={!canMutate || (!!selection.length && (selection[0].status!==x.status||selection[0].ticketId!==x.ticketId))}/>
-      </>}
-      </View>)}
+    {state?.kind==='production'&&<>
+      {!filter&&<Text style={{color:style.ink}}>{k.whole}: {k.wait} {state.counts.pending} · {k.preparing} {state.counts.preparing}</Text>}
+      {groupKds(state.rows).map(batch=>{
+        const rows=batch.items.flatMap(item=>item.units);
+        return <View key={batch.id} style={[s.panel,{backgroundColor:style.panel,borderColor:style.brand,borderWidth:1}]}>
+          <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>#{batch.ticketNo} · {batch.position}</Text>
+          <Text style={{color:style.ink}}>{k.batch} · {e.sent} {new Date(batch.submittedAt).toLocaleTimeString(formats[locale],{hour:'2-digit',minute:'2-digit'})}</Text>
+          {!filter&&<View style={s.row}>{(['PENDING','PREPARING'] as const).map(status=>{
+            const eligible=rows.filter(u=>u.status===status&&!pendingUnits.some(p=>p.id===u.id));
+            return eligible.length>1?<Action key={status} title={status==='PENDING'?k.allPending:k.allPreparing} style={style}
+              disabled={!canMutate} press={()=>chooseGroup(rows,status)}/>:null;
+          })}</View>}
+          {batch.items.map(item=><View key={item.id} style={s.section}>
+            <Text style={[s.copy,{color:style.ink}]}>{item.name}{item.note?` · ${item.note}`:''}</Text>
+            {item.units.map(x=>{
+              const active=['PENDING','PREPARING'].includes(x.status);
+              const hasPending=pendingUnits.some(u=>u.id===x.id);
+              const now=state.asOf+(savedAt===undefined?Math.max(0,clock-state.receivedAt):0);
+              const elapsed=unitElapsed(x,now);
+              return <View key={x.id} style={s.row}>
+                <Text style={{color:style.ink}}>#{x.ordinal} · {statusName(x.status,locale)}
+                  {elapsed?` · ${k.elapsed} ${elapsed}`:x.finishedAt?` · ${k.finished} ${new Date(x.finishedAt).toLocaleString(formats[locale])}`:''}</Text>
+                {active&&<>
+                  <Action title={x.status==='PENDING'?o.start:o.ready} style={style}
+                    disabled={!orderEnabled||pending||error!==undefined||hasPending} press={()=>{setUnitSubmissionError(false);
+                      void enqueueUnit(x.id,x.status==='PENDING'?'start':'ready',x.version).then(ok=>{if(!ok)setUnitSubmissionError(true);});
+                    }}/>
+                  {owner&&x.status==='PENDING'&&<Action title={rerouteAction(locale)} selected={rerouting===x.id} style={style} disabled={!canMutate}
+                    press={()=>setRerouting(rerouting===x.id?undefined:x.id)}/>}
+                  {owner&&x.status==='PENDING'&&rerouting===x.id&&<OwnerReroute key={`${x.id}:${x.version}`} api={api} unit={x} station={station}
+                    loc={loc} userId={userId} locale={locale} theme={style} enabled={canMutate} submit={submit} onExpired={onExpired}/>}
+                  {hasPending&&<Text accessibilityLiveRegion="polite" style={{color:style.ink}}>{productionQueueLabels[locale].provisional}</Text>}
+                  <Action title={e.pick} press={()=>choose(x)} selected={selection.some(u=>u.id===x.id)} style={style}
+                    disabled={!canMutate||hasPending||(!!selection.length&&(selection[0].status!==x.status||selection[0].ticketId!==x.ticketId))}/>
+                </>}
+              </View>;
+            })}
+          </View>)}
+        </View>;
+      })}
+    </>}
     {state && state.kind!=='detail' && state.kind!=='availability' && state.next!==null &&
       <Action title={t.more} press={()=>change(()=>setCursor(state.next))} style={style}/>}
     {state?.kind==='availability' && <View style={s.section}>

@@ -7,7 +7,8 @@ export type Identity={
 export type Ticket={id:string;ticketNo:number;position:string;status:string;version:number};
 export type Detail=Ticket&{itemSubtotalLak:number;portions:{unitId:string;itemId:string;version:number;name:string;ordinal:number;status:string}[]};
 export type Catalog={catalogVersion:number;products:{id:string;name:string;priceLak:number;available:number}[]};
-export type Unit={id:string;ticketId:string;submittedAt:string;position:string;name:string;status:string;version:number;note:string};
+export type Unit={id:string;ticketId:string;ticketNo:number;batchId:string;itemId:string;ordinal:number;submittedAt:string;
+  startedAt:string|null;finishedAt:string|null;position:string;name:string;status:string;version:number;note:string};
 export class Failure extends Error{
   constructor(readonly code:string){super(code);}
 }

@@ -160,27 +160,6 @@ export function registerOrderRoutes(app:Hono<Env>){
     });
     return json(c,result,201);
   });
-  app.get('/api/v1/stations/:id/tasks',async c=>{
-    requireRole(c,...production);
-    const db=c.get('db');
-    const loc=c.get('location');
-    const id=c.req.param('id');
-    if(!c.get('roles').includes('OWNER') && !await assigned(db,loc,c.get('actor'),id)) throw new ApiError('FORBIDDEN',403);
-    const station=await statement(db,'SELECT id,name FROM stations WHERE location_id=? AND id=?',loc,id).first();
-    if(!station) throw new ApiError('NOT_FOUND',404);
-    const status=c.req.query('status');
-    if(status && !['PENDING','PREPARING','READY','CANCELLED'].includes(status)) throw new ApiError('INVALID_INPUT',400);
-    const after=c.req.query('after')??'';
-    if(after && !uuid.safeParse(after).success) throw new ApiError('INVALID_INPUT',400);
-    const {results}=await statement(db,`SELECT u.id,u.ordinal,u.status,u.version,i.name_snapshot AS name,i.note,
-      t.id AS ticketId,t.position,b.created_at AS submittedAt FROM production_units u
-      JOIN order_items i ON u.location_id=i.location_id AND u.item_id=i.id
-      JOIN order_batches b ON b.location_id=i.location_id AND b.id=i.batch_id
-      JOIN tickets t ON t.location_id=b.location_id AND t.id=b.ticket_id
-      WHERE u.location_id=? AND u.station_id=? AND u.id>? AND ((? IS NULL AND u.status IN ('PENDING','PREPARING')) OR u.status=?)
-      ORDER BY u.id LIMIT 101`,loc,id,after,status??null,status??null).all<{id:string}>();
-    return json(c,{station,units:results.slice(0,100),nextCursor:results.length>100 ? results[99].id : null});
-  });
     const validWorkDay=`EXISTS (SELECT 1 FROM order_items i JOIN order_batches b ON b.location_id=i.location_id AND b.id=i.batch_id
       JOIN tickets t ON t.location_id=b.location_id AND t.id=b.ticket_id
       JOIN business_days d ON d.location_id=t.location_id AND d.id=t.business_day_id

@@ -150,9 +150,10 @@ export function registerSyncRoutes(app:Hono<Env>){
     if(!after.success||!limit.success) throw new ApiError('INVALID_INPUT',400);
     const loc=c.get('location'),actor=c.get('actor');
     // Read authorization, the raw scan window, and watermark in one SQLite snapshot.
-    // Raw outbox data is never selected, including amounts, identities, reasons and customer notes.
+    // Raw outbox data is never returned. START batch IDs are parsed only for station authorization.
     const selected=await statement(c.get('db'),`WITH ${scoped}, scanned AS (
-        SELECT sequence,id,event_type,entity_id,entity_version,correlation_id,created_at
+        SELECT sequence,id,event_type,entity_id,entity_version,correlation_id,created_at,
+          CASE WHEN event_type='production.started' THEN payload_json ELSE '{}' END AS timing_payload
         FROM outbox_events WHERE location_id=?1 AND sequence>?5 ORDER BY sequence LIMIT ?6
       ), projected AS (
         SELECT e.sequence,e.id AS eventId,e.event_type AS type,e.entity_id AS entityId,
@@ -161,8 +162,23 @@ export function registerSyncRoutes(app:Hono<Env>){
             WHEN e.event_type IN ('production.ready','product.availability.changed','catalog.changed') THEN 1
             WHEN e.event_type='production.rerouted' THEN (${rerouteVisible('e')})
             WHEN e.event_type IN ('ticket.bill_requested','routing.unavailable') THEN EXISTS(SELECT 1 FROM scoped WHERE role='OWNER')
-            WHEN e.event_type IN ('ticket.created','ticket.moved','ticket.merged','order.item_voided')
-              THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))
+            WHEN e.event_type='ticket.created' THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))
+            WHEN e.event_type IN ('ticket.moved','ticket.merged') THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))
+              OR EXISTS(SELECT 1 FROM scoped r JOIN order_batches b ON b.location_id=?1 AND b.ticket_id=e.entity_id
+                JOIN order_items i ON i.location_id=b.location_id AND i.batch_id=b.id
+                JOIN production_units u ON u.location_id=i.location_id AND u.item_id=i.id
+                JOIN station_assignments a ON a.location_id=u.location_id AND a.station_id=u.station_id AND a.user_id=?2
+                WHERE r.role='PRODUCTION')
+            WHEN e.event_type='order.item_voided' THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))
+              OR EXISTS(SELECT 1 FROM scoped r JOIN production_units u ON u.location_id=?1 AND u.item_id=e.entity_id
+                JOIN station_assignments a ON a.location_id=u.location_id AND a.station_id=u.station_id AND a.user_id=?2
+                WHERE r.role='PRODUCTION')
+            WHEN e.event_type='production.started' THEN EXISTS(SELECT 1 FROM scoped WHERE role='OWNER')
+              OR EXISTS(SELECT 1 FROM scoped r JOIN production_units u ON u.location_id=?1 AND
+                (u.id=e.entity_id OR u.id IN (SELECT json_extract(j.value,'$.id')
+                  FROM json_each(e.timing_payload,'$.units') j WHERE j.type='object'))
+                JOIN station_assignments a ON a.location_id=u.location_id AND a.station_id=u.station_id AND a.user_id=?2
+                WHERE r.role='PRODUCTION')
             WHEN e.event_type='order.submitted' THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))
               OR EXISTS(SELECT 1 FROM scoped r JOIN order_items i ON i.location_id=?1 AND i.batch_id=e.entity_id
                 JOIN station_assignments a ON a.location_id=i.location_id AND a.station_id=i.station_snapshot AND a.user_id=?2
