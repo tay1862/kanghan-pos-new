@@ -10,6 +10,7 @@ import type {C,Env} from './http';
 import { cash,command,err,input,json,requireRole,uuid,ver } from './http';
 import { registerOrderRoutes } from './orders';
 import { registerKds } from './kds';
+import { registerOperationsStatus } from './operations-status';
 import { registerCatalogAdmin } from './catalog-admin';
 import { registerMergeRoute } from './merge';
 import { registerSyncRoutes } from './sync';
@@ -119,7 +120,8 @@ app.get('/api/v1/me',async c=>{
     FROM stations s WHERE EXISTS(SELECT 1 FROM active_roles r WHERE r.user_id=? AND r.location_id=s.location_id
       AND (r.role='OWNER' OR (r.role='PRODUCTION' AND s.active=1 AND EXISTS(SELECT 1 FROM station_assignments a
         WHERE a.user_id=r.user_id AND a.location_id=s.location_id AND a.station_id=s.id)))) ORDER BY s.location_id,s.id`,actor).all();
-  return json(c,{userId:actor,roles:roles.results,stations:stations.results});
+  const own=await statement(db,'SELECT name FROM user WHERE id=?',actor).first<{name:string}>();
+  return json(c,{userId:actor,displayName:own?.name??'',roles:roles.results,stations:stations.results});
 });
 app.get('/api/v1/commands/:key',async c=>{
   const key=uuid.safeParse(c.req.param('key'));
@@ -232,6 +234,7 @@ app.post('/api/v1/tickets',async c=>{
 });
 registerStaffRoutes(app);
 registerBusinessSettings(app);
+registerOperationsStatus(app);
 registerSyncRoutes(app);
 registerOrderRoutes(app);
 registerKds(app);

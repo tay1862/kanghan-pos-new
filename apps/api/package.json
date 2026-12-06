@@ -6,7 +6,8 @@
   "scripts": {
     "check:bundle": "wrangler deploy --dry-run --env= --outdir dist",
     "check:local-api": "bash tests/run-local.sh",
-    "check:load": "bash tests/run-load.sh"
+    "check:load": "bash tests/run-load.sh",
+    "check:restore": "bash tests/run-load.sh --restore"
   },
   "dependencies": {
     "@kanghan/contracts": "workspace:*",

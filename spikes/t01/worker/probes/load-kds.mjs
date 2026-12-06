@@ -1,15 +1,25 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile,readdir } from 'node:fs/promises';
+import { mkdtemp,readFile,readdir,rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Miniflare,convertV4MiniflareOptions } from 'miniflare';
+import { serviceFingerprint,snapshotAndRestore } from './restore-orders.mjs';
 
 // Isolated loopback process; no staging keys, public host, live payment, or actual devices.
 const api=new URL('../../../../apps/api/',import.meta.url);
-const mf=new Miniflare(await convertV4MiniflareOptions({
-  modules:true,script:await readFile(new URL('dist/local/local-test-worker.js',api),'utf8'),
-  compatibilityDate:'2026-12-06',compatibilityFlags:['nodejs_compat'],
-  d1Databases:{DB:'kanghan-load-synthetic'},bindings:{BETTER_AUTH_SECRET:randomUUID()+randomUUID(),BETTER_AUTH_URL:'http://localhost'},
+const restore=process.argv.includes('--restore');
+const rootPath=restore?await mkdtemp('/tmp/kanghan-synthetic-recovery-'):undefined;
+const sourcePath=rootPath?join(rootPath,'source'):undefined;
+const targetPath=rootPath?join(rootPath,'isolated-target'):undefined;
+const script=await readFile(new URL('dist/local/local-test-worker.js',api),'utf8');
+const fixtureSecret=randomUUID()+randomUUID();
+const createFixture=async persist=>new Miniflare(await convertV4MiniflareOptions({
+  modules:true,script,compatibilityDate:'2026-12-06',compatibilityFlags:['nodejs_compat'],
+  d1Databases:{DB:'kanghan-load-synthetic'},bindings:{BETTER_AUTH_SECRET:fixtureSecret,BETTER_AUTH_URL:'http://localhost'},
+  ...(persist?{resourcePersistencePath:persist}:{}),
 }));
+const mf=await createFixture(sourcePath);
+let sourceDisposed=false;
 const percentile=(values,p)=>Math.round([...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1]*10)/10;
 const root='http://localhost';
 const loc='restaurant';
@@ -136,4 +146,34 @@ try{
   console.log(JSON.stringify({environment:'local synthetic loopback',sessions:7,uniqueBatches:50,identicalReplays:10,
     rejectedConflicts:20,units:150,duplicateUnits:0,itemSubtotalLak:allocations.base,
     p95Ms:{order:percentile(orderTimes,0.95),kdsRead:percentile(readTimes,0.95),conflictAndRace:percentile(conflictTimes,0.95)}},null,2));
-}finally{await mf.dispose();}
+  if(sourcePath&&targetPath){
+    const original=await serviceFingerprint(db);
+    const backupAt=Date.now();
+    const start=performance.now();
+    await mf.dispose();
+    sourceDisposed=true;
+    const copiedMs=await snapshotAndRestore(sourcePath,targetPath);
+    const target=await createFixture(targetPath);
+    try{
+      const copyDb=await target.getD1Database('DB');
+      const cloned=await serviceFingerprint(copyDb);
+      assert.deepEqual(cloned,original);
+      assert.equal(cloned.subtotalLak,3375000);
+      const readCopy=async()=>target.dispatchFetch(root+'/api/v1/tickets',{headers:{Origin:root,'X-Location-Id':loc,Cookie:owner}});
+      const beforeRevoke=await readCopy();assert.equal(beforeRevoke.status,200);
+      assert.equal((await beforeRevoke.json()).data.tickets.length,5);
+      // Demonstrate stale inherited sessions can be drained on the clone, with domain evidence intact.
+      await copyDb.prepare('DELETE FROM session').run();
+      assert.equal((await readCopy()).status,401);
+      assert.deepEqual(await serviceFingerprint(copyDb),original);
+      console.log(JSON.stringify({environment:'isolated synthetic D1 clone',matchingTables:Object.keys(original.tables).length,
+        restoredTickets:cloned.tables.tickets.count,restoredBatches:cloned.tables.order_batches.count,restoredUnits:cloned.tables.production_units.count,
+        orderSubtotalLak:cloned.subtotalLak,noSyntheticEventLoss:true,sqliteSnapshotMs:copiedMs,
+        latestEventAgeAtBackupMs:backupAt-Date.parse(cloned.lastEventAt),
+        localRestoreAndChecksMs:Math.round((performance.now()-start)*10)/10},null,2));
+    }finally{await target.dispose();}
+  }
+}finally{
+  if(!sourceDisposed)await mf.dispose();
+  if(rootPath)await rm(rootPath,{recursive:true,force:true});
+}

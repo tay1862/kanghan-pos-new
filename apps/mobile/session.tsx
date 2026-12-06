@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback,useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,Pressable,ScrollView,StyleSheet,Text,TextInput,View } from 'react-native';
+import { ActivityIndicator,AppState,Pressable,ScrollView,StyleSheet,Text,TextInput,View } from 'react-native';
 import { apiOrigin,createClient,Failure } from './api';
 import type { Catalog,Client,Detail,Identity,Role,Ticket,TicketSummary,Unit } from './api';
 import { nativeQueue } from './native-queue';
@@ -110,6 +110,14 @@ const themeLabels={
   th:{system:'ตามมือถือ',light:'โหมดสว่าง',dark:'โหมดมืด'},
   en:{system:'System theme',light:'Light theme',dark:'Dark theme'},
 };
+const profileLabels={
+  lo:{show:'ສະແດງລະຫັດ',hide:'ເຊື່ອງລະຫັດ',checking:'ກຳລັງກວດການເຊື່ອມຕໍ່',online:'ເຊື່ອມຕໍ່ POS ແລ້ວ',
+    offline:'ຕໍ່ POS ບໍ່ໄດ້. ກວດເນັດ.',unavailable:'ກວດການເຊື່ອມຕໍ່ POS ບໍ່ໄດ້',last:'ກວດລ່າສຸດ'},
+  th:{show:'แสดงรหัสผ่าน',hide:'ซ่อนรหัสผ่าน',checking:'กำลังตรวจการเชื่อมต่อ',online:'เชื่อมต่อ POS แล้ว',
+    offline:'เชื่อมต่อ POS ไม่ได้ ตรวจเน็ต',unavailable:'ตรวจการเชื่อมต่อ POS ไม่ได้',last:'ตรวจล่าสุด'},
+  en:{show:'Show password',hide:'Hide password',checking:'Checking connection',online:'Connected to POS',
+    offline:'Can’t reach POS. Check your connection.',unavailable:'Couldn’t check the POS connection',last:'Last checked'},
+};
 const leavingLabels={
   lo:{prompt:'ຍັງມີວຽກຄ້າງໃນມືຖືນີ້',draft:'ອໍເດີຮ່າງ',queued:'ຄຳສັ່ງຄ້າງ',receipt:'ລໍຖ້າກວດຜົນ',unsaved:'ມີຮ່າງທີ່ບັນທຶກບໍ່ສຳເລັດ. ກັບໄປກົດບັນທຶກໃໝ່ກ່ອນອອກ.',leaveUnsaved:'ອອກລະບົບໂດຍບໍ່ເກັບຮ່າງທີ່ຍັງບໍ່ບັນທຶກ',
     unknown:'ກວດຈຳນວນວຽກຄ້າງບໍ່ໄດ້.',retained:'ວຽກຄ້າງຈະຢູ່ໃນເຄື່ອງນີ້. ເຂົ້າບັນຊີເກົ່າຄືນເພື່ອສືບຕໍ່.',
@@ -132,6 +140,7 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
   const [attempt,tryAgain]=useState(0);
   const [username,setUsername]=useState('');
   const [password,setPassword]=useState('');
+  const [showPassword,setShowPassword]=useState(false);
   const [error,setError]=useState<unknown>();
   const [notice,setNotice]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -180,11 +189,15 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
     });
     return ()=>{current=false;};
   },[attempt,enter]);
+  useEffect(()=>{
+    const sub=AppState.addEventListener('change',state=>{if(state!=='active')setShowPassword(false);});
+    return ()=>sub.remove();
+  },[]);
   async function signIn(){
     if(!client || !username.trim() || !password || busy) return;
     setBusy(true);setError(undefined);setNotice(false);
     const value=password;
-    setPassword('');
+    setPassword('');setShowPassword(false);
     try{enter(await client.login(username,value));setUsername('');}
     catch(e){setError(e);}
     finally{setBusy(false);}
@@ -220,14 +233,17 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
         <View style={[s.panel,{backgroundColor:style.panel}]}>
           <TextInput accessibilityLabel={t.username} autoCapitalize="none" autoCorrect={false} autoComplete="username" value={username}
             onChangeText={setUsername} placeholder={t.username} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
-          <TextInput accessibilityLabel={t.password} secureTextEntry autoCapitalize="none" autoComplete="current-password" value={password}
+          <TextInput accessibilityLabel={t.password} secureTextEntry={!showPassword} autoCapitalize="none" autoComplete="current-password" value={password}
             onChangeText={setPassword} placeholder={t.password} placeholderTextColor="#738078" maxLength={128}
             style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
+          <Action title={showPassword?profileLabels[locale].hide:profileLabels[locale].show}
+            style={style} disabled={busy} press={()=>setShowPassword(v=>!v)}/>
           <Action title={t.signin} press={()=>void signIn()} disabled={busy||!username.trim()||!password} style={style}/>
         </View>
       }
       {me && client &&
         <View style={s.section}>
+          {!!me.displayName&&<Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>{me.displayName}</Text>}
           {!review&&<Action title={t.signout} press={()=>void reviewSignOut()} disabled={busy} style={style}/>}
           {review&&<View style={[s.panel,{backgroundColor:style.panel}]}>
             <Text accessibilityRole="header" style={{color:style.ink}}>{leaving.prompt}</Text>
@@ -383,6 +399,10 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
   const extras=ticketDetails(guestText,ticketNote);
   const draftTicket=pane==='tickets'?localTicket:undefined;
   return <View style={s.section}>
+    <Text accessibilityLiveRegion="polite" style={{color:style.ink}}>
+      {profileLabels[locale][updates.connection.state]}
+      {updates.connection.state!=='online'&&updates.connection.last?` · ${profileLabels[locale].last}: ${new Date(updates.connection.last).toLocaleTimeString(formats[locale],{hour:'2-digit',minute:'2-digit'})}`:''}
+    </Text>
     <Action title={inboxLabels[locale].title} style={style} selected={showInbox} press={()=>setShowInbox(x=>!x)}/>
     <View style={showInbox?s.section:{display:'none'}}>
       <PushPreferences api={api} userId={userId} loc={loc} locale={locale} theme={style}/>

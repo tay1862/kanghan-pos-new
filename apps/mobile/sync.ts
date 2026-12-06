@@ -10,7 +10,9 @@ type Frame={events:{eventId:string;sequence:number}[];nextCursor:number;watermar
 export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueue>,userId:string,loc:string,onExpired:()=>void){
   const [updated,setUpdated]=useState(false);
   const [revision,setRevision]=useState(0);
+  const [connection,setConnection]=useState<{state:'checking'|'online'|'offline'|'unavailable';last?:number}>({state:'checking'});
   useEffect(()=>{
+    setConnection({state:'checking'});
     let cursor:number|undefined;
     let restored=false;
     const scope={userId,locationId:loc};
@@ -60,6 +62,7 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
           }
         }
         if(current && cursor!==undefined) await storage.saveCursor(scope,cursor,stamp);
+        setConnection({state:'online',last:Date.now()});
         delay=12000;
       }catch(err){
         if(!current)return;
@@ -68,6 +71,7 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
           realtime.dispose();
           if(err.code==='UNAUTHENTICATED')onExpired();
         }else{
+          setConnection(old=>({state:err instanceof Failure&&err.code==='NETWORK'?'offline':'unavailable',last:old.last}));
           delay=Math.min(delay*2,60000);
           nextDelay=delay;
         }
@@ -87,5 +91,5 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
     void poll();
     return ()=>{current=false;realtime.dispose();cancelTimer();subscription.remove();};
   },[api,queue,userId,loc,onExpired]);
-  return {updated,revision,acknowledge:()=>setUpdated(false)};
+  return {updated,revision,connection,acknowledge:()=>setUpdated(false)};
 }

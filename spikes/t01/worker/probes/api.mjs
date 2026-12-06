@@ -254,6 +254,8 @@ try {
   const me=await check(await send('/api/v1/me',{cookie:managedCookie}),200);
   assert.deepEqual(me.roles.map(r=>r.role),managed.roles);
   assert.equal(me.stations[0].stationId,'kitchen');
+  assert.equal(me.displayName,managed.name);
+  assert.ok(!('email' in me)&&!('password' in me));
   await check(await send('/api/v1/staff',{cookie:managedCookie}),403,'FORBIDDEN');
   await check(await send('/api/v1/stations/bar/tasks',{cookie:managedCookie}),403,'FORBIDDEN');
   const deviceReq=(cookie,body,loc='restaurant')=>post('/devices',cookie,body,randomUUID(),{loc});
@@ -418,6 +420,16 @@ try {
   }
   const settings=(cookie=owner,loc='restaurant')=>send('/api/v1/business-settings',{cookie,loc});
   const saveSettings=(body,key=randomUUID(),cookie=owner,loc='restaurant')=>send('/api/v1/business-settings',{method:'PATCH',cookie,loc,body,key});
+  const ops=(cookie=owner,loc='restaurant')=>send('/api/v1/operations/status',{cookie,loc});
+  await check(await ops(staff),403,'FORBIDDEN');
+  await check(await ops(kds),403,'FORBIDDEN');
+  await check(await ops(owner,'other'),403,'FORBIDDEN');
+  const operational=await check(await ops(),200);
+  assert.equal(operational.locationId,'restaurant');
+  assert.ok(Number.isSafeInteger(operational.observedAt));
+  assert.equal(operational.openTickets,(await check(await send('/api/v1/tickets',{cookie:owner}),200)).tickets.length);
+  assert.equal(operational.pushCredentialsConfigured,false);
+  assert.ok(!('cash' in operational)&&!('revenue' in operational)&&!('token' in operational));
   const initialSettings=await check(await settings(),200);
   assert.equal(initialSettings.version,1);
   assert.equal(initialSettings.timezone,'Asia/Vientiane');
@@ -1136,6 +1148,9 @@ try {
   const queuedPush=()=>db.prepare('SELECT state,attempts,device_id,provider_ticket,failure_code FROM push_delivery_jobs WHERE event_id=? ORDER BY device_id')
     .bind(firstPushEvent).all();
   assert.equal((await queuedPush()).results.length,2);
+  const withPushQueue=await check(await ops(),200);
+  assert.equal(withPushQueue.queuedPush,2);
+  assert.ok(withPushQueue.oldestQueuedPush<=pushClock);
   assert.deepEqual(await dispatcher('disabled',pushClock),[]);
   assert.ok((await queuedPush()).results.every(j=>j.state==='QUEUED'&&j.attempts===0));
   const concurrent=await Promise.all([dispatcher('retry',pushClock),dispatcher('retry',pushClock)]);

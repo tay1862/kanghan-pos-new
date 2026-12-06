@@ -1,6 +1,7 @@
 export type Role='OWNER'|'STAFF'|'PRODUCTION';
 export type Identity={
   userId:string;
+  displayName?:string;
   roles:{locationId:string;locationName:string;role:Role}[];
   stations:{locationId:string;stationId:string;stationName:string}[];
 };

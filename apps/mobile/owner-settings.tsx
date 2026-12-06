@@ -4,6 +4,7 @@ import { Failure } from './api';
 import type { Client } from './api';
 import type { Outcome } from './command';
 import { OwnerButton } from './owner-catalog';
+import { OwnerOperations } from './owner-operations';
 
 type Locale='lo'|'th'|'en';
 type Theme={panel:string;ink:string;brand:string};
@@ -72,6 +73,7 @@ export function OwnerSettings({api,loc,userId,locale,theme,enabled,submit,onExpi
     onChangeText={value=>{setForm(v=>({...v,[name]:value}));setReview(false);}}/>;
   return <View style={[styles.panel,{backgroundColor:theme.panel}]}>
     <Text accessibilityRole="header" style={[styles.heading,{color:theme.ink}]}>{t.title}</Text>
+    <OwnerOperations api={api} loc={loc} userId={userId} locale={locale} theme={theme} onExpired={onExpired}/>
     <OwnerButton title={t.refresh} theme={theme} disabled={loading||busy} press={()=>reload(n=>n+1)}/>
     {loading&&<ActivityIndicator color={theme.brand}/>}
     {error&&<Text accessibilityRole="alert" style={{color:theme.ink}}>{error==='SETTINGS_CONFLICT'?t.conflict:error==='UNKNOWN'?t.unknown:t.error}</Text>}
