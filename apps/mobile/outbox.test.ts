@@ -2,6 +2,8 @@ import { Database } from 'bun:sqlite';
 import { expect,test } from 'bun:test';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { command } from './command';
+import { Failure } from './api';
+import type { Client } from './api';
 import { openOutbox } from './outbox';
 import { openQueue } from './queue';
 import type { QueueSql } from './queue';
@@ -134,6 +136,7 @@ test('outbox schema upgrade preserves an older pending command',async()=>{
     const queued=command('/tickets',scope,key(1),{clientTicketId:key(100),position:'QA'});
     await old.enqueue(queued,0);
     db.exec(`DROP TRIGGER local_outbox_draft_ack_v1;
+      DROP TRIGGER local_outbox_recovered_draft_ack_v1;
       ALTER TABLE local_outbox_v1 DROP COLUMN draft_ticket;
       ALTER TABLE local_outbox_v1 DROP COLUMN draft_revision;`);
     const reopened=await openOutbox(bridge(db),url);
@@ -204,5 +207,36 @@ test('operator queue shows scoped orders and unlocks only known reviewable failu
     if(!second)throw new Error('Missing claim');
     expect(await outbox.finish(second,{state:'blocked',code:'IDEMPOTENCY_MISMATCH'},1,0)).toBe(true);
     expect(await outbox.discardKnownOrderConflict(scope,next.key)).toBe(false);
+  }finally{db.close();}
+});
+
+test('held order recovery only reads the original scoped receipt and preserves uncertain drafts',async()=>{
+  const db=new Database(':memory:');
+  try{
+    const legacy=await openQueue(bridge(db),url),outbox=await openOutbox(bridge(db),url);
+    const ticket=key(100),order=command(`/tickets/${ticket}/orders`,scope,key(1),{items:[{productId:'rice',quantity:1,note:''}]});
+    await legacy.writeDraft(scope,ticket,[{product:{id:'rice',name:'Rice',priceLak:15000,available:1},quantity:1,note:''}]);
+    const draft=await legacy.readDraftSnapshot(scope,ticket);
+    if(!draft)throw new Error('Missing draft');
+    expect(await outbox.enqueue(order,0,undefined,draft.revision)).toBe(true);
+    const claim=await outbox.claim(scope,0,key(10));
+    if(!claim)throw new Error('Missing claim');
+    await outbox.finish(claim,{state:'quarantined',code:'FORBIDDEN'},0,0);
+    let reads=0, found=false;
+    const api={read:async (route,method,options)=>{
+      reads++;
+      expect([route,method,options]).toEqual([`/commands/${order.key}`,'GET',{loc:scope.locationId,userId:scope.userId}]);
+      if(!found)throw new Failure('NOT_FOUND');
+      return {state:'COMMITTED',result:{accepted:true}};
+    }} as Pick<Client,'read'>;
+    expect(await outbox.recoverHeldOrder({...scope,userId:'another'},order.key,api,()=>1)).toEqual({state:'not-held'});
+    expect(reads).toBe(0);
+    expect(await outbox.recoverHeldOrder(scope,order.key,api,()=>1)).toEqual({state:'unconfirmed'});
+    expect(await legacy.readDraft(scope,ticket)).toEqual(draft.lines);
+    found=true;
+    expect(await outbox.recoverHeldOrder(scope,order.key,api,()=>2)).toEqual({state:'accepted',route:order.route});
+    expect(await outbox.pendingOrders(scope)).toEqual([]);
+    expect(await legacy.readDraft(scope,ticket)).toEqual([]);
+    expect(reads).toBe(2);
   }finally{db.close();}
 });

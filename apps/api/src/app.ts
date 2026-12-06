@@ -16,8 +16,8 @@ import { registerStaffRoutes, usernameField } from './staff';
 const app = new Hono<Env>();
 const pos = z.string().trim().min(1).refine(s=>[...s].length<=80 && ! /\p{Cc}/u.test(s));
 const createInput=z.object({clientTicketId:uuid,position:pos,guestCount:z.number().int().min(1).max(999).optional(),
-  note:z.string().trim().max(250).optional(),confirmDuplicate:z.boolean().optional()}).strict()
-  .transform(x=>({id:x.clientTicketId,position:x.position,guests:x.guestCount??null,note:x.note??'',confirmed:x.confirmDuplicate??false}));
+  note:z.string().trim().max(250).optional(),confirmDuplicate:z.boolean().optional(),expectedBusinessDayId:uuid.optional()}).strict()
+  .transform(x=>({id:x.clientTicketId,position:x.position,guests:x.guestCount??null,note:x.note??'',confirmed:x.confirmDuplicate??false,expectedDay:x.expectedBusinessDayId}));
 
 function today(epoch:number,tz:string){
   const parts=new Intl.DateTimeFormat('en',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(epoch);
@@ -114,6 +114,12 @@ app.get('/api/v1/commands/:key',async c=>{
   if(!row) throw new ApiError('NOT_FOUND',404);
   return json(c,{state:'COMMITTED',result:JSON.parse(row.result_json) as unknown});
 });
+app.get('/api/v1/business-days/current',async c=>{
+  requireRole(c,...editable);
+  const day=await statement(c.get('db'),"SELECT id,business_date AS date FROM business_days WHERE location_id=? AND status='OPEN'",
+    c.get('location')).first<{id:string;date:string}>();
+  return json(c,{day});
+});
 app.post('/api/v1/business-days/open',async c=>{
   requireRole(c,'OWNER');
   const {openingFloatLak}=await input(c,z.object({openingFloatLak:cash}).strict());
@@ -164,6 +170,7 @@ app.post('/api/v1/tickets',async c=>{
   const result=await execute(cmd,editable,['ticket.create',b],async hash=>{
     const day=await openDay(cmd.db,cmd.location);
     if(!day) throw new ApiError('DAY_CLOSED',409);
+    if(b.expectedDay&&day.id!==b.expectedDay)throw new ApiError('BUSINESS_DAY_CHANGED',409);
     const currentDay=guard(cmd,"EXISTS(SELECT 1 FROM business_days WHERE location_id=? AND id=? AND status='OPEN')",cmd.location,day.id);
     const confirmed=guard(cmd,`?=1 OR NOT EXISTS(SELECT 1 FROM tickets WHERE location_id=? AND business_day_id=? AND position=? AND ${openTicket})`,
       Number(b.confirmed),cmd.location,day.id,b.position);
@@ -178,6 +185,7 @@ app.post('/api/v1/tickets',async c=>{
   },async()=>{
     const day=await openDay(cmd.db,cmd.location);
     if(!day) return new ApiError('DAY_CLOSED',409);
+    if(b.expectedDay&&day.id!==b.expectedDay)return new ApiError('BUSINESS_DAY_CHANGED',409);
     const duplicate=await statement(cmd.db,`SELECT id FROM tickets WHERE location_id=? AND business_day_id=? AND position=? AND ${openTicket}`,cmd.location,day.id,b.position).first();
     return new ApiError(duplicate&&!b.confirmed?'DUPLICATE_POSITION':'TICKET_CONFLICT',409);
   });

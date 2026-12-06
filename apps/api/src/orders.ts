@@ -177,6 +177,10 @@ export function registerOrderRoutes(app:Hono<Env>){
       ORDER BY u.id LIMIT 101`,loc,id,after,status??null,status??null).all<{id:string}>();
     return json(c,{station,units:results.slice(0,100),nextCursor:results.length>100 ? results[99].id : null});
   });
+    const validWorkDay=`EXISTS (SELECT 1 FROM order_items i JOIN order_batches b ON b.location_id=i.location_id AND b.id=i.batch_id
+      JOIN tickets t ON t.location_id=b.location_id AND t.id=b.ticket_id
+      JOIN business_days d ON d.location_id=t.location_id AND d.id=t.business_day_id
+      WHERE i.location_id=u.location_id AND i.id=u.item_id AND d.status='OPEN')`;
   app.post('/api/v1/production/units/:id/:action',async c=>{
     requireRole(c,...production);
     const id=c.req.param('id');
@@ -193,7 +197,7 @@ export function registerOrderRoutes(app:Hono<Env>){
       const body={id,stationId:existing.station_id,status:next,version};
       return [
         guard(cmd,`EXISTS(SELECT 1 FROM production_units u JOIN active_roles r ON r.location_id=u.location_id
-          WHERE u.location_id=? AND u.id=? AND u.station_id=? AND u.version=? AND u.status=? AND r.user_id=?
+          WHERE u.location_id=? AND u.id=? AND u.station_id=? AND u.version=? AND u.status=? AND r.user_id=? AND ${validWorkDay}
           AND (r.role='OWNER' OR (r.role='PRODUCTION' AND EXISTS(SELECT 1 FROM station_assignments a
           WHERE a.location_id=u.location_id AND a.user_id=r.user_id AND a.station_id=u.station_id))))`,
           cmd.location,id,existing.station_id,expectedVersion,prior,cmd.actor),
@@ -225,7 +229,7 @@ export function registerOrderRoutes(app:Hono<Env>){
       const items=units.map(u=>({id:u.id,version:u.expectedVersion+1,status:next}));
       return [
         guard(cmd,`(SELECT COUNT(*) FROM production_units u JOIN json_each(?) j ON j.value->>'id'=u.id
-        WHERE u.location_id=? AND u.status=? AND u.version=j.value->>'expectedVersion' AND EXISTS
+        WHERE u.location_id=? AND u.status=? AND u.version=j.value->>'expectedVersion' AND ${validWorkDay} AND EXISTS
           (SELECT 1 FROM active_roles r WHERE r.location_id=u.location_id AND r.user_id=? AND (r.role='OWNER'
           OR (r.role='PRODUCTION' AND EXISTS(SELECT 1 FROM station_assignments a
           WHERE a.location_id=u.location_id AND a.station_id=u.station_id AND a.user_id=r.user_id)))))=?`,

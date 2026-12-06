@@ -21,7 +21,7 @@ export function command(route:string,scope:Scope,key:string,body:Record<string,u
   return {route,scope:{...scope},key,body:JSON.parse(JSON.stringify(body))};
 }
 
-const knownRejections=new Set(['INVALID_INPUT','FORBIDDEN','NOT_FOUND','DUPLICATE_POSITION','DAY_CLOSED','TICKET_MERGED',
+const knownRejections=new Set(['INVALID_INPUT','FORBIDDEN','NOT_FOUND','DUPLICATE_POSITION','DAY_CLOSED','BUSINESS_DAY_CHANGED','TICKET_MERGED',
   'TICKET_CONFLICT','STATE_CONFLICT','AVAILABILITY_CONFLICT','PRICE_CHANGED','PRODUCT_UNAVAILABLE','ROUTE_UNAVAILABLE','INVALID_TOTAL','IDEMPOTENCY_MISMATCH']);
 
 export async function runCommand<T>(api:Pick<Client,'read'>,current:Scope,job:Command,attempt:'submit'|'recover'):Promise<Outcome<T>>{

@@ -406,6 +406,7 @@ try {
   let kioskPosts=0;
   let orderPosts=0;
   let dropNextOrder=false;
+  let dropNextTicket=false;
   const mobileFetch=async (url,options)=>{
     const target=new URL(url);
     assert.equal(target.origin,shellOrigin);
@@ -416,7 +417,7 @@ try {
     const res=await mf.dispatchFetch('http://localhost'+target.pathname+target.search,{...options,headers});
     if(target.pathname==='/api/v1/tickets' && options.method==='POST'){
       kioskPosts++;
-      if(!lost){assert.ok(res.ok);lost=true;throw new Error('Synthetic loss after D1 committed');}
+      if(!lost||dropNextTicket){assert.ok(res.ok);lost=true;dropNextTicket=false;throw new Error('Synthetic loss after D1 committed');}
     }
     if(/^\/api\/v1\/tickets\/[^/]+\/orders$/.test(target.pathname) && options.method==='POST'){
       orderPosts++;
@@ -526,6 +527,160 @@ try {
     assert.equal(await outboxAfterRestart.discardKnownOrderConflict(scope,staleOrder.key),true);
     assert.deepEqual(await (await bridge()).readDraft(scope,nextTicket),laterDraft);
     console.log('PASS: D1 stale catalog rejection enters operator review; no blind retry and no lost draft');
+    const currentOrder=command(`/tickets/${nextTicket}/orders`,scope,randomUUID(),{
+      catalogVersion:catalog.catalogVersion,items:[{productId:product.id,quantity:1,note:laterDraft[0].note}],
+    });
+    assert.equal(await outboxAfterRestart.enqueue(currentOrder,tick,undefined,later.revision),true);
+    const postsBeforeHeldOrder=orderPosts;
+    dropNextOrder=true;
+    assert.equal((await drainOne(outboxAfterRestart,relaunched,scope,clock)).outcome.state,'uncertain');
+    tick+=1000;
+    const heldAttempt=await outboxAfterRestart.claim(scope,tick,randomUUID());
+    assert.equal(heldAttempt.job.key,currentOrder.key);
+    assert.equal(await outboxAfterRestart.finish(heldAttempt,{state:'quarantined',code:'FORBIDDEN'},tick,0),true);
+    assert.deepEqual(await outboxAfterRestart.recoverHeldOrder(scope,currentOrder.key,relaunched,clock.now),
+      {state:'accepted',route:currentOrder.route});
+    assert.equal(orderPosts,postsBeforeHeldOrder+1);
+    assert.deepEqual(await (await bridge()).readDraft(scope,nextTicket),[]);
+    assert.equal((await relaunched.read(`/tickets/${nextTicket}`,'GET',{loc:scope.locationId,userId:scope.userId})).portions.length,2);
+    console.log('PASS: held order recovered from actual D1 receipt by read only; no extra POST and matching draft cleared');
+    const localId=randomUUID();
+    const duplicate=command('/tickets',scope,randomUUID(),{clientTicketId:localId,position:request.body.position});
+    const child=command(`/tickets/${localId}/orders`,scope,randomUUID(),order.body);
+    assert.equal(await outboxAfterRestart.enqueue(duplicate,tick),true);
+    await (await bridge()).writeDraft(scope,localId,draft);
+    const offlineDraft=await (await bridge()).readDraftSnapshot(scope,localId);
+    assert.equal(await outboxAfterRestart.enqueue(child,tick,undefined,offlineDraft.revision),true);
+    const beforeDuplicate=kioskPosts;
+    assert.equal((await outboxAfterRestart.pendingTickets(scope))[0].id,localId);
+    assert.equal((await outboxAfterRestart.pendingTickets({...scope,userId:'qa-other'})).length,0);
+    assert.equal((await drainOne(outboxAfterRestart,relaunched,scope,clock)).outcome.code,'DUPLICATE_POSITION');
+    assert.equal(await drainOne(outboxAfterRestart,relaunched,scope,clock),null);
+    assert.equal(kioskPosts,beforeDuplicate+1);
+    sqlite.close();
+    sqlite=new DatabaseSync(diskPath);
+    const duplicateReopened=await openOutbox(adapter,shellOrigin);
+    assert.equal((await duplicateReopened.pendingTickets(scope))[0].error,'DUPLICATE_POSITION');
+    assert.deepEqual(await (await bridge()).readDraft(scope,localId),draft);
+    assert.equal(await duplicateReopened.confirmDuplicateTicket({...scope,userId:'qa-other'},duplicate.key,randomUUID(),tick),false);
+    assert.equal(await duplicateReopened.confirmDuplicateTicket(scope,duplicate.key,duplicate.key,tick),false);
+    const consentKey=randomUUID();
+    assert.equal(await duplicateReopened.confirmDuplicateTicket(scope,duplicate.key,consentKey,tick),true);
+    assert.equal(await duplicateReopened.confirmDuplicateTicket(scope,duplicate.key,randomUUID(),tick),false);
+    const opened=await drainOne(duplicateReopened,relaunched,scope,clock);
+    assert.equal(opened.key,consentKey);
+    assert.equal(opened.outcome.state,'committed');
+    assert.equal(opened.outcome.data.id,localId);
+    assert.deepEqual(await duplicateReopened.pendingTickets(scope),[]);
+    assert.equal((await drainOne(duplicateReopened,relaunched,scope,clock)).key,child.key);
+    assert.equal(await drainOne(duplicateReopened,relaunched,scope,clock),null);
+    assert.deepEqual(await (await bridge()).readDraft(scope,localId),[]);
+    assert.equal((await relaunched.read(`/tickets/${localId}`,'GET',{loc:scope.locationId,userId:scope.userId})).portions.length,1);
+    assert.equal((await db.prepare('SELECT count(*) n FROM tickets WHERE id=?').bind(localId).first()).n,1);
+    console.log('PASS: local ticket UUID and draft survive restart, D1 duplicate requires explicit confirmation, child order sends after the confirmed ticket');
+    const readDay=()=>relaunched.read('/business-days/current','GET',{loc:scope.locationId,userId:scope.userId});
+    assert.deepEqual(await readDay(),{day:{id:day.id,date:day.date}});
+    await check(await send('/api/v1/business-days/current',{cookie:kds}),403,'FORBIDDEN');
+    await check(await send('/api/v1/business-days/current',{cookie:staff,loc:'other'}),403,'FORBIDDEN');
+
+    // Inject a lost create acknowledgement before the day boundary, plus two genuinely unsent intents.
+    const lostDayTicket=command('/tickets',scope,randomUUID(),{clientTicketId:randomUUID(),position:'QA lost before close',expectedBusinessDayId:day.id});
+    assert.equal(await duplicateReopened.enqueue(lostDayTicket,tick),true);
+    dropNextTicket=true;
+    assert.equal((await drainOne(duplicateReopened,relaunched,scope,clock)).outcome.state,'uncertain');
+    const unsent=(name)=>command('/tickets',scope,randomUUID(),{clientTicketId:randomUUID(),position:name,expectedBusinessDayId:day.id});
+    const duringClosed=unsent('QA while closed'), afterRollover=unsent('QA after rollover');
+    for(const intent of [duringClosed,afterRollover]){
+      const id=intent.body.clientTicketId;
+      assert.equal(await duplicateReopened.enqueue(intent,tick),true);
+      await (await bridge()).writeDraft(scope,id,draft);
+      const snapshot=await (await bridge()).readDraftSnapshot(scope,id);
+      assert.equal(await duplicateReopened.enqueue(command(`/tickets/${id}/orders`,scope,randomUUID(),order.body),tick,undefined,snapshot.revision),true);
+    }
+    // Direct fixture turn only; not asserting that production daily close is implemented.
+    await db.prepare("UPDATE business_days SET status='CLOSED' WHERE location_id='restaurant' AND id=?").bind(day.id).run();
+    assert.deepEqual(await readDay(),{day:null});
+    assert.deepEqual((await drainOne(duplicateReopened,relaunched,scope,clock)).outcome,{state:'blocked',code:'DAY_CLOSED'});
+    const day2={id:randomUUID(),date:'2099-01-01'};
+    await db.prepare("INSERT INTO business_days SELECT location_id,?,?,opened_at,opened_by,opening_float_lak,'OPEN' FROM business_days WHERE location_id='restaurant' AND id=?").bind(day2.id,day2.date,day.id).run();
+    assert.deepEqual(await readDay(),{day:day2});
+    const beforeLookup=kioskPosts;
+    tick+=1000;
+    const recoveredOldDay=await drainOne(duplicateReopened,relaunched,scope,clock);
+    assert.equal(recoveredOldDay.key,lostDayTicket.key);
+    assert.equal(recoveredOldDay.outcome.data.businessDayId,day.id);
+    assert.equal(kioskPosts,beforeLookup);
+    assert.deepEqual((await drainOne(duplicateReopened,relaunched,scope,clock)).outcome,{state:'blocked',code:'BUSINESS_DAY_CHANGED'});
+    assert.equal(await drainOne(duplicateReopened,relaunched,scope,clock),null);
+    assert.deepEqual(await duplicateReopened.pendingTickets(scope).then(list=>list.map(row=>row.error)),['DAY_CLOSED','BUSINESS_DAY_CHANGED']);
+    for(const intent of [duringClosed,afterRollover]){
+      const id=intent.body.clientTicketId;
+      assert.equal((await db.prepare('SELECT count(*) n FROM tickets WHERE id=?').bind(id).first()).n,0);
+      assert.deepEqual(await (await bridge()).readDraft(scope,id),draft);
+      assert.equal(await duplicateReopened.replanTicketDay({...scope,userId:'other'},intent.key,randomUUID(),day2.id,tick),false);
+      assert.equal(await duplicateReopened.replanTicketDay(scope,intent.key,intent.key,day2.id,tick),false);
+      const reviewed=randomUUID();
+      assert.equal(await duplicateReopened.replanTicketDay(scope,intent.key,reviewed,day2.id,tick),true);
+      const done=await drainOne(duplicateReopened,relaunched,scope,clock);
+      assert.equal(done.key,reviewed);
+      assert.equal(done.outcome.data.businessDayId,day2.id);
+      assert.equal((await drainOne(duplicateReopened,relaunched,scope,clock)).outcome.state,'committed');
+      assert.deepEqual(await (await bridge()).readDraft(scope,id),[]);
+      assert.equal((await relaunched.read(`/tickets/${id}`,'GET',{loc:scope.locationId,userId:scope.userId})).portions.length,1);
+    }
+    assert.equal(await drainOne(duplicateReopened,relaunched,scope,clock),null);
+    console.log('PASS: day lookup protected; old-day lost ACK recovered; closed or moved day stops child until fresh review then dispatches once');
+    let readyPosts=0;
+    const kdsStorage=new Map();
+    const ownerMobile=createClient(shellOrigin,{
+      getItemAsync:async key=>kdsStorage.get(key)??null,
+      setItemAsync:async (key,v)=>{kdsStorage.set(key,v);},deleteItemAsync:async key=>{kdsStorage.delete(key);},
+    },async (url,req)=>{
+      const r=await mobileFetch(url,req);
+      if(new URL(url).pathname.endsWith('/ready')&&req.method==='POST'){
+        readyPosts++;
+        if(readyPosts===1){assert.ok(r.ok);throw new Error('Synthetic production ACK loss');}
+      }
+      return r;
+    });
+    const ownerIdentity=await ownerMobile.login(identities[0].username,identities[0].password);
+    const ownerScope={userId:ownerIdentity.userId,locationId:'restaurant'};
+    const newDetail=await ownerMobile.read(`/tickets/${afterRollover.body.clientTicketId}`,'GET',{loc:ownerScope.locationId,userId:ownerScope.userId});
+    const unit=newDetail.portions[0];
+    const queueStart=command(`/production/units/${unit.unitId}/start`,ownerScope,randomUUID(),{expectedVersion:unit.version});
+    assert.equal(await duplicateReopened.enqueue(queueStart,tick),true);
+    assert.equal(await duplicateReopened.enqueue({...queueStart,key:randomUUID()},tick),false);
+    assert.equal((await duplicateReopened.pendingUnits(ownerScope))[0].action,'start');
+    assert.deepEqual(await duplicateReopened.pendingUnits(scope),[]);
+    assert.equal((await db.prepare('SELECT status FROM production_units WHERE id=?').bind(unit.unitId).first()).status,'PENDING');
+    const started=await drainOne(duplicateReopened,ownerMobile,ownerScope,clock);
+    assert.equal(started.outcome.data.status,'PREPARING');
+    const queuedReady=command(`/production/units/${unit.unitId}/ready`,ownerScope,randomUUID(),{expectedVersion:started.outcome.data.version});
+    assert.equal(await duplicateReopened.enqueue(queuedReady,tick),true);
+    assert.equal((await drainOne(duplicateReopened,ownerMobile,ownerScope,clock)).outcome.state,'uncertain');
+    assert.equal(await duplicateReopened.dismissKnownUnitConflict(ownerScope,queuedReady.key),false);
+    sqlite.close();
+    sqlite=new DatabaseSync(diskPath);
+    const kdsReopened=await openOutbox(adapter,shellOrigin);
+    tick+=1000;
+    assert.equal((await drainOne(kdsReopened,ownerMobile,ownerScope,clock)).outcome.data.status,'READY');
+    assert.deepEqual(await kdsReopened.pendingUnits(ownerScope),[]);
+    assert.equal(readyPosts,1);
+    assert.equal((await db.prepare("SELECT count(*) n FROM production_events WHERE unit_id=? AND next_status='READY'").bind(unit.unitId).first()).n,1);
+    const stale=command(`/production/units/${unit.unitId}/start`,ownerScope,randomUUID(),{expectedVersion:unit.version});
+    assert.equal(await kdsReopened.enqueue(stale,tick),true);
+    assert.deepEqual((await drainOne(kdsReopened,ownerMobile,ownerScope,clock)).outcome,{state:'blocked',code:'STATE_CONFLICT'});
+    assert.equal(await kdsReopened.dismissKnownUnitConflict(scope,stale.key),false);
+    assert.equal(await kdsReopened.dismissKnownUnitConflict(ownerScope,stale.key),true);
+    const closedDetail=await ownerMobile.read(`/tickets/${localId}`,'GET',{loc:ownerScope.locationId,userId:ownerScope.userId});
+    const closedUnit=closedDetail.portions[0];
+    assert.equal(await kdsReopened.enqueue(command(`/production/units/${closedUnit.unitId}/start`,ownerScope,randomUUID(),{expectedVersion:closedUnit.version}),tick),true);
+    assert.deepEqual((await drainOne(kdsReopened,ownerMobile,ownerScope,clock)).outcome,{state:'blocked',code:'STATE_CONFLICT'});
+    console.log('PASS: per-portion queue pending until ACK, same-version concurrency protection, SQLite reopen with one Ready event, and closed-day replay rejected');
+
+
+
+
 
 
 
