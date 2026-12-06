@@ -8,7 +8,7 @@ const {createClient,command,runCommand,openQueue,openOutbox,drainOne,openStaffRe
 const mf=new Miniflare(await convertV4MiniflareOptions({
   modules:true,script:await readFile(new URL('dist/local/local-test-worker.js',app),'utf8'),
   compatibilityDate:'2026-12-06',compatibilityFlags:['nodejs_compat'],
-  d1Databases:{DB:'kanghan-synthetic-api'},durableObjects:{REALTIME:{className:'LocationRealtime',useSQLite:true}},bindings:{BETTER_AUTH_SECRET:randomUUID()+randomUUID(),BETTER_AUTH_URL:'http://localhost'},
+  d1Databases:{DB:'kanghan-synthetic-api'},durableObjects:{REALTIME:{className:'LocationRealtime',useSQLite:true}},bindings:{BETTER_AUTH_SECRET:randomUUID()+randomUUID(),BETTER_AUTH_URL:'http://localhost',PUSH_TOKEN_KEY:(randomUUID()+randomUUID()).replaceAll('-','')},
 }));
 try {
   const db=await mf.getD1Database('DB');
@@ -220,6 +220,33 @@ try {
   assert.equal(me.stations[0].stationId,'kitchen');
   await check(await send('/api/v1/staff',{cookie:managedCookie}),403,'FORBIDDEN');
   await check(await send('/api/v1/stations/bar/tasks',{cookie:managedCookie}),403,'FORBIDDEN');
+  const deviceReq=(cookie,body,loc='restaurant')=>post('/devices',cookie,body,randomUUID(),{loc});
+  const deleteDevice=(cookie,id,loc='restaurant')=>send('/api/v1/devices/'+id,{cookie,loc,method:'DELETE'});
+  const dto={installationId:randomUUID(),platform:'ios',locale:'lo',token:'ExpoPushToken['+randomUUID()+']'};
+  const tokenCopy={...dto,installationId:randomUUID(),platform:'android'};
+  await check(await deviceReq(undefined,dto),401,'UNAUTHENTICATED');
+  await check(await deviceReq(managedCookie,dto,'other'),403,'FORBIDDEN');
+  await check(await deviceReq(managedCookie,{...dto,token:'invalid'}),400,'INVALID_INPUT');
+  const device=await check(await deviceReq(managedCookie,dto),201);
+  const firstDeviceRow=await db.prepare('SELECT token_cipher FROM push_devices WHERE id=?').bind(device.id).first();
+  assert.ok(firstDeviceRow.token_cipher.startsWith('v1.'));
+  assert.ok(!JSON.stringify(await db.prepare('SELECT * FROM push_devices').all()).includes(dto.token));
+  assert.deepEqual(Object.keys(device).sort(),['id','version']);
+  assert.deepEqual(await check(await deviceReq(managedCookie,dto),201),device);
+  const secondDeviceRow=await db.prepare('SELECT token_cipher FROM push_devices WHERE id=?').bind(device.id).first();
+  assert.notEqual(secondDeviceRow.token_cipher,firstDeviceRow.token_cipher);
+  await check(await deviceReq(staff,tokenCopy),409,'DEVICE_REGISTRATION_DENIED');
+  await check(await deviceReq(other,tokenCopy,'other'),409,'DEVICE_REGISTRATION_DENIED');
+  await check(await deleteDevice(staff,device.id),404,'NOT_FOUND');
+  await check(await deleteDevice(owner,device.id,'other'),403,'FORBIDDEN');
+  const revocable={...tokenCopy,token:'ExpoPushToken['+randomUUID()+']'};
+  const revTarget=await check(await deviceReq(staff,revocable),201);
+  assert.deepEqual(await check(await deleteDevice(owner,revTarget.id),200),{id:revTarget.id,revoked:true});
+  await check(await deviceReq(staff,{...revocable,token:'ExpoPushToken['+randomUUID()+']'}),409,'DEVICE_REGISTRATION_DENIED');
+  assert.equal((await db.prepare('SELECT token_cipher FROM push_devices WHERE id=?').bind(revTarget.id).first()).token_cipher,null);
+  const rotation={...dto,token:'ExpoPushToken['+randomUUID()+']'};
+  const rotated=await check(await deviceReq(managedCookie,rotation),201);
+  assert.deepEqual(rotated,{id:device.id,version:2});
   const resetPath='/staff/'+managed.id+'/reset-password';
   await check(await post(resetPath,owner,{expectedVersion:1,password:nextPassword},randomUUID(),{loc:'other'}),403,'FORBIDDEN');
   await check(await post('/staff/'+identities[0].id+'/reset-password',owner,{expectedVersion:1,password:nextPassword}),404,'NOT_FOUND');
@@ -229,6 +256,7 @@ try {
   assert.equal(reset.version,2);
   await check(await send('/api/v1/me',{cookie:managedCookie}),401,'UNAUTHENTICATED');
   await check(await send('/api/v1/me',{bearer}),401,'UNAUTHENTICATED');
+  assert.equal(await db.prepare('SELECT id FROM push_devices WHERE id=?').bind(device.id).first(),null);
   const oldLogin=await post('/auth/sign-in/username',undefined,{username:newUsername,password:newPassword});
   assert.equal(oldLogin.status,401);
   const nextLogin=await post('/auth/sign-in/username',undefined,{username:newUsername,password:nextPassword});
@@ -240,6 +268,10 @@ try {
     return send('/api/v1/me',{bearer:nextBearer});
   }),401,'UNAUTHENTICATED');
   const nextCookie=await login({username:newUsername,password:nextPassword});
+  const again=await check(await deviceReq(nextCookie,rotation),201);
+  assert.deepEqual(await check(await deleteDevice(nextCookie,again.id),200),{id:again.id,revoked:true});
+  assert.equal(await db.prepare('SELECT id FROM push_devices WHERE id=?').bind(again.id).first(),null);
+  console.log('PASS: scoped optional push-device registration, encrypted secret, safe rotation/owner block/self unregister and session revocation cascade');
   const update={active:false,assignments:assignment};
   const patchStaff=b=>send('/api/v1/staff/'+managed.id,{method:'PATCH',cookie:owner,body:b,key:randomUUID()});
   await check(await patchStaff({...update,expectedVersion:1}),409,'STAFF_CONFLICT');
@@ -1013,6 +1045,52 @@ try {
   assert.equal((await check(await getInbox(staff),200)).notifications.filter(n=>n.id===groupEvent.id).length,1);
   console.log('PASS: inbox Ready detail reflects current ticket position; grouped Ready links all tickets once, Production details remain non-financial');
   console.log('PASS: pending-only reroute, guard against Start race, configured active location route, atomic rollback, both stations notified, no new charge or changed original destination');
+  const deviceOwnerBody={installationId:randomUUID(),platform:'android',locale:'lo',token:'ExpoPushToken['+randomUUID()+']'};
+  const deviceStaffBody={...deviceOwnerBody,installationId:randomUUID(),token:'ExpoPushToken['+randomUUID()+']'};
+  const ownerDevice=await check(await deviceReq(owner,deviceOwnerBody),201);
+  const staffDevice=await check(await deviceReq(staff,deviceStaffBody),201);
+  const injectReady=async(id,time)=>db.prepare(`INSERT INTO outbox_events(id,location_id,event_type,entity_id,entity_version,correlation_id,payload_json,created_at)
+    VALUES(?,'restaurant','production.ready',?,1,?,'{}',?)`).bind(id,randomUUID(),randomUUID(),new Date(time).toISOString()).run();
+  const dispatcher=async(mode,now)=>{
+    const res=await send('/test-push-dispatch',{method:'POST',body:{mode,now}});
+    assert.equal(res.status,200);
+    return (await res.json()).calls;
+  };
+  const firstPushEvent=randomUUID(), pushClock=Date.now();
+  await injectReady(firstPushEvent,pushClock);
+  const queuedPush=()=>db.prepare('SELECT state,attempts,device_id,provider_ticket,failure_code FROM push_delivery_jobs WHERE event_id=? ORDER BY device_id')
+    .bind(firstPushEvent).all();
+  assert.equal((await queuedPush()).results.length,2);
+  assert.deepEqual(await dispatcher('disabled',pushClock),[]);
+  assert.ok((await queuedPush()).results.every(j=>j.state==='QUEUED'&&j.attempts===0));
+  const concurrent=await Promise.all([dispatcher('retry',pushClock),dispatcher('retry',pushClock)]);
+  assert.equal(concurrent.flat().filter(x=>x==='send').length,2);
+  assert.ok((await queuedPush()).results.every(j=>j.state==='QUEUED'&&j.attempts===1&&j.failure_code==='retry'));
+  assert.deepEqual(await dispatcher('success',pushClock+1000),[]);
+  const retried=pushClock+31000;
+  assert.deepEqual(await dispatcher('success',retried),['send','send']);
+  assert.ok((await queuedPush()).results.every(j=>j.state==='ACCEPTED'&&j.attempts===2&&j.provider_ticket));
+  const ownerRotated=await check(await deviceReq(owner,{...deviceOwnerBody,token:'ExpoPushToken['+randomUUID()+']'}),201);
+  assert.equal(ownerRotated.version,2);
+  assert.deepEqual(await dispatcher('invalid',retried+900001),['receipt']);
+  const donePush=(await queuedPush()).results;
+  assert.equal(donePush.find(j=>j.device_id===ownerDevice.id).failure_code,'scope-or-device-changed');
+  assert.equal(donePush.find(j=>j.device_id===staffDevice.id).failure_code,'invalid-token');
+  const ownerRow=await db.prepare('SELECT provider_invalid,token_cipher FROM push_devices WHERE id=?').bind(ownerDevice.id).first();
+  const staffRow=await db.prepare('SELECT provider_invalid,token_cipher FROM push_devices WHERE id=?').bind(staffDevice.id).first();
+  assert.equal(ownerRow.provider_invalid,0);
+  assert.ok(ownerRow.token_cipher);
+  assert.deepEqual(staffRow,{provider_invalid:1,token_cipher:null});
+  const reopted=await check(await deviceReq(staff,deviceStaffBody),201);
+  assert.equal(reopted.version,3);
+  const recoveredEvent=randomUUID(),secondClock=Date.now();
+  await injectReady(recoveredEvent,secondClock);
+  await check(await deleteDevice(staff,staffDevice.id),200);
+  assert.deepEqual(await dispatcher('success',secondClock),['send']);
+  assert.deepEqual(await dispatcher('success',secondClock+900001),['receipt']);
+  const confirmedPush=await db.prepare("SELECT state,device_id FROM push_delivery_jobs WHERE event_id=?").bind(recoveredEvent).all();
+  assert.deepEqual(confirmedPush.results,[{state:'PROVIDER_ACK',device_id:ownerDevice.id}]);
+  console.log('PASS: durable push delivery lease, disabled gate, retry/receipt, invalid token and rotated/revoked device protection (fake transport only)');
   // Socket transport tests are loopback Miniflare only; browser/native WSS and background push are separate acceptance.
   const mint=(cookie,loc='restaurant')=>post('/realtime/grant',cookie,{},randomUUID(),{loc});
   const upgrade=(grant,extra={})=>mf.dispatchFetch('http://localhost/api/v1/realtime'+(extra.search??''),{headers:{

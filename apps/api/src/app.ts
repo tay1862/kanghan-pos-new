@@ -2,7 +2,7 @@ import { healthResponse } from '@kanghan/contracts';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import type { Db } from './auth/config';
+import type { Bindings,Db } from './auth/config';
 import { authFor } from './auth/config';
 import { ApiError,execute,guard,record,statement } from './commands';
 
@@ -15,6 +15,8 @@ import { registerSyncRoutes } from './sync';
 import { registerBusinessSettings } from './business-settings';
 import { registerStaffRoutes, usernameField } from './staff';
 import { registerRealtimeGrant,registerRealtimeUpgrade,wakeRealtime } from './realtime';
+import { registerPushDevices } from './push-devices';
+import { runPushBatch } from './push-dispatch';
 export { LocationRealtime } from './realtime';
 
 const app = new Hono<Env>();
@@ -101,12 +103,13 @@ app.use('/api/v1/*',async(c,next)=>{
   }
   await next();
   const loc=c.get('location'),ns=c.env.REALTIME;
-  if(ns&&loc&&c.req.method!=='GET'&&c.res.ok&&!c.req.path.startsWith('/api/v1/realtime/')){
+  if(ns&&loc&&c.req.method!=='GET'&&c.res.ok&&!c.req.path.startsWith('/api/v1/realtime/')&&!c.req.path.startsWith('/api/v1/devices')){
     // A wake is an acceleration only. A durable alarm catches commits missed by this call.
     try{c.executionCtx.waitUntil(wakeRealtime(ns,loc).catch(()=>{}));}catch{/* no runtime lifecycle hook; DO alarm remains authoritative for delivery */}
   }
 });
 registerRealtimeGrant(app);
+registerPushDevices(app);
 app.get('/api/v1/me',async c=>{
   const actor=c.get('actor');
   const db=c.get('db');
@@ -239,4 +242,11 @@ app.post('/api/v1/tickets/:id/:action',async c=>{
 });
 app.notFound(c=>err(c,new ApiError('NOT_FOUND',404)));
 app.onError((e,c)=>err(c,e instanceof ApiError?e:new ApiError('DEPENDENCY_UNAVAILABLE',503)));
-export default app;
+// The app stays injectable for local tests; only Worker cron calls the optional push dispatcher.
+export { app };
+export default {
+  fetch: app.fetch,
+  scheduled(_event:unknown,env:Bindings,ctx:{waitUntil(promise:Promise<unknown>):void}){
+    ctx.waitUntil(runPushBatch(env,fetch));
+  },
+};

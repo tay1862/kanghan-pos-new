@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { healthResponse } from '@kanghan/contracts';
-import app from './app';
+import { app } from './app';
 test('health follows the shared contract', async () => {
   const response = await app.request('/health');
   expect(response.status).toBe(200);
