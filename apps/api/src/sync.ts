@@ -105,7 +105,7 @@ export function registerSyncRoutes(app:Hono<Env>){
         SELECT e.sequence,e.id AS eventId,e.event_type AS type,e.entity_id AS entityId,
           e.entity_version AS entityVersion,e.created_at AS occurredAt,e.correlation_id AS correlationId,
           CASE
-            WHEN e.event_type IN ('production.ready','product.availability.changed') THEN 1
+            WHEN e.event_type IN ('production.ready','product.availability.changed','catalog.changed') THEN 1
             WHEN e.event_type='ticket.bill_requested' THEN EXISTS(SELECT 1 FROM scoped WHERE role='OWNER')
             WHEN e.event_type IN ('ticket.created','ticket.moved','ticket.merged','order.item_voided')
               THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))

@@ -5,6 +5,7 @@ import { apiOrigin,createClient,Failure } from './api';
 import type { Catalog,Client,Detail,Identity,Ticket,Unit } from './api';
 import { nativeQueue } from './native-queue';
 import { useCommand } from './use-command';
+import { OwnerCatalog,ownerCatalogTitle } from './owner-catalog';
 import { useLocationUpdates } from './sync';
 import { useOrderOutbox } from './use-order-outbox';
 import { canReviewOrder } from './outbox';
@@ -57,7 +58,7 @@ const statusLabels={
   en:{OPEN:'Open',BILL_REQUESTED:'Bill requested',PENDING:'Waiting',PREPARING:'Preparing',READY:'Ready',CANCELLED:'Cancelled',MERGED:'Merged'},
 };
 const statusName=(s:string,locale:Language)=>(statusLabels[locale] as Record<string,string>)[s]??s;
-type Pane='tickets'|'catalog'|'production';
+type Pane='tickets'|'catalog'|'production'|'ownerCatalog';
 type AvailabilityProduct={id:string;name:string;available:number};
 type Page={kind:'availability';value:{catalogVersion:number;products:AvailabilityProduct[];nextCursor:string|null}}|{kind:'tickets';rows:Ticket[];next:number|null}|{kind:'catalog';rows:Catalog['products'];next:string|null}|
   {kind:'production';rows:Unit[];next:string|null}|{kind:'detail';value:Detail};
@@ -186,6 +187,7 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
     <Text style={[s.copy,{color:style.ink}]}>{roles.map(x=>t[x]).join(' · ')}</Text>
     <View style={s.row}>
       {ordering && (['tickets','catalog'] as const).map(x=><Action key={x} title={t[x]} press={()=>setPane(x)} style={style} selected={pane===x}/>)}
+      {roles.includes('OWNER')&&<Action title={ownerCatalogTitle(locale)} press={()=>setPane('ownerCatalog')} style={style} selected={pane==='ownerCatalog'}/>}
       {stations.length>0 && <Action title={t.production} press={()=>setPane('production')} style={style} selected={pane==='production'}/>}
     </View>
     {pane==='production' && <View style={s.row}>{stations.map(x=><Action key={x.stationId} title={x.stationName}
@@ -325,7 +327,9 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     {(orders.pending.length>0||orders.tickets.length>0||orders.units.length>0||orders.failed) &&
       <Action title={queueText.check} style={style} press={()=>void orders.pump()}/>}
 
-    {!draftTicket && (pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
+    {pane==='ownerCatalog'&&<OwnerCatalog key={generation} api={api} loc={loc} userId={userId} locale={locale} theme={style} enabled={canMutate}
+      submit={submit} onExpired={onExpired}/>}
+    {pane!=='ownerCatalog'&&!draftTicket && (pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
       locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge} open={queue} userId={userId}
       orderEnabled={orderEnabled} pendingOrders={orders.pending} enqueueOrder={orders.enqueue} acknowledged={acknowledged}
       pendingUnits={orders.units} enqueueUnit={orders.enqueueUnit} unitRevision={unitRevision}/>}

@@ -87,7 +87,7 @@ try {
   await db.batch([
     db.prepare("INSERT INTO stations(location_id,id,code,name) VALUES('restaurant','kitchen','K','Kitchen'),('restaurant','bar','B','Bar')"),
     db.prepare("INSERT INTO station_assignments VALUES('restaurant','kitchen',?)").bind(identities[2].id),
-    db.prepare("INSERT INTO categories VALUES('restaurant','food','Food','kitchen'),('restaurant','drinks','Drinks','bar')"),
+    db.prepare("INSERT INTO categories(location_id,id,name,default_station_id) VALUES('restaurant','food','Food','kitchen'),('restaurant','drinks','Drinks','bar')"),
     db.prepare("INSERT INTO products(location_id,id,category_id,name,price_lak) VALUES('restaurant','rice','food','ເຂົ້າຜັດ',25000),('restaurant','water','drinks','ນ້ຳ',5000)"),
   ]);
   const catalog=await check(await send('/api/v1/products',{cookie:staff}),200);
@@ -688,6 +688,115 @@ try {
     sqlite.close();
     await rm(localDir,{recursive:true,force:true});
   }
+  const stations=(cookie,loc='restaurant')=>send('/api/v1/stations',{cookie,loc});
+  const ownerStationsPage=await check(await stations(owner),200);
+  assert.deepEqual((await check(await stations(kds),200)).stations.map(x=>x.id),['kitchen']);
+  await check(await stations(staff,'other'),403,'FORBIDDEN');
+  const stationFixture={id:'qa-cafe-next',code:'qa-cafe-next',name:'ຄາເຟທົດສອບ',active:true,reason:'QA prepare a temporary station',
+    expectedCatalogVersion:ownerStationsPage.catalogVersion};
+  await check(await post('/stations',staff,stationFixture),403,'FORBIDDEN');
+  await check(await post('/stations',kds,stationFixture),403,'FORBIDDEN');
+  const stationWriteKey=randomUUID();
+  const createdStation=await check(await post('/stations',owner,stationFixture,stationWriteKey),201);
+  assert.deepEqual(await check(await post('/stations',owner,stationFixture,stationWriteKey),201),createdStation);
+  await check(await post('/stations',owner,{...stationFixture,id:'qa-stale-next',code:'qa-stale-next'}),409,'CATALOG_CONFLICT');
+  assert.ok(!(await check(await stations(kds),200)).stations.some(x=>x.id===stationFixture.id));
+  const patchStation=async(cookie,body,loc='restaurant')=>send('/api/v1/stations/'+stationFixture.id,
+    {cookie,loc,method:'PATCH',body,key:randomUUID()});
+  const disable={active:false,name:'ຄາເຟ ປິດຊົ່ວຄາວ',reason:'QA maintenance',expectedCatalogVersion:createdStation.catalogVersion};
+  await check(await patchStation(staff,disable),403,'FORBIDDEN');
+  await check(await patchStation(owner,disable,'other'),403,'FORBIDDEN');
+  const disabledStation=await check(await patchStation(owner,disable),200);
+  assert.equal(disabledStation.active,false);
+  assert.equal(disabledStation.catalogVersion,createdStation.catalogVersion+1);
+  await check(await patchStation(owner,disable),409,'CATALOG_CONFLICT');
+  assert.ok((await check(await stations(owner),200)).stations.some(x=>x.id===stationFixture.id&&!x.active));
+  assert.ok(!(await check(await stations(staff),200)).stations.some(x=>x.id===stationFixture.id));
+  const stationAudit=await db.prepare("SELECT before_json,after_json,reason FROM audit_logs WHERE action='station.update' AND entity_id=?").bind(stationFixture.id).first();
+  assert.equal(stationAudit.reason,disable.reason);
+  assert.equal(JSON.parse(stationAudit.before_json).active,true);
+  assert.equal(JSON.parse(stationAudit.after_json).active,false);
+  const catalogEvents=await replay(staff);
+  assert.ok(catalogEvents.events.some(e=>e.type==='catalog.changed'&&e.entityId===stationFixture.id));
+  console.log('PASS: owner station administration, scoped lists, stale/replay protection, audit and catalog invalidation');
+  const catApi=(cookie,loc='restaurant')=>send('/api/v1/categories',{cookie,loc});
+  const adminProducts=(cookie)=>send('/api/v1/catalog/products',{cookie});
+  const versionOf=async()=> (await check(await catApi(owner),200)).catalogVersion;
+  const createProduct=(body,key=randomUUID(),cookie=owner)=>post('/products',cookie,body,key);
+  const catalogPatch=(path,body,key=randomUUID(),cookie=owner)=>send('/api/v1'+path,{cookie,method:'PATCH',key,body});
+  const fixtureCategory={id:'qa-menu',name:'ເມນູທົດສອບ',defaultStationId:'kitchen',sortOrder:7,
+    reason:'QA create menu category',expectedCatalogVersion:await versionOf()};
+  await check(await post('/categories',staff,fixtureCategory),403,'FORBIDDEN');
+  await check(await catApi(staff,'other'),403,'FORBIDDEN');
+  const qaCat=await check(await post('/categories',owner,fixtureCategory),201);
+  assert.equal(qaCat.catalogVersion,fixtureCategory.expectedCatalogVersion+1);
+  assert.ok((await check(await catApi(kds),200)).categories.some(c=>c.id===qaCat.id));
+  assert.ok(!(await check(await catApi(kds),200)).categories.some(c=>c.id==='drinks'));
+  await check(await adminProducts(staff),403,'FORBIDDEN');
+
+  const baseProduct={id:'qa-catalog-fish',categoryId:qaCat.id,name:'QA ປາທອດ',priceLak:95000,
+    primaryStationId:null,fallbackStationIds:['bar'],reason:'QA build menu',expectedCatalogVersion:await versionOf()};
+  await check(await createProduct(baseProduct,randomUUID(),staff),403,'FORBIDDEN');
+  await check(await createProduct({...baseProduct,priceLak:95.5}),400,'INVALID_INPUT');
+  await check(await createProduct({...baseProduct,fallbackStationIds:['bar','bar']}),400,'INVALID_INPUT');
+  await check(await createProduct({...baseProduct,fallbackStationIds:['kitchen']}),422,'ROUTE_UNAVAILABLE');
+  await check(await createProduct({...baseProduct,fallbackStationIds:['qa-cafe-next']}),422,'ROUTE_UNAVAILABLE');
+  await check(await createProduct({...baseProduct,primaryStationId:'does-not-exist'}),422,'ROUTE_UNAVAILABLE');
+  const fishKey=randomUUID();
+  const fish=await check(await createProduct(baseProduct,fishKey),201);
+  assert.deepEqual(await check(await createProduct(baseProduct,fishKey),201),fish);
+  assert.equal(fish.catalogVersion,baseProduct.expectedCatalogVersion+2);
+  assert.equal(await versionOf(),fish.catalogVersion);
+  const activeCafe=await check(await patchStation(owner,{...disable,active:true,expectedCatalogVersion:await versionOf()}),200);
+  const beer=await check(await createProduct({...baseProduct,id:'qa-catalog-beer',name:'QA ເບຍ',priceLak:25000,
+    primaryStationId:'bar',fallbackStationIds:[],expectedCatalogVersion:activeCafe.catalogVersion}),201);
+  const coffee=await check(await createProduct({...baseProduct,id:'qa-catalog-coffee',name:'QA ກາເຟ',priceLak:25000,
+    primaryStationId:stationFixture.id,fallbackStationIds:[],expectedCatalogVersion:beer.catalogVersion}),201);
+  const menuTicket=await check(await post('/tickets',staff,{clientTicketId:randomUUID(),position:'QA catalog route'}),201);
+  const menuOrder='/tickets/'+menuTicket.id+'/orders';
+  const orderFromCatalog=(items,catalogVersion)=>post(menuOrder,staff,{catalogVersion,items});
+  const three=[{productId:fish.id,quantity:1},{productId:beer.id,quantity:2},{productId:coffee.id,quantity:1}];
+  const firstMenuSale=await check(await orderFromCatalog(three,coffee.catalogVersion),201);
+  assert.deepEqual(firstMenuSale.items.map(i=>i.stationId),['kitchen','bar',stationFixture.id]);
+  assert.equal(firstMenuSale.totalLak,170000);
+  await check(await catalogPatch('/categories/'+qaCat.id,{archive:true,reason:'archive in-use category',
+    expectedCatalogVersion:await versionOf()}),422,'CATEGORY_IN_USE');
+  await check(await catalogPatch('/categories/'+qaCat.id,{name:'QA new name',defaultStationId:'bar',sortOrder:8,reason:'primary conflicts with fallback',
+    expectedCatalogVersion:await versionOf()}),422,'ROUTE_UNAVAILABLE');
+  const {id:_id,...editFish}=baseProduct;
+  const updatedFish=await check(await catalogPatch('/products/'+fish.id,{...editFish,name:'QA ປາທອດໃໝ່',priceLak:99000,
+    fallbackStationIds:[stationFixture.id,'bar'],expectedCatalogVersion:await versionOf()}),200);
+  assert.equal(updatedFish.catalogVersion,await versionOf());
+  await check(await orderFromCatalog([three[0]],coffee.catalogVersion),409,'PRICE_CHANGED');
+  const oldPortion=await db.prepare('SELECT name_snapshot,unit_price_lak,station_snapshot FROM order_items WHERE batch_id=? AND product_id=?')
+    .bind(firstMenuSale.batchId,fish.id).first();
+  assert.deepEqual(oldPortion,{name_snapshot:baseProduct.name,unit_price_lak:95000,station_snapshot:'kitchen'});
+  const disableKitchen=await check(await send('/api/v1/stations/kitchen',{method:'PATCH',cookie:owner,key:randomUUID(),
+    body:{name:'QA kitchen temporarily offline',active:false,reason:'QA fallback',expectedCatalogVersion:await versionOf()}}),200);
+  const fallbackSale=await check(await orderFromCatalog([three[0]],disableKitchen.catalogVersion),201);
+  assert.equal(fallbackSale.items[0].stationId,stationFixture.id);
+  assert.equal(fallbackSale.totalLak,99000);
+  const switchedOff=await check(await patchStation(owner,{...disable,expectedCatalogVersion:await versionOf()}),200);
+  await check(await orderFromCatalog([three[2]],switchedOff.catalogVersion),422,'ROUTE_UNAVAILABLE');
+  const secondFallback=await check(await orderFromCatalog([three[0]],switchedOff.catalogVersion),201);
+  assert.equal(secondFallback.items[0].stationId,'bar');
+  const archivedFish=await check(await catalogPatch('/products/'+fish.id,{archive:true,reason:'QA archive product',
+    expectedCatalogVersion:await versionOf()}),200);
+  assert.ok(archivedFish.archivedAt);
+  await check(await orderFromCatalog([three[0]],archivedFish.catalogVersion),422,'PRODUCT_UNAVAILABLE');
+  assert.ok(!(await check(await send('/api/v1/products?search=QA',{cookie:staff}),200)).products.some(p=>p.id===fish.id));
+  const catalogAdminPage=await check(await adminProducts(owner),200);
+  assert.deepEqual(catalogAdminPage.products.find(p=>p.id===fish.id).fallbackStationIds,[stationFixture.id,'bar']);
+  for(const item of [beer,coffee]){
+    await check(await catalogPatch('/products/'+item.id,{archive:true,reason:'QA finish archive',expectedCatalogVersion:await versionOf()}),200);
+  }
+  const categoryArchive=await check(await catalogPatch('/categories/'+qaCat.id,{archive:true,reason:'QA archive empty active category',
+    expectedCatalogVersion:await versionOf()}),200);
+  assert.ok(categoryArchive.archivedAt);
+  assert.ok(!(await check(await catApi(staff),200)).categories.some(c=>c.id===qaCat.id));
+  assert.equal((await db.prepare('SELECT count(*) n FROM order_items WHERE product_id=?').bind(fish.id).first()).n,3);
+  console.log('PASS: catalog routes three ways, version/audit keeps history, explicit ordered fallback, archive blocks ordering without deleting sales');
+
   await db.prepare("UPDATE memberships SET active=0 WHERE user_id=? AND location_id='restaurant'").bind(identities[1].id).run();
   await check(await send('/api/v1/tickets',{cookie:staff}),403,'FORBIDDEN');
   await check(await send('/api/v1/sync/events',{cookie:staff}),403,'FORBIDDEN');

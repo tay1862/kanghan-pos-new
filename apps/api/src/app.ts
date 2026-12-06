@@ -9,6 +9,7 @@ import { ApiError,execute,guard,record,statement } from './commands';
 import type {C,Env} from './http';
 import { cash,command,err,input,json,requireRole,uuid,ver } from './http';
 import { registerOrderRoutes } from './orders';
+import { registerCatalogAdmin } from './catalog-admin';
 import { registerMergeRoute } from './merge';
 import { registerSyncRoutes } from './sync';
 import { registerStaffRoutes, usernameField } from './staff';
@@ -194,6 +195,7 @@ app.post('/api/v1/tickets',async c=>{
 registerStaffRoutes(app);
 registerSyncRoutes(app);
 registerOrderRoutes(app);
+registerCatalogAdmin(app);
 registerMergeRoute(app);
 app.post('/api/v1/tickets/:id/:action',async c=>{
   requireRole(c,...editable);

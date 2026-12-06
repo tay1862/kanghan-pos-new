@@ -53,3 +53,25 @@ test('recovers an online-only action by receipt but never replays it after a mis
   expect(await runCommand(api,scope,online,'submit')).toEqual({state:'committed',data:{available:false}});
   expect(calls.map(x=>x[1])).toEqual(['GET','PATCH']);
 });
+
+test('owner catalog edits choose write method and recover without posting again',async()=>{
+  const patched=command('/products/qa-rice',scope,key,{priceLak:27000,expectedCatalogVersion:4});
+  const created=command('/categories',scope,key,{name:'QA menu',expectedCatalogVersion:4});
+  const calls:Mock[]=[];
+  let receipt=false;
+  const api=fake((...args)=>{
+    calls.push(args);
+    if(args[1]==='GET'){
+      if(receipt)return {state:'COMMITTED',result:{id:'qa-rice',priceLak:27000}};
+      throw new Failure('NOT_FOUND');
+    }
+    if(args[1]==='PATCH')throw new Failure('NETWORK');
+    return {id:'qa-menu'};
+  });
+  expect(await runCommand(api,scope,patched,'submit')).toEqual({state:'uncertain'});
+  expect(await runCommand(api,scope,patched,'recover')).toEqual({state:'blocked',code:'REFRESH_REQUIRED'});
+  receipt=true;
+  expect(await runCommand(api,scope,patched,'recover')).toEqual({state:'committed',data:{id:'qa-rice',priceLak:27000}});
+  expect(await runCommand(api,scope,created,'submit')).toEqual({state:'committed',data:{id:'qa-menu'}});
+  expect(calls.map(x=>[x[0],x[1]])).toEqual([['/products/qa-rice','PATCH'],[`/commands/${key}`,'GET'],[`/commands/${key}`,'GET'],['/categories','POST']]);
+});

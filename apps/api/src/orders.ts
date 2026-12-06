@@ -34,7 +34,7 @@ export function registerOrderRoutes(app:Hono<Env>){
     if(after.length>80||search.length>80||!limit.success) throw new ApiError('INVALID_INPUT',400);
     // Version and product page come from the same SQL snapshot.
     const row=await statement(db,`SELECT catalog_version AS version, (SELECT json_group_array(json_object('id',id,'name',name,'priceLak',price_lak,'available',available))
-      FROM (SELECT id,name,price_lak,available FROM products WHERE location_id=l.id AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?)) AS page
+      FROM (SELECT id,name,price_lak,available FROM products p WHERE p.location_id=l.id AND p.archived_at IS NULL AND EXISTS (SELECT 1 FROM categories cat WHERE cat.location_id=p.location_id AND cat.id=p.category_id AND cat.archived_at IS NULL) AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?)) AS page
       FROM business_locations l WHERE id=?`,after,search,limit.data+1,loc).first<{version:number;page:string}>();
     if(!row) throw new ApiError('FORBIDDEN',403);
     const products=JSON.parse(row.page) as {id:string}[];
@@ -49,7 +49,7 @@ export function registerOrderRoutes(app:Hono<Env>){
     if(id.length>80||after.length>80) throw new ApiError('INVALID_INPUT',400);
     const row=await statement(db,`SELECT l.catalog_version AS version, (SELECT json_group_array(json_object('id',id,'name',name,'available',available)) FROM (
       SELECT p.id,p.name,p.available FROM products p JOIN categories cat ON cat.location_id=p.location_id AND cat.id=p.category_id
-      WHERE p.location_id=l.id AND COALESCE(p.primary_station_id,cat.default_station_id)=s.id AND p.id>?
+      WHERE p.location_id=l.id AND p.archived_at IS NULL AND cat.archived_at IS NULL AND COALESCE(p.primary_station_id,cat.default_station_id)=s.id AND p.id>?
       ORDER BY p.id LIMIT 25)) AS page FROM business_locations l JOIN stations s ON s.location_id=l.id AND s.id=?
       WHERE l.id=?`,after,id,loc).first<{version:number;page:string}>();
     if(!row) throw new ApiError('NOT_FOUND',404);
@@ -68,7 +68,7 @@ export function registerOrderRoutes(app:Hono<Env>){
     const {stationId,available,reason,expectedCatalogVersion}=inputValue;
     // Fallback is a routing mechanism, not grant of control over another station's menu.
     const scopeSql=`SELECT p.available FROM products p JOIN categories cat ON cat.location_id=p.location_id AND cat.id=p.category_id
-      WHERE p.location_id=? AND p.id=? AND COALESCE(p.primary_station_id,cat.default_station_id)=?
+      WHERE p.location_id=? AND p.id=? AND p.archived_at IS NULL AND cat.archived_at IS NULL AND COALESCE(p.primary_station_id,cat.default_station_id)=?
       AND (EXISTS(SELECT 1 FROM active_roles r WHERE r.location_id=p.location_id AND r.user_id=? AND r.role='OWNER')
       OR EXISTS(SELECT 1 FROM station_assignments a WHERE a.location_id=p.location_id AND a.station_id=COALESCE(p.primary_station_id,cat.default_station_id) AND a.user_id=?))`;
     const args=[cmd.location,id,stationId,cmd.actor,cmd.actor] as const;
@@ -103,7 +103,7 @@ export function registerOrderRoutes(app:Hono<Env>){
       const [products,stations,rules]=await Promise.all([
         statement(cmd.db,`SELECT p.id,p.name,p.price_lak,p.available,p.primary_station_id,c.default_station_id
         FROM products p JOIN categories c ON p.location_id=c.location_id AND p.category_id=c.id
-        WHERE p.location_id=? AND p.id IN (SELECT value FROM json_each(?))`,cmd.location,JSON.stringify(requested)).all<Product>(),
+        WHERE p.location_id=? AND p.archived_at IS NULL AND c.archived_at IS NULL AND p.id IN (SELECT value FROM json_each(?))`,cmd.location,JSON.stringify(requested)).all<Product>(),
         statement(cmd.db,'SELECT id,name,active FROM stations WHERE location_id=?',cmd.location).all<Route>(),
         statement(cmd.db,`SELECT product_id,station_id FROM routing_rules WHERE location_id=?
           AND product_id IN (SELECT value FROM json_each(?)) ORDER BY priority`,cmd.location,JSON.stringify(requested)).all<{product_id:string;station_id:string}>(),
