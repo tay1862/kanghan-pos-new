@@ -5,6 +5,7 @@ dist/
 ios/
 android/
 *.local
+*.local.json
 .env
 .env.*
 !.env.example
