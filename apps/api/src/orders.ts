@@ -29,14 +29,62 @@ export function registerOrderRoutes(app:Hono<Env>){
     const db=c.get('db');
     const loc=c.get('location');
     const after=c.req.query('after')??'';
-    if(after.length>80) throw new ApiError('INVALID_INPUT',400);
+    const search=c.req.query('search')?.trim()??'';
+    const limit=z.coerce.number().int().min(1).max(100).safeParse(c.req.query('limit')??100);
+    if(after.length>80||search.length>80||!limit.success) throw new ApiError('INVALID_INPUT',400);
     // Version and product page come from the same SQL snapshot.
     const row=await statement(db,`SELECT catalog_version AS version, (SELECT json_group_array(json_object('id',id,'name',name,'priceLak',price_lak,'available',available))
-      FROM (SELECT id,name,price_lak,available FROM products WHERE location_id=l.id AND id>? ORDER BY id LIMIT 101)) AS page
-      FROM business_locations l WHERE id=?`,after,loc).first<{version:number;page:string}>();
+      FROM (SELECT id,name,price_lak,available FROM products WHERE location_id=l.id AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?)) AS page
+      FROM business_locations l WHERE id=?`,after,search,limit.data+1,loc).first<{version:number;page:string}>();
     if(!row) throw new ApiError('FORBIDDEN',403);
     const products=JSON.parse(row.page) as {id:string}[];
-    return json(c,{catalogVersion:row.version,products:products.slice(0,100),nextCursor:products.length>100 ? products[99].id : null});
+    const page=products.slice(0,limit.data);
+    return json(c,{catalogVersion:row.version,products:page,nextCursor:products.length>limit.data ? page.at(-1)?.id??null : null});
+  });
+  app.get('/api/v1/stations/:id/availability',async c=>{
+    requireRole(c,...production);
+    const db=c.get('db'),loc=c.get('location'),id=c.req.param('id');
+    if(!c.get('roles').includes('OWNER')&&!await assigned(db,loc,c.get('actor'),id)) throw new ApiError('FORBIDDEN',403);
+    const after=c.req.query('after')??'';
+    if(id.length>80||after.length>80) throw new ApiError('INVALID_INPUT',400);
+    const row=await statement(db,`SELECT l.catalog_version AS version, (SELECT json_group_array(json_object('id',id,'name',name,'available',available)) FROM (
+      SELECT p.id,p.name,p.available FROM products p JOIN categories cat ON cat.location_id=p.location_id AND cat.id=p.category_id
+      WHERE p.location_id=l.id AND COALESCE(p.primary_station_id,cat.default_station_id)=s.id AND p.id>?
+      ORDER BY p.id LIMIT 25)) AS page FROM business_locations l JOIN stations s ON s.location_id=l.id AND s.id=?
+      WHERE l.id=?`,after,id,loc).first<{version:number;page:string}>();
+    if(!row) throw new ApiError('NOT_FOUND',404);
+    const products=JSON.parse(row.page) as {id:string}[];
+    return json(c,{catalogVersion:row.version,products:products.slice(0,24),nextCursor:products.length>24?products[23].id:null});
+  });
+  app.patch('/api/v1/products/:id/availability',async c=>{
+    requireRole(c,...production);
+    const id=c.req.param('id');
+    if(id.length>80) throw new ApiError('INVALID_INPUT',400);
+    const inputValue=await input(c,z.object({
+      stationId:z.string().min(1).max(80),available:z.boolean(),
+      reason:z.string().trim().min(1).max(250),expectedCatalogVersion:ver,
+    }).strict());
+    const cmd=command(c);
+    const {stationId,available,reason,expectedCatalogVersion}=inputValue;
+    // Fallback is a routing mechanism, not grant of control over another station's menu.
+    const scopeSql=`SELECT p.available FROM products p JOIN categories cat ON cat.location_id=p.location_id AND cat.id=p.category_id
+      WHERE p.location_id=? AND p.id=? AND COALESCE(p.primary_station_id,cat.default_station_id)=?
+      AND (EXISTS(SELECT 1 FROM active_roles r WHERE r.location_id=p.location_id AND r.user_id=? AND r.role='OWNER')
+      OR EXISTS(SELECT 1 FROM station_assignments a WHERE a.location_id=p.location_id AND a.station_id=COALESCE(p.primary_station_id,cat.default_station_id) AND a.user_id=?))`;
+    const args=[cmd.location,id,stationId,cmd.actor,cmd.actor] as const;
+    if(!await statement(cmd.db,scopeSql,...args).first()) throw new ApiError('NOT_FOUND',404);
+    const result=await execute(cmd,production,['product.availability',id,inputValue],async hash=>{
+      const old=await statement(cmd.db,scopeSql,...args).first<{available:number}>();
+      if(!old) throw new ApiError('NOT_FOUND',404);
+      const body={productId:id,stationId,available,catalogVersion:expectedCatalogVersion+1};
+      return [
+        guard(cmd,`EXISTS(${scopeSql}) AND EXISTS(SELECT 1 FROM business_locations WHERE id=? AND catalog_version=?)`,...args,cmd.location,expectedCatalogVersion),
+        statement(cmd.db,'UPDATE products SET available=? WHERE location_id=? AND id=?',Number(available),cmd.location,id),
+        ...record(cmd,hash,{action:'product.availability',eventType:'product.availability.changed',entity:id,version:body.catalogVersion,body,
+          before:{productId:id,stationId,available:!!old.available,catalogVersion:expectedCatalogVersion},reason}),
+      ];
+    },async()=>new ApiError('AVAILABILITY_CONFLICT',409));
+    return json(c,result);
   });
   app.post('/api/v1/tickets/:id/orders',async c=>{
     requireRole(c,...editable);

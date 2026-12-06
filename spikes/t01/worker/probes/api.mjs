@@ -61,6 +61,12 @@ try {
   const create=async position=>check(await post('/tickets',staff,{...order,clientTicketId:randomUUID(),position,confirmDuplicate:true}),201);
   const parallel=await Promise.all([create('ໂຕະ 07'),create('18'),create('19'),create('20')]);
   assert.equal(new Set([a,...parallel].map(r=>r.ticketNo)).size,5);
+  const ticketSearch=encodeURIComponent('ໂຕະ 07');
+  const oneTicket=await check(await send('/api/v1/tickets?limit=1&search='+ticketSearch,{cookie:staff}),200);
+  const twoTicket=await check(await send('/api/v1/tickets?limit=1&search='+ticketSearch+'&after='+oneTicket.nextCursor,{cookie:staff}),200);
+  assert.deepEqual([oneTicket.tickets[0].id,twoTicket.tickets[0].id],[a.id,parallel[0].id]);
+  assert.equal(twoTicket.nextCursor,null);
+  assert.equal((await check(await send('/api/v1/tickets?search=%23'+a.ticketNo,{cookie:staff}),200)).tickets[0].id,a.id);
   await check(await send('/api/v1/tickets',{cookie:kds}),403,'FORBIDDEN');
   await check(await send('/api/v1/tickets',{cookie:staff,loc:'other'}),403,'FORBIDDEN');
   await check(await send('/api/v1/tickets/'+a.id,{cookie:other,loc:'other'}),404,'NOT_FOUND');
@@ -86,6 +92,15 @@ try {
   ]);
   const catalog=await check(await send('/api/v1/products',{cookie:staff}),200);
   assert.equal(catalog.products.length,2);
+  const p1=await check(await send('/api/v1/products?limit=1',{cookie:staff}),200);
+  const p2=await check(await send('/api/v1/products?limit=1&after='+p1.nextCursor,{cookie:staff}),200);
+  assert.deepEqual([p1.products[0].id,p2.products[0].id],['rice','water']);
+  assert.equal(p2.nextCursor,null);
+  assert.equal(p2.catalogVersion,p1.catalogVersion);
+  const localized=await check(await send('/api/v1/products?search='+encodeURIComponent('ຜັດ'),{cookie:staff}),200);
+  assert.deepEqual(localized.products.map(p=>p.id),['rice']);
+  await check(await send('/api/v1/products?limit=0',{cookie:staff}),400,'INVALID_INPUT');
+  console.log('PASS: Lao ticket and catalog search, exact ticket number, stable scoped pagination');
   const orderPath='/tickets/'+a.id+'/orders';
   const payload={catalogVersion:catalog.catalogVersion,items:[{productId:'rice',quantity:2,note:'ບໍ່ເຜັດ'},{productId:'water',quantity:1}]};
   await check(await post(orderPath,staff,{...payload,items:[...payload.items,{productId:'missing',quantity:1}]}),422,'PRODUCT_UNAVAILABLE');
@@ -146,6 +161,10 @@ try {
   assert.equal(final.itemSubtotalLak,voidResult.ok?80000:105000);
   assert.equal(final.portions.length,6);
   assert.equal((await db.prepare("SELECT reason FROM audit_logs WHERE action='order.void' AND entity_id=?").bind(bar.id).first()).reason,'QA no drink');
+  const cancelled=await check(await send('/api/v1/stations/bar/tasks?status=CANCELLED',{cookie:owner}),200);
+  assert.ok(cancelled.units.some(x=>x.id===bar.unitIds[0] && x.status==='CANCELLED' && !Number.isNaN(Date.parse(x.submittedAt))));
+  const ready=await check(await send('/api/v1/stations/kitchen/tasks?status=READY',{cookie:kds}),200);
+  assert.ok(ready.units.some(x=>x.id===u && x.status==='READY'));
   console.log('PASS: bulk failure has no partial updates; successful bulk, start-vs-cancel one winner; late cancellation denied; subtotal and history conserved');
   const destination=parallel.find(t=>t.position==='18');
   const otherBatch=await check(await post('/tickets/'+destination.id+'/orders',owner,{...payload,items:[payload.items[1]]}),201);
@@ -241,6 +260,82 @@ try {
   const output=JSON.stringify(rows);
   assert.ok(!output.includes(newPassword) && !output.includes(nextPassword) && !output.includes(savedAccount.password));
   console.log('PASS: Owner staff provisioning/rollback, normalized sign-in, station scoping, reset/revocation, stale version and safe audit');
+  const ownerStations=await check(await send('/api/v1/me',{cookie:owner}),200);
+  assert.deepEqual(ownerStations.stations.map(x=>x.stationId),['bar','kitchen']);
+  const stationMenu=await check(await send('/api/v1/stations/kitchen/availability',{cookie:kds}),200);
+  assert.deepEqual(stationMenu.products.map(x=>x.id),['rice']);
+  await check(await send('/api/v1/stations/bar/availability',{cookie:kds}),403,'FORBIDDEN');
+  await check(await send('/api/v1/stations/kitchen/availability',{cookie:staff}),403,'FORBIDDEN');
+  const patch=(cookie,id,body,key=randomUUID())=>send('/api/v1/products/'+id+'/availability',{cookie,method:'PATCH',body,key});
+  const toggle={stationId:'kitchen',available:false,reason:'QA ingredient missing',expectedCatalogVersion:stationMenu.catalogVersion};
+  await check(await patch(staff,'rice',toggle),403,'FORBIDDEN');
+  await check(await patch(kds,'water',{...toggle,stationId:'bar'}),404,'NOT_FOUND');
+  await check(await patch(kds,'rice',{...toggle,stationId:'bar'}),404,'NOT_FOUND');
+  await check(await patch(kds,'rice',{...toggle,reason:' '}),400,'INVALID_INPUT');
+  const toggleKey=randomUUID();
+  const off=await check(await patch(kds,'rice',toggle,toggleKey),200);
+  assert.equal(off.available,false);
+  assert.equal(off.catalogVersion,stationMenu.catalogVersion+1);
+  assert.deepEqual(await check(await patch(kds,'rice',toggle,toggleKey),200),off);
+  await check(await patch(kds,'rice',toggle),409,'AVAILABILITY_CONFLICT');
+  const audited=await db.prepare("SELECT reason,before_json,after_json FROM audit_logs WHERE entity_id='rice' AND action='product.availability'").all();
+  assert.equal(audited.results.length,1);
+  assert.equal(audited.results[0].reason,toggle.reason);
+  assert.equal(JSON.parse(audited.results[0].before_json).available,true);
+  assert.equal(JSON.parse(audited.results[0].after_json).available,false);
+  await db.prepare("INSERT INTO routing_rules VALUES('restaurant','rice','bar',1)").run();
+  const latestMenu=await check(await send('/api/v1/products',{cookie:staff}),200);
+  assert.equal(latestMenu.products.find(x=>x.id==='rice').available,0);
+  const otherTicket='/tickets/'+destination.id+'/orders';
+  await check(await post(otherTicket,staff,{...payload,catalogVersion:stationMenu.catalogVersion}),409,'PRICE_CHANGED');
+  await check(await post(otherTicket,staff,{...payload,catalogVersion:latestMenu.catalogVersion}),422,'PRODUCT_UNAVAILABLE');
+  const reenabledMenu=await check(await patch(owner,'rice',{...toggle,available:true,reason:'QA confirmed stock',expectedCatalogVersion:latestMenu.catalogVersion}),200);
+  assert.equal(reenabledMenu.available,true);
+  assert.equal((await check(await send('/api/v1/tickets/'+destination.id,{cookie:staff}),200)).itemSubtotalLak,combined.itemSubtotalLak);
+  console.log('PASS: scoped sold-out controls, reason/audit, versioned idempotency, fallback cannot bypass unavailable item; existing order preserved');
+  async function replay(cookie,loc='restaurant',pageSize=3){
+    let after=0;
+    const events=[];
+    for(let page=0;page<100;page++){
+      const frame=await check(await send('/api/v1/sync/events?limit='+pageSize+'&after='+after,{cookie,loc}),200);
+      assert.equal(frame.resyncRequired,false);
+      assert.ok(frame.nextCursor>=after && frame.nextCursor<=frame.watermark);
+      if(frame.hasMore) assert.ok(frame.nextCursor>after);
+      for(const e of frame.events){
+        assert.equal(e.locationId,loc);
+        assert.ok(e.sequence>after && e.sequence<=frame.nextCursor);
+        assert.equal(e.schemaVersion,1);
+        assert.equal('data' in e,false);
+        assert.equal('payload_json' in e,false);
+      }
+      events.push(...frame.events);
+      after=frame.nextCursor;
+      if(!frame.hasMore){
+        assert.equal(after,frame.watermark);
+        assert.equal(new Set(events.map(x=>x.eventId)).size,events.length);
+        return {events,after};
+      }
+    }
+    assert.fail('Replay should finish');
+  }
+  const ownerReplay=await replay(owner);
+  const staffReplay=await replay(staff);
+  const kitchenReplay=await replay(kds);
+  const otherReplay=await replay(other,'other');
+  assert.ok(ownerReplay.events.some(e=>e.type==='ticket.bill_requested'));
+  assert.ok(!staffReplay.events.some(e=>e.type==='ticket.bill_requested'));
+  assert.ok(kitchenReplay.events.some(e=>e.type==='production.ready'));
+  assert.ok(kitchenReplay.events.some(e=>e.type==='order.submitted' && e.entityId===o1.batchId));
+  assert.ok(!kitchenReplay.events.some(e=>e.type==='order.submitted' && e.entityId===otherBatch.batchId));
+  assert.ok(kitchenReplay.events.some(e=>e.type==='product.availability.changed'));
+  assert.ok(!ownerReplay.events.some(e=>e.type.startsWith('staff.')||e.type.startsWith('business_day.')));
+  assert.deepEqual(otherReplay,{events:[],after:0});
+  await check(await send('/api/v1/sync/events',{cookie:other}),403,'FORBIDDEN');
+  await check(await send('/api/v1/sync/events?after=-1',{cookie:staff}),400,'INVALID_INPUT');
+  const gap=await check(await send('/api/v1/sync/events?after='+(staffReplay.after+100),{cookie:staff}),200);
+  assert.equal(gap.resyncRequired,true);
+  assert.equal(gap.nextCursor,staffReplay.after);
+  console.log('PASS: scoped event replay; paid/private payloads not emitted; filtered pages advance cursor; future cursor requires resync');
   // Start the second synthetic scenario with a clean rate-limit window; no production config is changed.
   await db.prepare('DELETE FROM rate_limit').run();
   const shellOrigin='https://qa.example.test';
@@ -304,6 +399,7 @@ try {
   }
   await db.prepare("UPDATE memberships SET active=0 WHERE user_id=? AND location_id='restaurant'").bind(identities[1].id).run();
   await check(await send('/api/v1/tickets',{cookie:staff}),403,'FORBIDDEN');
+  await check(await send('/api/v1/sync/events',{cookie:staff}),403,'FORBIDDEN');
   assert.ok((await post('/auth/sign-out',owner,{})).ok);
   await check(await send('/api/v1/me',{cookie:owner}),401,'UNAUTHENTICATED');
   console.log('PASS: D1 migrations; username sessions; disabled signup; missing auth, cross-location and role denial; day open; concurrent retry and sequence; duplicate acknowledgement; move and bill request; append-only audit; role deactivation; logout');

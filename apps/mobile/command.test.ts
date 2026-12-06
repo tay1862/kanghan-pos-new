@@ -39,3 +39,17 @@ test('missing receipt reuses the exact original command; authorization and finan
   expect(calls[0]).toEqual([`/commands/${key}`,'GET',{loc:scope.locationId,userId:scope.userId}]);
   expect(calls[1]).toEqual(['/tickets','POST',{loc:scope.locationId,userId:scope.userId,key,body:{position:'ໂຕະ 07'}}]);
 });
+
+test('recovers an online-only action by receipt but never replays it after a missing receipt',async()=>{
+  const online=command('/products/rice/availability',scope,key,{available:false});
+  const calls:Mock[]=[];
+  const api=fake((...args)=>{
+    calls.push(args);
+    if(args[1]==='GET') throw new Failure('NOT_FOUND');
+    return {available:false};
+  });
+  expect(await runCommand(api,scope,online,'recover')).toEqual({state:'blocked',code:'REFRESH_REQUIRED'});
+  expect(calls.map(x=>x[1])).toEqual(['GET']);
+  expect(await runCommand(api,scope,online,'submit')).toEqual({state:'committed',data:{available:false}});
+  expect(calls.map(x=>x[1])).toEqual(['GET','PATCH']);
+});

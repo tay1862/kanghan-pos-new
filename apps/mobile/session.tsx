@@ -6,6 +6,7 @@ import { apiOrigin,createClient,Failure } from './api';
 import type { Catalog,Client,Detail,Identity,Ticket,Unit } from './api';
 import { nativeQueue } from './native-queue';
 import { useCommand } from './use-command';
+import { useLocationUpdates } from './sync';
 
 export type Language='lo'|'th'|'en';
 const labels={
@@ -30,6 +31,11 @@ const operations={
   en:{position:'Table number or ticket name',create:'Open ticket',duplicate:'There is already an open ticket for this table',confirm:'Confirm separate ticket',start:'Start',ready:'Ready',
     recovery:'Outcome unknown. Check the existing command before sending another.',recover:'Check existing command',committed:'Saved',conflict:'Data changed. Refresh and review.',closed:'The business day is not open',request:'Request bill',move:'Move table',addOrder:'Add order',send:'Send to production',note:'Note',plus:'Add',minus:'Remove',total:'Subtotal before discount and tax',sold:'Sold out',review:'Review order',updated:'Price or availability changed. Refresh and review.'},
 };
+const extra={
+  lo:{search:'ຄົ້ນຫາ',merge:'ລວມບິນ',mergeInto:'ເລືອກບິນປາຍທາງ',confirmMerge:'ຢືນຢັນລວມບິນ',void:'ຍົກເລີກສ່ວນນີ້',reason:'ເຫດຜົນ',confirmVoid:'ຢືນຢັນຍົກເລີກ',pick:'ເລືອກ',active:'ກຳລັງເຮັດ',history:'ຍົກເລີກແລ້ວ',sent:'ສົ່ງຄົວເວລາ',sync:'ມີຂໍ້ມູນໃໝ່. ກົດໂຫຼດໃໝ່ເມື່ອພ້ອມ.',availability:'ເມນູໝົດ',reopen:'ເປີດຂາຍ',close:'ໝາຍວ່າໝົດ',cartReset:'ເມນູປ່ຽນ. ໄດ້ລຶບກະຕ່າຮ່າງ ກະລຸນາເລືອກໃໝ່.'},
+  th:{search:'ค้นหา',merge:'รวมบิล',mergeInto:'เลือกบิลปลายทาง',confirmMerge:'ยืนยันรวมบิล',void:'ยกเลิกจานนี้',reason:'เหตุผล',confirmVoid:'ยืนยันยกเลิก',pick:'เลือก',active:'กำลังทำ',history:'ยกเลิกแล้ว',sent:'ส่งครัวเมื่อ',sync:'มีข้อมูลใหม่ โหลดใหม่เมื่อพร้อม',availability:'เมนูหมด',reopen:'เปิดขาย',close:'ทำเครื่องหมายว่าหมด',cartReset:'เมนูเปลี่ยนแล้ว ล้างตะกร้าร่างแล้ว กรุณาเลือกใหม่'},
+  en:{search:'Search',merge:'Merge tickets',mergeInto:'Choose the destination ticket',confirmMerge:'Confirm merge',void:'Void this portion',reason:'Reason',confirmVoid:'Confirm void',pick:'Select',active:'In progress',history:'Cancelled',sent:'Sent to production at',sync:'New updates. Refresh when ready.',availability:'Menu availability',reopen:'Make available',close:'Mark sold out',cartReset:'The menu changed. The draft cart was cleared; choose items again.'},
+};
 const appOrigin=apiOrigin(process.env.EXPO_PUBLIC_KANGHAN_API_ORIGIN);
 const client=appOrigin?createClient(appOrigin,SecureStore):null;
 const openQueue=appOrigin?nativeQueue(appOrigin):undefined;
@@ -48,7 +54,8 @@ const statusLabels={
 };
 const statusName=(s:string,locale:Language)=>(statusLabels[locale] as Record<string,string>)[s]??s;
 type Pane='tickets'|'catalog'|'production';
-type Page={kind:'tickets';rows:Ticket[];next:number|null}|{kind:'catalog';rows:Catalog['products'];next:string|null}|
+type AvailabilityProduct={id:string;name:string;available:number};
+type Page={kind:'availability';value:{catalogVersion:number;products:AvailabilityProduct[];nextCursor:string|null}}|{kind:'tickets';rows:Ticket[];next:number|null}|{kind:'catalog';rows:Catalog['products'];next:string|null}|
   {kind:'production';rows:Unit[];next:string|null}|{kind:'detail';value:Detail};
 type Layout={ink:string;panel:string;brand:string};
 function Action({title,press,style,disabled=false,selected=false}:{title:string;press:()=>void;style:Layout;disabled?:boolean;selected?:boolean}){
@@ -168,10 +175,11 @@ function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired}:{a
 
 function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired}:{api:Client;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   const tx=useCommand(api,queue,userId,loc);
+  const updates=useLocationUpdates(api,userId,loc,onExpired);
   const [position,setPosition]=useState('');
   const [generation,setGeneration]=useState(0);
   const [duplicatePosition,setDuplicatePosition]=useState<string>();
-  const t=labels[locale],o=operations[locale];
+  const t=labels[locale],o=operations[locale],e=extra[locale];
   const submit=async (route?:string,body?:Record<string,unknown>)=>{
     const out=await tx.submit(route,body);
     if(out?.state==='committed'){setPosition('');setDuplicatePosition(undefined);setGeneration(n=>n+1);}
@@ -182,7 +190,7 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
   const code=tx.result?.state==='blocked'?tx.result.code:undefined;
   const duplicate=code==='DUPLICATE_POSITION' && duplicatePosition===position.trim();
   const message=tx.job?o.recovery:tx.result?.state==='committed'?o.committed:duplicate?o.duplicate:
-    code==='DAY_CLOSED'?o.closed:code && ['PRICE_CHANGED','PRODUCT_UNAVAILABLE','ROUTE_UNAVAILABLE'].includes(code)?o.updated:code?.endsWith('CONFLICT')?o.conflict:code?explain(new Failure(code),t):null;
+    code==='DAY_CLOSED'?o.closed:code && ['PRICE_CHANGED','PRODUCT_UNAVAILABLE','ROUTE_UNAVAILABLE'].includes(code)?o.updated:(code?.endsWith('CONFLICT')||code==='REFRESH_REQUIRED')?o.conflict:code?explain(new Failure(code),t):null;
   return <View style={s.section}>
     {pane==='tickets' && <View style={[s.panel,{backgroundColor:style.panel}]}>
       <TextInput accessibilityLabel={o.position} value={position} onChangeText={value=>{setPosition(value);setDuplicatePosition(undefined);}} placeholder={o.position}
@@ -193,38 +201,50 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
       {duplicate && <Action title={o.confirm} style={style} disabled={!position.trim()||!canMutate}
         press={()=>void submit('/tickets',{clientTicketId:randomUUID(),position:position.trim(),confirmDuplicate:true})}/>}
     </View>}
+    {updates.updated && <Text accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>{e.sync}</Text>}
     {message && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>{message}</Text>}
     {tx.job && <Action title={o.recover} style={style} disabled={!tx.loaded||tx.busy} press={()=>void submit()}/>}
     {(pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
-      locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit}/>}
+      locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge}/>}
   </View>;
 }
-function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,submit}:{
+function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,submit,onRefresh}:{
   api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void;
-  canMutate:boolean;position:string;submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
+  canMutate:boolean;position:string;onRefresh:()=>void;submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
 }){
-  const t=labels[locale],o=operations[locale];
+  const t=labels[locale],o=operations[locale],e=extra[locale];
   const [ticket,setTicket]=useState<string>();
   const [state,stage]=useState<Page>();
   const [error,setError]=useState<unknown>();
   const [pending,setPending]=useState(true);
   const [reload,refresh]=useState(0);
   const [cursor,setCursor]=useState<string|number|null>(null);
+  const [searchText,setSearchText]=useState('');
+  const [search,setSearch]=useState('');
+  const [filter,setFilter]=useState<string>();
+  const [selection,selectUnit]=useState<Unit[]>([]);
+  const [merge,setMerge]=useState(false);
+  const [voiding,setVoiding]=useState<string>();
+  const [reason,setReason]=useState('');
+  const [product,setProduct]=useState<AvailabilityProduct>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: the refresh counter forces a new request with the same scope
   useEffect(()=>{
     let active=true;
     const load=async():Promise<Page>=>{
       if(ticket) return {kind:'detail',value:await api.read<Detail>(`/tickets/${ticket}`,'GET',{loc})};
-      const suffix=cursor===null?'':`?after=${encodeURIComponent(cursor)}`;
+      const query={after:cursor??undefined,search:search||undefined,limit:24};
       if(pane==='tickets'){
-        const page=await api.read<{tickets:Ticket[];nextCursor:number|null}>(`/tickets${suffix}`,'GET',{loc});
+        const page=await api.read<{tickets:Ticket[];nextCursor:number|null}>('/tickets','GET',{loc,query});
         return {kind:'tickets',rows:page.tickets,next:page.nextCursor};
       }
       if(pane==='catalog'){
-        const page=await api.read<Catalog&{nextCursor:string|null}>(`/products${suffix}`,'GET',{loc});
+        const page=await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{loc,query});
         return {kind:'catalog',rows:page.products,next:page.nextCursor};
       }
-      const page=await api.read<{units:Unit[];nextCursor:string|null}>(`/stations/${station}/tasks${suffix}`,'GET',{loc});
+      if(filter==='AVAILABILITY') return {kind:'availability',value:await api.read<{
+        catalogVersion:number;products:AvailabilityProduct[];nextCursor:string|null
+      }>(`/stations/${station}/availability`,'GET',{loc,query:{after:cursor??undefined}})};
+      const page=await api.read<{units:Unit[];nextCursor:string|null}>(`/stations/${station}/tasks`,'GET',{loc,query:{after:cursor??undefined,status:filter}});
       return {kind:'production',rows:page.units,next:page.nextCursor};
     };
     load().then(x=>{if(active)stage(x);}).catch(e=>{
@@ -233,27 +253,64 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,
       setError(e);
     }).finally(()=>{if(active)setPending(false);});
     return ()=>{active=false;};
-  },[api,loc,pane,station,ticket,reload,cursor,onExpired]);
-  function change(next:()=>void){setPending(true);stage(undefined);setError(undefined);next();}
+  },[api,loc,pane,station,ticket,reload,cursor,search,filter,onExpired]);
+  function change(next:()=>void){setPending(true);stage(undefined);setError(undefined);selectUnit([]);setProduct(undefined);setReason('');next();}
+  function choose(x:Unit){
+    selectUnit(old=>old.some(u=>u.id===x.id)?old.filter(u=>u.id!==x.id):
+      old.length<25 && (!old.length||(old[0].status===x.status&&old[0].ticketId===x.ticketId))?[...old,x]:old);
+  }
+  const bulkAction=selection[0]?.status==='PENDING'?'START':'READY';
   return <View style={[s.panel,{backgroundColor:style.panel}]}>
     <View style={s.row}>
       {ticket && <Action title={t.back} press={()=>change(()=>setTicket(undefined))} style={style}/>}
-      <Action title={t.refresh} press={()=>change(()=>{setCursor(null);refresh(reload+1);})} style={style} disabled={pending}/>
+      <Action title={t.refresh} press={()=>change(()=>{setCursor(null);refresh(reload+1);onRefresh();})} style={style} disabled={pending}/>
     </View>
+    {!ticket && pane!=='production' && <View style={s.row}>
+      <TextInput accessibilityLabel={e.search} value={searchText} onChangeText={setSearchText} maxLength={80}
+        placeholder={e.search} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+      <Action title={e.search} style={style} disabled={pending}
+        press={()=>change(()=>{setCursor(null);setSearch(searchText.trim());refresh(reload+1);})}/>
+    </View>}
+    {pane==='production' && <View style={s.row}>
+      {[[undefined,e.active],['READY',o.ready],['CANCELLED',e.history],['AVAILABILITY',e.availability]].map(([key,label])=>
+        <Action key={label} title={label as string} style={style} selected={key===filter} disabled={pending||key===filter}
+          press={()=>change(()=>{setFilter(key);setCursor(null);})}/>)}
+    </View>}
+    {selection.length>1 && <Action title={`${bulkAction==='START'?o.start:o.ready} ×${selection.length}`} style={style} disabled={!canMutate}
+      press={()=>void submit('/production/units/bulk',{action:bulkAction,units:selection.map(u=>({id:u.id,expectedVersion:u.version}))})}/>}
     {pending && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
     {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
-    {state && state.kind!=='detail' && !state.rows.length && <Text style={[s.copy,{color:style.ink}]}>{t.empty}</Text>}
+    {state && state.kind!=='detail' && state.kind!=='availability' && !state.rows.length && <Text style={[s.copy,{color:style.ink}]}>{t.empty}</Text>}
     {state?.kind==='tickets' && state.rows.map(x=><Action key={x.id} title={`#${x.ticketNo} · ${x.position} · ${statusName(x.status,locale)}`}
-      press={()=>change(()=>setTicket(x.id))} style={style}/>)}
+      press={()=>change(()=>{setMerge(false);setVoiding(undefined);setReason('');setTicket(x.id);})} style={style}/>)}
     {state?.kind==='catalog' && state.rows.map(x=><Text key={x.id} style={[s.copy,{color:style.ink}]}>{x.name} · {amount(x.priceLak,locale)}</Text>)}
     {state?.kind==='production' && state.rows.map(x=><View key={x.id} style={s.row}>
       <Text style={[s.copy,{color:style.ink}]}>{x.position} · {x.name} · {statusName(x.status,locale)}{x.note?` · ${x.note}`:''}</Text>
-      {['PENDING','PREPARING'].includes(x.status) && <Action title={x.status==='PENDING'?o.start:o.ready}
-        press={()=>void submit(`/production/units/${x.id}/${x.status==='PENDING'?'start':'ready'}`,{expectedVersion:x.version})}
-        style={style} disabled={!canMutate}/>}
+      <Text style={[s.copy,{color:style.ink}]}>{e.sent} {new Date(x.submittedAt).toLocaleTimeString(formats[locale],{hour:'2-digit',minute:'2-digit'})}</Text>
+      {['PENDING','PREPARING'].includes(x.status) && <>
+        <Action title={x.status==='PENDING'?o.start:o.ready}
+          press={()=>void submit(`/production/units/${x.id}/${x.status==='PENDING'?'start':'ready'}`,{expectedVersion:x.version})}
+          style={style} disabled={!canMutate}/>
+        <Action title={e.pick} press={()=>choose(x)} selected={selection.some(u=>u.id===x.id)} style={style}
+          disabled={!canMutate || (!!selection.length && (selection[0].status!==x.status||selection[0].ticketId!==x.ticketId))}/>
+      </>}
       </View>)}
-    {state && state.kind!=='detail' && state.next!==null &&
+    {state && state.kind!=='detail' && state.kind!=='availability' && state.next!==null &&
       <Action title={t.more} press={()=>change(()=>setCursor(state.next))} style={style}/>}
+    {state?.kind==='availability' && <View style={s.section}>
+      {!state.value.products.length && <Text style={[s.copy,{color:style.ink}]}>{t.empty}</Text>}
+      {state.value.products.map(x=><Action key={x.id} title={`${x.name}${x.available===1?'':` · ${o.sold}`}`} style={style}
+        selected={product?.id===x.id} disabled={!canMutate} press={()=>{setProduct(x);setReason('');}}/>)}
+      {product && <View style={s.row}>
+        <TextInput accessibilityLabel={e.reason} value={reason} onChangeText={setReason} maxLength={250}
+          placeholder={e.reason} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+        <Action title={product.available===1?e.close:e.reopen} style={style} disabled={!canMutate||!reason.trim()}
+          press={()=>void submit(`/products/${product.id}/availability`,{stationId:station,available:product.available!==1,
+            reason:reason.trim(),expectedCatalogVersion:state.value.catalogVersion})}/>
+      </View>}
+      {state.value.nextCursor!==null && <Action title={t.more} style={style}
+        press={()=>change(()=>setCursor(state.value.nextCursor))}/>}
+    </View>}
     {state?.kind==='detail' && <View style={s.section}>
       <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>#{state.value.ticketNo} · {state.value.position}</Text>
       <Text style={[s.copy,{color:style.ink}]}>{statusName(state.value.status,locale)} · {amount(state.value.itemSubtotalLak,locale)}</Text>
@@ -265,31 +322,99 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,
       </View>}
       {['OPEN','BILL_REQUESTED'].includes(state.value.status) && <OrderDraft ticket={state.value.id} api={api} loc={loc}
         locale={locale} style={style} enabled={canMutate} submit={submit}/>}
-      {state.value.portions.map(x=><Text key={x.unitId} style={[s.copy,{color:style.ink}]}>{x.name} #{x.ordinal} · {statusName(x.status,locale)}</Text>)}
+      {['OPEN','BILL_REQUESTED'].includes(state.value.status) &&
+        <Action title={e.merge} style={style} press={()=>setMerge(!merge)} selected={merge} disabled={!canMutate}/>}
+      {merge && <MergePicker api={api} loc={loc} source={state.value} locale={locale} style={style} canMutate={canMutate} submit={submit}/>}
+      {state.value.portions.map(x=><View key={x.unitId} style={s.section}>
+        <Text style={[s.copy,{color:style.ink}]}>{x.name} #{x.ordinal} · {statusName(x.status,locale)}</Text>
+        {x.status==='PENDING' && ['OPEN','BILL_REQUESTED'].includes(state.value.status) &&
+          <Action title={e.void} style={style} selected={voiding===x.unitId} disabled={!canMutate}
+            press={()=>{setVoiding(voiding===x.unitId?undefined:x.unitId);setReason('');}}/>}
+        {voiding===x.unitId && x.status==='PENDING' && <View style={s.row}>
+          <TextInput accessibilityLabel={e.reason} value={reason} onChangeText={setReason} maxLength={250}
+            placeholder={e.reason} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+          <Action title={e.confirmVoid} style={style} disabled={!canMutate||!reason.trim()}
+            press={()=>void submit(`/order-items/${x.itemId}/void`,{units:[{id:x.unitId,expectedVersion:x.version}],reason:reason.trim()})}/>
+        </View>}
+      </View>)}
     </View>}
+  </View>;
+}
+function MergePicker({api,loc,source,locale,style,canMutate,submit}:{
+  api:Client;loc:string;source:Detail;locale:Language;style:Layout;canMutate:boolean;
+  submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
+}){
+  const t=labels[locale],e=extra[locale];
+  const [query,setQuery]=useState('');
+  const [search,setSearch]=useState('');
+  const [rows,setRows]=useState<Ticket[]>([]);
+  const [cursor,setCursor]=useState<number|null>(null);
+  const [target,select]=useState<Ticket>();
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState<unknown>();
+  async function load(append=false){
+    setLoading(true);setError(undefined);select(undefined);
+    const value=append?search:query.trim();
+    if(!append){setSearch(value);setRows([]);setCursor(null);}
+    try{
+      const response=await api.read<{tickets:Ticket[];nextCursor:number|null}>('/tickets','GET',{
+        loc,query:{after:append?(cursor??undefined):undefined,limit:24,search:value||undefined},
+      });
+      const tickets=response.tickets.filter(x=>x.id!==source.id);
+      setRows(old=>append?[...old,...tickets]:tickets);
+      setCursor(response.nextCursor);
+    }catch(err){setError(err);}
+    finally{setLoading(false);}
+  }
+  return <View style={s.section}>
+    <Text style={[s.copy,{color:style.ink}]}>{e.mergeInto}</Text>
+    <View style={s.row}>
+      <TextInput accessibilityLabel={e.search} value={query} onChangeText={setQuery} maxLength={80}
+        placeholder={e.search} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+      <Action title={e.search} style={style} press={()=>void load()} disabled={loading||!canMutate}/>
+    </View>
+    {loading && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
+    {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
+    {rows.map(x=><Action key={x.id} title={`#${x.ticketNo} · ${x.position}`} style={style}
+      selected={target?.id===x.id} press={()=>select(x)} disabled={!canMutate||loading}/>)}
+    {cursor!==null && <Action title={t.more} press={()=>void load(true)} style={style} disabled={loading||!canMutate}/>}
+    {target && <Action title={`${e.confirmMerge}: #${source.ticketNo} → #${target.ticketNo}`} style={style} disabled={!canMutate||loading}
+      press={()=>void submit('/tickets/merge',{sourceId:source.id,targetId:target.id,sourceVersion:source.version,targetVersion:target.version})}/>}
   </View>;
 }
 function OrderDraft({ticket,api,loc,locale,style,enabled,submit}:{
   ticket:string;api:Client;loc:string;locale:Language;style:Layout;enabled:boolean;
   submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
 }){
-  const o=operations[locale],t=labels[locale];
+  const o=operations[locale],t=labels[locale],e=extra[locale];
   const [catalog,setCatalog]=useState<Catalog&{nextCursor?:string|null}>();
   const [draft,setDraft]=useState<Record<string,{quantity:number;note:string}>>({});
+  const [seen,setSeen]=useState<Catalog['products']>([]);
+  const [searchText,setSearchText]=useState('');
+  const [search,setSearch]=useState('');
+  const [reset,setReset]=useState(false);
   const [review,setReview]=useState(false);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState<unknown>();
-  const selected=catalog?.products.filter(p=>draft[p.id]?.quantity>0)??[];
+  const selected=seen.filter(p=>draft[p.id]?.quantity>0);
   const qty=selected.reduce((n,p)=>n+draft[p.id].quantity,0);
   const subtotal=selected.reduce((n,p)=>n+draft[p.id].quantity*p.priceLak,0);
-  async function load(){
-    setLoading(true);setError(undefined);setReview(false);
+  async function load(append=false){
+    setLoading(true);setError(undefined);setReview(false);setReset(false);
+    const value=append?search:searchText.trim();
     try{
-      const next=await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{loc});
-      // Keep reviewed edits until the operator explicitly removes them; unavailable rows cannot be sent.
-      setCatalog(next);
-      setDraft(old=>Object.fromEntries(Object.entries(old).filter(([id])=>next.products.some(p=>p.id===id))));
-    }catch(e){setError(e);}
+      const next=await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{
+        loc,query:{limit:24,search:value||undefined,after:append?(catalog?.nextCursor??undefined):undefined},
+      });
+      if(catalog && next.catalogVersion!==catalog.catalogVersion){
+        const clean=append?await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{loc,query:{limit:24,search:value||undefined}}):next;
+        setReset(qty>0);setDraft({});setSeen(clean.products);setCatalog(clean);
+      }else{
+        setCatalog(append && catalog?{...next,products:[...new Map([...catalog.products,...next.products].map(p=>[p.id,p])).values()]}:next);
+        setSeen(old=>[...new Map([...old,...next.products].map(p=>[p.id,p])).values()]);
+      }
+      setSearch(value);
+    }catch(err){setError(err);}
     finally{setLoading(false);}
   }
   function step(id:string,diff:number){
@@ -301,12 +426,17 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,submit}:{
     });
   }
   const products=review?selected:catalog?.products??[];
-  const allowed=enabled && qty>0 && selected.every(x=>x.available===1) && Number.isSafeInteger(subtotal);
+  const allowed=enabled && !loading && qty>0 && selected.every(x=>x.available===1) && Number.isSafeInteger(subtotal);
   return <View style={s.section}>
     <Action title={catalog?t.refresh:o.addOrder} style={style} press={()=>void load()} disabled={!enabled||loading}/>
     {loading && <ActivityIndicator color={style.brand} accessibilityLabel={t.wait}/>}
     {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
-    {catalog?.nextCursor && <Text style={[s.copy,{color:style.ink}]}>{t.catalog}: 100+</Text>}
+    {reset && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{e.cartReset}</Text>}
+    {catalog && !review && <View style={s.row}>
+      <TextInput accessibilityLabel={e.search} value={searchText} onChangeText={setSearchText} maxLength={80}
+        placeholder={e.search} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+      <Action title={e.search} style={style} press={()=>void load()} disabled={!enabled||loading}/>
+    </View>}
     {products.map(p=><View key={p.id} style={s.section}>
       <Text style={[s.copy,{color:style.ink}]}>{p.name} · {amount(p.priceLak,locale)}{p.available!==1?` · ${o.sold}`:''}</Text>
       {review?<Text style={[s.copy,{color:style.ink}]}>×{draft[p.id].quantity} {draft[p.id].note}</Text>:<View style={s.row}>
@@ -318,6 +448,7 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,submit}:{
         editable={enabled} onChangeText={note=>setDraft(old=>({...old,[p.id]:{...old[p.id],note}}))}
         maxLength={250} placeholder={o.note} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand}]}/>}
     </View>)}
+    {catalog?.nextCursor && !review && <Action title={t.more} style={style} press={()=>void load(true)} disabled={!enabled||loading}/>}
     {catalog && qty>0 && <Text style={[s.copy,{color:style.ink}]}>{o.total}: {amount(subtotal,locale)}</Text>}
     {catalog && !review && <Action title={o.review} style={style} press={()=>setReview(true)} disabled={!allowed}/>}
     {catalog && review && <View style={s.row}>

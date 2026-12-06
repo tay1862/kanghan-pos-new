@@ -5,9 +5,9 @@ export type Identity={
   stations:{locationId:string;stationId:string;stationName:string}[];
 };
 export type Ticket={id:string;ticketNo:number;position:string;status:string;version:number};
-export type Detail=Ticket&{itemSubtotalLak:number;portions:{unitId:string;name:string;ordinal:number;status:string}[]};
+export type Detail=Ticket&{itemSubtotalLak:number;portions:{unitId:string;itemId:string;version:number;name:string;ordinal:number;status:string}[]};
 export type Catalog={catalogVersion:number;products:{id:string;name:string;priceLak:number;available:number}[]};
-export type Unit={id:string;position:string;name:string;status:string;version:number;note:string};
+export type Unit={id:string;ticketId:string;submittedAt:string;position:string;name:string;status:string;version:number;note:string};
 export class Failure extends Error{
   constructor(readonly code:string){super(code);}
 }
@@ -24,7 +24,7 @@ type Storage={
   setItemAsync(key:string,value:string):Promise<void>;
   deleteItemAsync(key:string):Promise<void>;
 };
-type Payload={body?:object;loc?:string;key?:string;userId?:string};
+type Payload={body?:object;loc?:string;key?:string;userId?:string;query?:Record<string,string|number|undefined>};
 const signed=(session:string|null)=>session!==null && session.length<512 && /^[-a-z0-9_%+/=]+\.[-a-z0-9_%+/=]+$/i.test(session);
 export function createClient(origin:string,store:Storage,fetcher=fetch){
   if(apiOrigin(origin)!==origin) throw new Failure('INVALID_ORIGIN');
@@ -33,9 +33,12 @@ export function createClient(origin:string,store:Storage,fetcher=fetch){
   let actor:string|null=null;
   const send=async (path:string,method:string,args:Payload={},auth=true)=>{
     if(!/^\/[a-z0-9/_-]+(?:\?[a-zA-Z0-9=&_-]+)?$/i.test(path)) throw new Failure('INVALID_PATH');
-    const {body,key,loc}=args;
+    const {body,key,loc,query}=args;
+    if(query && path.includes('?')) throw new Failure('INVALID_PATH');
+    const params=Object.entries(query??{}).filter(([,value])=>value!==undefined)
+      .map(([key,value])=>`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`).join('&');
     try{
-      return await fetcher(`${origin}/api/v1${path}`,{method,credentials:'omit',redirect:'error',
+      return await fetcher(`${origin}/api/v1${path}${params?`?${params}`:''}`,{method,credentials:'omit',redirect:'error',
         headers:{Origin:origin,Accept:'application/json',...(auth&&token?{Authorization:`Bearer ${token}`}:{}),
           ...(body?{'Content-Type':'application/json'}:{}),...(key?{'Idempotency-Key':key}:{}),...(loc?{'X-Location-Id':loc}:{})},
         ...(body?{body:JSON.stringify(body)}:{}),});

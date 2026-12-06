@@ -39,6 +39,10 @@ test('saves only a signed credential, scopes requests and clears after revocatio
   expect(seen[1].headers.get('Origin')).toBe(origin);
   await api.read<Identity>('/tickets','GET',{loc:'branch'});
   expect(seen.at(-1)?.headers.get('X-Location-Id')).toBe('branch');
+  await api.read('/products','GET',{loc:'branch',query:{search:'ເຂົ້າ & tea',limit:24,after:undefined}});
+  expect(new URL(seen.at(-1)?.path??'').searchParams.get('search')).toBe('ເຂົ້າ & tea');
+  expect(new URL(seen.at(-1)?.path??'').searchParams.get('limit')).toBe('24');
+  expect(new URL(seen.at(-1)?.path??'').searchParams.has('after')).toBe(false);
   await expect(api.read('/../untrusted')).rejects.toHaveProperty('code','INVALID_PATH');
   revoked=true;
   await expect(api.read('/me')).rejects.toHaveProperty('code','UNAUTHENTICATED');

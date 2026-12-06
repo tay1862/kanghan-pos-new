@@ -10,6 +10,7 @@ import type {C,Env} from './http';
 import { cash,command,err,input,json,requireRole,uuid,ver } from './http';
 import { registerOrderRoutes } from './orders';
 import { registerMergeRoute } from './merge';
+import { registerSyncRoutes } from './sync';
 import { registerStaffRoutes, usernameField } from './staff';
 
 const app = new Hono<Env>();
@@ -99,10 +100,10 @@ app.get('/api/v1/me',async c=>{
   const actor=c.get('actor');
   const db=c.get('db');
   const roles=await statement(db,'SELECT r.location_id AS locationId,l.name AS locationName,r.role FROM active_roles r JOIN business_locations l ON l.id=r.location_id WHERE r.user_id=? ORDER BY r.location_id,r.role',actor).all();
-  const stations=await statement(db,`SELECT a.location_id AS locationId,a.station_id AS stationId,s.name AS stationName
-    FROM station_assignments a JOIN stations s ON s.id=a.station_id AND s.location_id=a.location_id
-    WHERE a.user_id=? AND s.active=1 AND EXISTS(SELECT 1 FROM active_roles r
-      WHERE r.user_id=a.user_id AND r.location_id=a.location_id AND r.role='PRODUCTION') ORDER BY a.location_id,a.station_id`,actor).all();
+  const stations=await statement(db,`SELECT s.location_id AS locationId,s.id AS stationId,s.name AS stationName
+    FROM stations s WHERE EXISTS(SELECT 1 FROM active_roles r WHERE r.user_id=? AND r.location_id=s.location_id
+      AND (r.role='OWNER' OR (r.role='PRODUCTION' AND s.active=1 AND EXISTS(SELECT 1 FROM station_assignments a
+        WHERE a.user_id=r.user_id AND a.location_id=s.location_id AND a.station_id=s.id)))) ORDER BY s.location_id,s.id`,actor).all();
   return json(c,{userId:actor,roles:roles.results,stations:stations.results});
 });
 app.get('/api/v1/commands/:key',async c=>{
@@ -134,7 +135,7 @@ app.get('/api/v1/tickets',async c=>{
   const search=c.req.query('search')?.trim()??'';
   if(!n.success||!after.success||search.length>80) throw new ApiError('INVALID_INPUT',400);
   const {results}=await statement(c.get('db'),`SELECT ${ticketSelect} FROM tickets WHERE location_id=? AND ticket_no>? AND ${openTicket}
-    AND instr(position,?)>0 ORDER BY ticket_no LIMIT ?`,c.get('location'),after.data,search,n.data+1).all<Ticket>();
+    AND (instr(lower(position),lower(?))>0 OR CAST(ticket_no AS TEXT)=?) ORDER BY ticket_no LIMIT ?`,c.get('location'),after.data,search,search.replace(/^#/,''),n.data+1).all<Ticket>();
   const rows=results.slice(0,n.data);
   return json(c,{tickets:rows,nextCursor:results.length>n.data ? rows.at(-1)?.ticketNo ?? null : null});
 });
@@ -183,6 +184,7 @@ app.post('/api/v1/tickets',async c=>{
   return json(c,result,201);
 });
 registerStaffRoutes(app);
+registerSyncRoutes(app);
 registerOrderRoutes(app);
 registerMergeRoute(app);
 app.post('/api/v1/tickets/:id/:action',async c=>{
