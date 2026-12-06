@@ -1,17 +1,28 @@
-# Task status
+# Kanghan POS task status
 
-| Task | State | Scope and evidence |
+Statuses describe evidence, not owner acceptance. The original requirements, decisions, task reports and test sheets remain outside the public repo.
+
+| Task | State | Evidence and gap |
 | --- | --- | --- |
-| T00 | Ready for review | Requirements and repository baseline; internal source documents are not included in the public repository. |
-| T01 | Blocked | Native JS export, Workers dry-run, and local D1/username-plugin smoke passed. Synthetic username sign-in and logout passed; actual staff provisioning, signed builds and distribution are not verified. |
-| T02 | Blocked | DPDA M804 proof requires a real printer and Android/iPhone; no hardware result claimed. |
-| T03 | Ready for review | Local Miniflare D1 verified parallel start/void, payment concurrency, idempotent replay and rollback of command/ledger/audit/outbox; hosted D1 is not tested. |
-| T04 | Blocked | Synthetic WebSocket disconnect/reconnect and dedup passed. No shop Wi-Fi coverage or native push evidence. |
-| T05 | In progress | Bun monorepo, lint, typecheck, unit tests, health API and bundle checks. Ten unit tests and a fresh source export check passed; GitHub Actions verification and gate review tracked separately. |
-| T06 | In progress | Lao, Thai, English role preview, color scheme and 48 dp buttons. Full 25-screen design and device accessibility verification pending. |
-| T07 | In progress | Synthetic username sign-in, signup denial, logout and scoped role policy passed locally. Real Owner provisioning and authenticated API remain gated. |
-| T08 | Not started | Core migrations and integrated commands remain gated. |
-| T09–T13 | Exploratory rules only | Pure tests cover station resolution, position label, per-portion plan and Start/Ready/cancel. No production API, persistence or merge implementation. |
-| T14–T37 | Not started | Notifications, tills, native print, reports, signed UAT and release work remain. |
+| T00 | Ready for review | Requirements and repository baseline documented privately. |
+| T01 | Blocked for release | JS exports, Worker dry-run and local username compatibility verified; signed install/distribution not verified. |
+| T02 | Blocked | Physical DPDA M804 + representative Android/iPhone unavailable for paper, cut and recovery tests. |
+| T03 | Ready for review | D1 emulator checked concurrent commands, replay, conflict and rollback; not hosted D1. |
+| T04 | Blocked | Local reconnect/dedup spike passed. Shop Wi-Fi and native push not tested. |
+| T05 | In progress | Frozen Bun workspace, lint, typecheck, units, bundle and local integration. Remote CI result not claimed. |
+| T06 | In progress | Localized mobile preview; all 25 screens and physical accessibility acceptance incomplete. |
+| T07 | In progress | Actual Worker username sessions, public signup disabled, location/role guards, active membership lookup and logout verified locally; Owner provisioning/reset/recovery not production-ready. |
+| T08 | In progress | Auth/core/order migrations applied to disposable D1. Command receipt, audit and outbox atomic; injected failure rolled back. Hosted migrations and recovery not tested. |
+| T09 | In progress | Catalog reads, server price, availability and explicit station fallback in local order API. Admin CRUD and station availability edits incomplete. |
+| T10 | In progress | Owner opens day; ticket list, detail, concurrent numbers, free-text duplicate confirmation and bill request verified. Bill request persists without delivery. |
+| T11 | In progress | Concurrent order append, snapshots, per-portion allocation, stale catalog, invalid order, replay and rollback verified locally. Finance/tax flow is not implemented. |
+| T12 | In progress | Move and same-day unpaid merge, stale-version conflict, source redirect and amount conservation verified locally. Financial lock/payment integration still pending. |
+| T13 | In progress | Scoped queue, Start/Ready, bulk validation, pending void, race and preserved history verified locally. Owner override/reroute incomplete. |
+| T14 | In progress | Durable outbox records; notification dispatch, inbox, provider and mobile realtime not integrated. |
+| T15–T16 | Exploratory rules only | Whole-Kip split allocation, mixed tender, partial and refund cap unit tests. No checkout, payment or refund API or ledger.  |
+| T17–T24 | Not started | Integrated mobile sign-in, tickets, KDS, notifications, checkout, offline cache/queue and administration. |
+| T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
+| T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |
+| T33–T37 | Not started | Signed builds, store distribution, staff UAT, pilot and production handoff. |
 
-Production deployment and store release remain gated. No actual payment, signed APK/IPA, hardware pass or sales claim.
+Reproduce software evidence: `bun run check` and `bun run --cwd apps/api check:local-api`. No live deployment or store/device acceptance.

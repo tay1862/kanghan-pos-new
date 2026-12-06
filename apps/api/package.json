@@ -1,1 +1,21 @@
-{"name":"@kanghan/api","version":"0.0.0","private":true,"type":"module","scripts":{"check:bundle":"wrangler deploy --dry-run --env= --outdir dist"},"dependencies":{"@kanghan/contracts":"workspace:*","hono":"4.13.23"},"devDependencies":{"wrangler":"4.171.0"}}
+{
+  "name": "@kanghan/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check:bundle": "wrangler deploy --dry-run --env= --outdir dist",
+    "check:local-api": "bash tests/run-local.sh"
+  },
+  "dependencies": {
+    "@kanghan/contracts": "workspace:*",
+    "@kanghan/domain": "workspace:*",
+    "better-auth": "1.7.29",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "wrangler": "4.171.0"
+  }
+}

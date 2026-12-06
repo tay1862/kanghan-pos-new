@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readdir,readFile } from 'node:fs/promises';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+const app = new URL('../../../../apps/api/',import.meta.url);
+const mf=new Miniflare(await convertV4MiniflareOptions({
+  modules:true,script:await readFile(new URL('dist/local/local-test-worker.js',app),'utf8'),
+  compatibilityDate:'2026-12-06',compatibilityFlags:['nodejs_compat'],
+  d1Databases:{DB:'kanghan-synthetic-api'},bindings:{BETTER_AUTH_SECRET:randomUUID()+randomUUID(),BETTER_AUTH_URL:'http://localhost'},
+}));
+try {
+  const db=await mf.getD1Database('DB');
+  const files=await readdir(new URL('migrations/',app));
+  for(const name of files.filter(x=>x.endsWith('.sql')).sort()){
+    const sql=await readFile(new URL('migrations/'+name,app),'utf8');
+    const statements=sql.split('\n').reduce((a,l)=>{
+      if(!l.trim()||l.trim().startsWith('--')) return a;
+      a.current+=(a.current?'\n':'')+l;
+      if(l.trim().endsWith(';')) {a.done.push(a.current);a.current='';}
+      return a;
+    },{current:'',done:[]});
+    assert.equal(statements.current,'');
+    await db.batch(statements.done.map(x=>db.prepare(x)));
+  }
+  const send=(path,{method='GET',cookie,key,body,loc='restaurant',origin='http://localhost'}={})=>mf.dispatchFetch('http://localhost'+path,{
+    method,headers:{origin,'X-Location-Id':loc,'CF-Connecting-IP':'192.0.2.1',...(cookie?{cookie}:{}),...(key?{'Idempotency-Key':key}:{}),
+      ...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})
+  });
+  const check=async(res,status,code)=>{
+    const body=await res.json();
+    assert.equal(res.status,status,JSON.stringify(body));
+    if(code) assert.equal(body.error.code,code);
+    return body.data;
+  };
+  const identities=await (await send('/test-fixtures',{method:'POST'})).json();
+  const login=async user=>{
+    const response=await send('/api/v1/auth/sign-in/username',{method:'POST',body:{username:user.username,password:user.password}});
+    assert.equal(response.status,200,await response.clone().text());
+    return response.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+  };
+  const [owner,staff,kds,other]=await Promise.all(identities.map(login));
+  const post=(path,cookie,body,key=randomUUID(),extra={})=>send('/api/v1'+path,{method:'POST',cookie,body,key,...extra});
+  await check(await post('/auth/sign-up/email',undefined,{}),404,'NOT_FOUND');
+  await check(await send('/api/v1/me'),401,'UNAUTHENTICATED');
+  assert.equal((await check(await send('/api/v1/me',{cookie:staff}),200)).roles[0].role,'STAFF');
+  await check(await post('/business-days/open',staff,{openingFloatLak:0}),403,'FORBIDDEN');
+  await check(await post('/business-days/open',owner,{openingFloatLak:0},randomUUID(),{origin:'https://example.test'}),403,'FORBIDDEN');
+  const order={clientTicketId:randomUUID(),position:'ໂຕະ 07'};
+  await check(await post('/tickets',staff,order),409,'DAY_CLOSED');
+  const dayKey=randomUUID();
+  const day=await check(await post('/business-days/open',owner,{openingFloatLak:100000},dayKey),201);
+  assert.deepEqual(await check(await post('/business-days/open',owner,{openingFloatLak:100000},dayKey),201),day);
+  await check(await post('/business-days/open',owner,{openingFloatLak:100001},dayKey),409,'IDEMPOTENCY_MISMATCH');
+  const key=randomUUID();
+  const [a,b]=await Promise.all([post('/tickets',staff,order,key),post('/tickets',staff,order,key)].map(async r=>check(await r,201)));
+  assert.deepEqual(a,b);
+  await check(await post('/tickets',staff,{...order,position:'12'},key),409,'IDEMPOTENCY_MISMATCH');
+  await check(await post('/tickets',staff,{...order,clientTicketId:randomUUID()}),409,'DUPLICATE_POSITION');
+  const create=async position=>check(await post('/tickets',staff,{...order,clientTicketId:randomUUID(),position,confirmDuplicate:true}),201);
+  const parallel=await Promise.all([create('ໂຕະ 07'),create('18'),create('19'),create('20')]);
+  assert.equal(new Set([a,...parallel].map(r=>r.ticketNo)).size,5);
+  await check(await send('/api/v1/tickets',{cookie:kds}),403,'FORBIDDEN');
+  await check(await send('/api/v1/tickets',{cookie:staff,loc:'other'}),403,'FORBIDDEN');
+  await check(await send('/api/v1/tickets/'+a.id,{cookie:other,loc:'other'}),404,'NOT_FOUND');
+  await check(await send('/api/v1/commands/'+key,{cookie:owner}),404,'NOT_FOUND');
+  assert.deepEqual((await check(await send('/api/v1/commands/'+key,{cookie:staff}),200)).result,a);
+  const moved=await check(await post('/tickets/'+a.id+'/move',staff,{expectedVersion:1,position:'ໂຕະ 12'}),200);
+  assert.equal(moved.id,a.id);
+  assert.equal(moved.version,2);
+  await check(await post('/tickets/'+a.id+'/move',staff,{expectedVersion:1,position:'99'}),409,'TICKET_CONFLICT');
+  const bill=await check(await post('/tickets/'+a.id+'/request-bill',staff,{expectedVersion:2}),200);
+  assert.equal(bill.status,'BILL_REQUESTED');
+  const ticketCounts=await db.prepare('SELECT count(*) AS n FROM tickets').first();
+  assert.equal(ticketCounts.n,5);
+  for(const table of ['command_receipts','audit_logs','outbox_events']){
+    const row=await db.prepare('SELECT count(*) AS n FROM '+table).first(); assert.equal(row.n,8,table);
+  }
+  await assert.rejects(db.prepare("UPDATE audit_logs SET action='wrong'").run(),/immutable_audit/);
+  await db.batch([
+    db.prepare("INSERT INTO stations(location_id,id,code,name) VALUES('restaurant','kitchen','K','Kitchen'),('restaurant','bar','B','Bar')"),
+    db.prepare("INSERT INTO station_assignments VALUES('restaurant','kitchen',?)").bind(identities[2].id),
+    db.prepare("INSERT INTO categories VALUES('restaurant','food','Food','kitchen'),('restaurant','drinks','Drinks','bar')"),
+    db.prepare("INSERT INTO products(location_id,id,category_id,name,price_lak) VALUES('restaurant','rice','food','ເຂົ້າຜັດ',25000),('restaurant','water','drinks','ນ້ຳ',5000)"),
+  ]);
+  const catalog=await check(await send('/api/v1/products',{cookie:staff}),200);
+  assert.equal(catalog.products.length,2);
+  const orderPath='/tickets/'+a.id+'/orders';
+  const payload={catalogVersion:catalog.catalogVersion,items:[{productId:'rice',quantity:2,note:'ບໍ່ເຜັດ'},{productId:'water',quantity:1}]};
+  await check(await post(orderPath,staff,{...payload,items:[...payload.items,{productId:'missing',quantity:1}]}),422,'PRODUCT_UNAVAILABLE');
+  await check(await post(orderPath,staff,{...payload,catalogVersion:1}),409,'PRICE_CHANGED');
+  const orderKey=randomUUID();
+  const [o1,o2]=await Promise.all([post(orderPath,staff,payload,orderKey),post(orderPath,owner,payload)].map(async r=>check(await r,201)));
+  assert.equal(o1.totalLak,55000);
+  assert.equal(o2.totalLak,55000);
+  assert.notEqual(o1.batchId,o2.batchId);
+  assert.deepEqual(await check(await post(orderPath,staff,payload,orderKey),201),o1);
+  const kQueue=await check(await send('/api/v1/stations/kitchen/tasks',{cookie:kds}),200);
+  assert.equal(kQueue.units.length,4);
+  assert.equal(kQueue.units[0].position,'ໂຕະ 12');
+  assert.equal(kQueue.units[0].note,'ບໍ່ເຜັດ');
+  assert.equal('priceLak' in kQueue.units[0],false);
+  await check(await send('/api/v1/stations/bar/tasks',{cookie:kds}),403,'FORBIDDEN');
+  const u=o1.items[0].unitIds[0];
+  const base='/production/units/';
+  await check(await post(base+o1.items[1].unitIds[0]+'/start',kds,{expectedVersion:1}),403,'FORBIDDEN');
+  await check(await post(base+u+'/ready',kds,{expectedVersion:1}),409,'STATE_CONFLICT');
+  const races=await Promise.all([post(base+u+'/start',kds,{expectedVersion:1}),post(base+u+'/start',kds,{expectedVersion:1})]);
+  assert.deepEqual(races.map(r=>r.status).sort(),[200,409]);
+  assert.equal((await check(await post(base+u+'/ready',kds,{expectedVersion:2}),200)).status,'READY');
+  const state=await db.prepare('SELECT status FROM production_units WHERE id=?').bind(o1.items[0].unitIds[1]).first();
+  assert.equal(state.status,'PENDING');
+  await db.prepare("CREATE TRIGGER qa_abort_order BEFORE INSERT ON outbox_events WHEN new.event_type='order.submitted' BEGIN SELECT RAISE(ABORT,'qa_injected'); END").run();
+  const failedKey=randomUUID();
+  assert.ok(!(await post(orderPath,staff,payload,failedKey)).ok);
+  await db.prepare('DROP TRIGGER qa_abort_order').run();
+  for(const [table,count] of Object.entries({order_batches:2,order_items:4,production_units:6,bill_allocations:6,command_receipts:12,audit_logs:12,outbox_events:12})){
+    const row=await db.prepare('SELECT count(*) AS n FROM '+table).first(); assert.equal(row.n,count,table);
+  }
+  assert.equal((await db.prepare('SELECT SUM(base_lak) AS value FROM bill_allocations').first()).value,110000);
+  const afterOrder=await check(await send('/api/v1/tickets/'+a.id,{cookie:staff}),200);
+  assert.equal(afterOrder.status,'OPEN');
+  assert.equal(afterOrder.version,5);
+  console.log('PASS: server catalog pricing and routing; concurrent append and replay; six portions and allocations; atomic rollback after injected outbox failure; KDS scope and state race');
+  assert.equal(afterOrder.itemSubtotalLak,110000);
+  assert.equal(afterOrder.portions.length,6);
+  const bulk='/production/units/bulk';
+  const voidPath='/order-items/'+o1.items[0].id+'/void';
+  const first=o1.items[0].unitIds[1], second=o2.items[0].unitIds[0];
+  const bulkBody={action:'START',units:[{id:first,expectedVersion:1},{id:second,expectedVersion:2}]};
+  await check(await post(bulk,kds,bulkBody),409,'STATE_CONFLICT');
+  assert.equal((await db.prepare('SELECT status FROM production_units WHERE id=?').bind(first).first()).status,'PENDING');
+  const [startResult,voidResult]=await Promise.all([
+    post(base+first+'/start',kds,{expectedVersion:1}),
+    post(voidPath,staff,{units:[{id:first,expectedVersion:1}],reason:'QA cancel'}),
+  ]);
+  assert.deepEqual([startResult.status,voidResult.status].sort(),[200,409]);
+  const bulkUnits=o2.items[0].unitIds.map(id=>({id,expectedVersion:1}));
+  const started=await check(await post(bulk,kds,{action:'START',units:bulkUnits}),200);
+  assert.equal(started.units.length,2);
+  await check(await post('/order-items/'+o2.items[0].id+'/void',staff,{units:[{id:second,expectedVersion:2}],reason:'too late'}),409,'STATE_CONFLICT');
+  const bar=o1.items[1];
+  await check(await post('/order-items/'+bar.id+'/void',staff,{units:[{id:bar.unitIds[0],expectedVersion:1}],reason:'QA no drink'}),200);
+  const final=await check(await send('/api/v1/tickets/'+a.id,{cookie:staff}),200);
+  assert.equal(final.itemSubtotalLak,voidResult.ok?80000:105000);
+  assert.equal(final.portions.length,6);
+  assert.equal((await db.prepare("SELECT reason FROM audit_logs WHERE action='order.void' AND entity_id=?").bind(bar.id).first()).reason,'QA no drink');
+  console.log('PASS: bulk failure has no partial updates; successful bulk, start-vs-cancel one winner; late cancellation denied; subtotal and history conserved');
+  const destination=parallel.find(t=>t.position==='18');
+  const otherBatch=await check(await post('/tickets/'+destination.id+'/orders',owner,{...payload,items:[payload.items[1]]}),201);
+  const merge={sourceId:a.id,targetId:destination.id,sourceVersion:final.version,targetVersion:otherBatch.ticketVersion};
+  await check(await post('/tickets/merge',staff,{...merge,targetVersion:1}),409,'TICKET_CONFLICT');
+  const mergeKey=randomUUID();
+  const merged=await check(await post('/tickets/merge',staff,merge,mergeKey),200);
+  assert.deepEqual(await check(await post('/tickets/merge',staff,merge,mergeKey),200),merged);
+  await check(await post(orderPath,staff,payload),409,'TICKET_MERGED');
+  const archived=await check(await send('/api/v1/tickets/'+a.id,{cookie:staff}),200);
+  const combined=await check(await send('/api/v1/tickets/'+destination.id,{cookie:staff}),200);
+  assert.equal(archived.status,'MERGED');
+  assert.equal(archived.mergedInto,destination.id);
+  assert.equal(archived.itemSubtotalLak,0);
+  assert.equal(combined.itemSubtotalLak,final.itemSubtotalLak+5000);
+  assert.equal(combined.portions.length,7);
+  assert.equal((await db.prepare('SELECT original_ticket_id FROM order_batches WHERE id=?').bind(o1.batchId).first()).original_ticket_id,a.id);
+  console.log('PASS: same-day unpaid merge, stale conflict and replay; amounts, production IDs and original origin preserved');
+  await db.prepare("UPDATE memberships SET active=0 WHERE user_id=? AND location_id='restaurant'").bind(identities[1].id).run();
+  await check(await send('/api/v1/tickets',{cookie:staff}),403,'FORBIDDEN');
+  assert.ok((await post('/auth/sign-out',owner,{})).ok);
+  await check(await send('/api/v1/me',{cookie:owner}),401,'UNAUTHENTICATED');
+  console.log('PASS: D1 migrations; username sessions; disabled signup; missing auth, cross-location and role denial; day open; concurrent retry and sequence; duplicate acknowledgement; move and bill request; append-only audit; role deactivation; logout');
+} finally {await mf.dispose();}

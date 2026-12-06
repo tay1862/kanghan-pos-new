@@ -1,9 +1,191 @@
 import { healthResponse } from '@kanghan/contracts';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { z } from 'zod';
+import type { Db } from './auth/config';
+import { authFor } from './auth/config';
+import { ApiError,execute,guard,record,statement } from './commands';
 
-const app = new Hono();
+import type {C,Env} from './http';
+import { cash,command,err,input,json,requireRole,uuid,ver } from './http';
+import { registerOrderRoutes } from './orders';
+import { registerMergeRoute } from './merge';
+
+const app = new Hono<Env>();
+const pos = z.string().trim().min(1).refine(s=>[...s].length<=80 && ! /\p{Cc}/u.test(s));
+const createInput=z.object({clientTicketId:uuid,position:pos,guestCount:z.number().int().min(1).max(999).optional(),
+  note:z.string().trim().max(250).optional(),confirmDuplicate:z.boolean().optional()}).strict()
+  .transform(x=>({id:x.clientTicketId,position:x.position,guests:x.guestCount??null,note:x.note??'',confirmed:x.confirmDuplicate??false}));
+
+function today(epoch:number,tz:string){
+  const parts=new Intl.DateTimeFormat('en',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(epoch);
+  const part=(type:string)=>parts.find(p=>p.type===type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+const editable=['OWNER','STAFF'] as const;
+const openTicket="status IN ('OPEN','BILL_REQUESTED')";
+const ticketSelect='id,ticket_no AS ticketNo,position,status,version,guest_count AS guestCount,note,business_day_id AS businessDayId';
+type Ticket={id:string;ticketNo:number;position:string;status:string;version:number;guestCount:number|null;note:string;businessDayId:string};
+const findTicket=(db:Db,loc:string,id:string)=>statement(db,`SELECT ${ticketSelect} FROM tickets WHERE location_id=? AND id=?`,loc,id).first<Ticket>();
+const openDay=(db:Db,loc:string)=>statement(db,"SELECT id FROM business_days WHERE location_id=? AND status='OPEN'",loc).first<{id:string}>();
+
+app.use('*',async(c,next)=>{
+  c.set('requestId',crypto.randomUUID()); c.header('X-Request-Id',c.get('requestId'));
+  await next();
+});
 app.get('/health', c => c.json(healthResponse.parse({
   service: 'kanghan-pos', status: 'ok', release: 'foundation'
 })));
-app.notFound(c => c.json({ error: { code: 'not_found' } }, 404));
+app.use('/api/v1/*',async(c,next)=>{
+  c.header('Cache-Control','no-store');
+  await next();
+});
+app.use('/api/v1/*',bodyLimit({maxSize:65536,onError:c=>c.json({error:{code:'BODY_TOO_LARGE'}},413)}));
+app.post("/api/v1/auth/sign-in/username",authHandler);
+function authHandler(c:C){
+  const auth=authFor(c.env);
+  if(!auth) throw new ApiError('DEPENDENCY_UNAVAILABLE',503);
+  if(c.req.header('origin')!==new URL(c.env.BETTER_AUTH_URL as string).origin) throw new ApiError('FORBIDDEN',403);
+  return auth.handler(c.req.raw);
+}
+app.post('/api/v1/auth/sign-out',authHandler);
+app.all('/api/v1/auth/*',c=>err(c,new ApiError('NOT_FOUND',404)));
+
+app.use('/api/v1/*',async(c,next)=>{
+  const auth=authFor(c.env);
+  if(!auth || !c.env.DB) throw new ApiError('DEPENDENCY_UNAVAILABLE',503);
+  if(c.req.method!=='GET' && c.req.header('origin')!==new URL(c.env.BETTER_AUTH_URL as string).origin) throw new ApiError('FORBIDDEN',403);
+  const session=await auth.api.getSession({headers:c.req.raw.headers});
+  if(!session) throw new ApiError('UNAUTHENTICATED',401);
+  c.set('db',c.env.DB); c.set('actor',session.user.id); c.set('session',session.session.id);
+  if(c.req.path!=='/api/v1/me'){
+    const id=c.req.header('X-Location-Id');
+    if(!id || id.length>80) throw new ApiError('LOCATION_REQUIRED',400);
+    const rows=await statement(c.env.DB,`SELECT r.role,l.timezone FROM active_roles r
+      JOIN business_locations l ON l.id=r.location_id WHERE r.user_id=? AND r.location_id=?`,session.user.id,id).all<{role:string;timezone:string}>();
+    if(!rows.results.length) throw new ApiError('FORBIDDEN',403);
+    c.set('location',id); c.set('timezone',rows.results[0].timezone); c.set('roles',rows.results.map(r=>r.role));
+  }
+  await next();
+});
+app.get('/api/v1/me',async c=>{
+  const actor=c.get('actor');
+  const db=c.get('db');
+  const roles=await statement(db,'SELECT location_id AS locationId,role FROM active_roles WHERE user_id=? ORDER BY location_id,role',actor).all();
+  const stations=await statement(db,`SELECT a.location_id AS locationId,a.station_id AS stationId
+    FROM station_assignments a JOIN stations s ON s.id=a.station_id AND s.location_id=a.location_id
+    WHERE a.user_id=? AND s.active=1 AND EXISTS(SELECT 1 FROM active_roles r
+      WHERE r.user_id=a.user_id AND r.location_id=a.location_id AND r.role='PRODUCTION') ORDER BY a.location_id,a.station_id`,actor).all();
+  return json(c,{userId:actor,roles:roles.results,stations:stations.results});
+});
+app.get('/api/v1/commands/:key',async c=>{
+  const key=uuid.safeParse(c.req.param('key'));
+  if (!key.success) throw new ApiError('INVALID_INPUT',400);
+  const row=await statement(c.get('db'),`SELECT result_json FROM command_receipts
+    WHERE location_id=? AND actor_id=? AND command_id=?`,c.get('location'),c.get('actor'),key.data.toLowerCase()).first<{result_json:string}>();
+  if(!row) throw new ApiError('NOT_FOUND',404);
+  return json(c,{state:'COMMITTED',result:JSON.parse(row.result_json) as unknown});
+});
+app.post('/api/v1/business-days/open',async c=>{
+  requireRole(c,'OWNER');
+  const {openingFloatLak}=await input(c,z.object({openingFloatLak:cash}).strict());
+  const cmd=command(c);
+  const result=await execute(cmd,['OWNER'],['day.open',openingFloatLak],async hash=>{
+    const id=crypto.randomUUID();
+    const date=today(cmd.now,c.get('timezone'));
+    const body={id,date,openingFloatLak,status:'OPEN'};
+    return [statement(cmd.db,`INSERT INTO business_days(location_id,id,business_date,opened_at,opened_by,opening_float_lak,status)
+      VALUES (?,?,?,?,?,?,'OPEN')`,cmd.location,id,date,cmd.time,cmd.actor,openingFloatLak),
+      ...record(cmd,hash,{action:'day.open',eventType:'business_day.opened',entity:id,version:1,body:{id,date,status:'OPEN'}},'?', [JSON.stringify(body)])];
+  },async()=>new ApiError('BUSINESS_DAY_CONFLICT',409));
+  return json(c,result,201);
+});
+app.get('/api/v1/tickets',async c=>{
+  requireRole(c,...editable);
+  const n=z.coerce.number().int().min(1).max(100).safeParse(c.req.query('limit')??50);
+  const after=z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).safeParse(c.req.query('after')??0);
+  const search=c.req.query('search')?.trim()??'';
+  if(!n.success||!after.success||search.length>80) throw new ApiError('INVALID_INPUT',400);
+  const {results}=await statement(c.get('db'),`SELECT ${ticketSelect} FROM tickets WHERE location_id=? AND ticket_no>? AND ${openTicket}
+    AND instr(position,?)>0 ORDER BY ticket_no LIMIT ?`,c.get('location'),after.data,search,n.data+1).all<Ticket>();
+  const rows=results.slice(0,n.data);
+  return json(c,{tickets:rows,nextCursor:results.length>n.data ? rows.at(-1)?.ticketNo ?? null : null});
+});
+app.get('/api/v1/tickets/:id',async c=>{
+  requireRole(c,...editable);
+  const result=await statement(c.get('db'),`SELECT ${ticketSelect},(SELECT COALESCE(SUM(a.base_lak),0)
+    FROM bills b JOIN bill_allocations a ON a.location_id=b.location_id AND a.bill_id=b.id
+    WHERE b.location_id=t.location_id AND b.ticket_id=t.id AND a.active=1) AS itemSubtotalLak,
+    (SELECT json_group_array(json_object('batchId',batchId,'itemId',itemId,'name',name,'quantity',quantity,
+    'unitPriceLak',unitPriceLak,'note',note,'unitId',unitId,'ordinal',ordinal,'stationId',stationId,'status',unitStatus,'version',unitVersion))
+    FROM (SELECT b.id AS batchId,i.id AS itemId,i.name_snapshot AS name,i.qty AS quantity,i.unit_price_lak AS unitPriceLak,i.note,
+    u.id AS unitId,u.ordinal,u.station_id AS stationId,u.status AS unitStatus,u.version AS unitVersion
+    FROM order_batches b JOIN order_items i ON i.location_id=b.location_id AND i.batch_id=b.id
+    JOIN production_units u ON u.location_id=i.location_id AND u.item_id=i.id
+    WHERE b.location_id=t.location_id AND b.ticket_id=t.id ORDER BY b.created_at,b.id,i.id,u.ordinal)) AS portionsJson,
+    (SELECT target_id FROM ticket_merges m WHERE m.location_id=t.location_id AND m.source_id=t.id) AS mergedInto
+    FROM tickets t WHERE location_id=? AND id=?`,c.get('location'),c.req.param('id')).first<Ticket&{itemSubtotalLak:number;portionsJson:string}>();
+  if(!result) throw new ApiError('NOT_FOUND',404);
+  const {portionsJson,...summary}=result;
+  return json(c,{...summary,portions:JSON.parse(portionsJson) as unknown});
+});
+app.post('/api/v1/tickets',async c=>{
+  requireRole(c,...editable);
+  const b=await input(c,createInput);
+  const cmd=command(c);
+  const result=await execute(cmd,editable,['ticket.create',b],async hash=>{
+    const day=await openDay(cmd.db,cmd.location);
+    if(!day) throw new ApiError('DAY_CLOSED',409);
+    const currentDay=guard(cmd,"EXISTS(SELECT 1 FROM business_days WHERE location_id=? AND id=? AND status='OPEN')",cmd.location,day.id);
+    const confirmed=guard(cmd,`?=1 OR NOT EXISTS(SELECT 1 FROM tickets WHERE location_id=? AND business_day_id=? AND position=? AND ${openTicket})`,
+      Number(b.confirmed),cmd.location,day.id,b.position);
+    const bump=statement(cmd.db,`INSERT INTO counters(location_id,kind,value) VALUES (?,'ticket',1)
+      ON CONFLICT(location_id,kind) DO UPDATE SET value=value+1`,cmd.location);
+    const insert=statement(cmd.db,`INSERT INTO tickets(location_id,id,business_day_id,ticket_no,position,guest_count,note,created_by,created_at)
+      VALUES(?,?,?,(SELECT value FROM counters WHERE location_id=? AND kind='ticket'),?,?,?,?,?)`,
+      cmd.location,b.id,day.id,cmd.location,b.position,b.guests,b.note,cmd.actor,cmd.time);
+    return [currentDay,confirmed,bump,insert,...record(cmd,hash,{action:'ticket.create',eventType:'ticket.created',entity:b.id,version:1,
+      body:{id:b.id,position:b.position}},`(SELECT json_object('id',id,'ticketNo',ticket_no,'position',position,'guestCount',guest_count,
+        'note',note,'status',status,'version',version,'businessDayId',business_day_id) FROM tickets WHERE location_id=? AND id=?)`,[cmd.location,b.id])];
+  },async()=>{
+    const day=await openDay(cmd.db,cmd.location);
+    if(!day) return new ApiError('DAY_CLOSED',409);
+    const duplicate=await statement(cmd.db,`SELECT id FROM tickets WHERE location_id=? AND business_day_id=? AND position=? AND ${openTicket}`,cmd.location,day.id,b.position).first();
+    return new ApiError(duplicate&&!b.confirmed?'DUPLICATE_POSITION':'TICKET_CONFLICT',409);
+  });
+  return json(c,result,201);
+});
+registerOrderRoutes(app);
+registerMergeRoute(app);
+app.post('/api/v1/tickets/:id/:action',async c=>{
+  requireRole(c,...editable);
+  const id=c.req.param('id');
+  if(!uuid.safeParse(id).success) throw new ApiError('NOT_FOUND',404);
+  const action=c.req.param('action');
+  if(action!=='move'&&action!=='request-bill') throw new ApiError('NOT_FOUND',404);
+  const data=action==='move' ?
+    await input(c,z.object({position:pos,expectedVersion:ver}).strict()) :
+    await input(c,z.object({expectedVersion:ver}).strict());
+  const cmd=command(c);
+  const result=await execute(cmd,editable,[action,id,data],async hash=>{
+    const old=await findTicket(cmd.db,cmd.location,id);
+    if(!old) throw new ApiError('NOT_FOUND',404);
+    const position='position' in data && typeof data.position==='string' ? data.position : old.position;
+    const status=action==='request-bill'?'BILL_REQUESTED':old.status;
+    const version=data.expectedVersion+1;
+    return [
+      guard(cmd,`EXISTS(SELECT 1 FROM tickets t JOIN business_days d ON d.location_id=t.location_id AND d.id=t.business_day_id
+      WHERE t.location_id=? AND t.id=? AND t.version=? AND t.status IN ('OPEN','BILL_REQUESTED') AND d.status='OPEN')`,
+        cmd.location,id,data.expectedVersion),
+      statement(cmd.db,'UPDATE tickets SET position=?,status=?,version=? WHERE location_id=? AND id=?',position,status,version,cmd.location,id),
+      ...(action==='move'?[statement(cmd.db,'INSERT INTO ticket_location_history VALUES(?,?,?,?,?,?,?)',
+        crypto.randomUUID(),cmd.location,id,cmd.actor,old.position,position,cmd.time)]:[]),
+      ...record(cmd,hash,{action:`ticket.${action}`,eventType:action==='move'?'ticket.moved':'ticket.bill_requested',entity:id,version,
+        body:{id,position,status,version},before:{position:old.position,status:old.status,version:old.version}}),
+    ];
+  },async()=>new ApiError('TICKET_CONFLICT',409));
+  return json(c,result);
+});
+app.notFound(c=>err(c,new ApiError('NOT_FOUND',404)));
+app.onError((e,c)=>err(c,e instanceof ApiError?e:new ApiError('DEPENDENCY_UNAVAILABLE',503)));
 export default app;
