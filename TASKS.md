@@ -25,7 +25,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T20 | In progress | Foreground snapshot/replay with SQLite cursor scoped to origin, account and location, localized inbox, unread count and read acknowledgement. No native device validation, deep links, Ready grouping or background push yet. |
 | T21 | Not started | Finance UI. |
 | T22 | In progress | Existing-ticket order drafts reopen from SQLite; cached ticket/catalog reads show age and never authorize submission. Stale drafts require fresh catalog review. Cold start while disconnected and physical U17/U29 are not verified. |
-| T23 | In progress | Lost ticket and order responses after a D1 commit were recovered from the original receipt after reopening SQLite. The committed draft and command clear atomically; known rejection retains the draft. Full offline outbox, dependency ordering, backoff, conflict UI and physical UAT remain pending. |
+| T23 | In progress | Offline outbox core tested in SQLite and local D1: separate work lanes, create-before-order dependencies, leased retries, conflict holds and receipt-first recovery after a lost response without duplicate portions. Not connected to mobile screens yet; on-device queue/conflict UI and acceptance remain pending. |
 | T24 | Not started | Full Owner administration UI. |
 | T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
 | T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |

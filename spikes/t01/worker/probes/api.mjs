@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp,readdir,readFile,rm } from 'node:fs/promises';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 const app = new URL('../../../../apps/api/',import.meta.url);
-const {createClient,command,runCommand,openQueue}=await import(new URL('dist/mobile-contract/mobile-contract.js',app).href);
+const {createClient,command,runCommand,openQueue,openOutbox,drainOne}=await import(new URL('dist/mobile-contract/mobile-contract.js',app).href);
 const mf=new Miniflare(await convertV4MiniflareOptions({
   modules:true,script:await readFile(new URL('dist/local/local-test-worker.js',app),'utf8'),
   compatibilityDate:'2026-12-06',compatibilityFlags:['nodejs_compat'],
@@ -405,6 +405,7 @@ try {
   let lost=false;
   let kioskPosts=0;
   let orderPosts=0;
+  let dropNextOrder=false;
   const mobileFetch=async (url,options)=>{
     const target=new URL(url);
     assert.equal(target.origin,shellOrigin);
@@ -419,7 +420,7 @@ try {
     }
     if(/^\/api\/v1\/tickets\/[^/]+\/orders$/.test(target.pathname) && options.method==='POST'){
       orderPosts++;
-      if(orderPosts===1){assert.ok(res.ok);throw new Error('Synthetic loss after D1 committed order');}
+      if(orderPosts===1||dropNextOrder){dropNextOrder=false;assert.ok(res.ok);throw new Error('Synthetic loss after D1 committed order');}
     }
     return res;
   };
@@ -429,11 +430,12 @@ try {
   const localDir=await mkdtemp('/tmp/kanghan-mobile-recovery-');
   const diskPath=localDir+'/commands.sqlite';
   let sqlite=new DatabaseSync(diskPath);
-  const bridge=()=>openQueue({
+  const adapter={
     execAsync:async sql=>sqlite.exec(sql),
     runAsync:async (sql,...args)=>{const row=sqlite.prepare(sql).run(...args);return {changes:Number(row.changes)};},
     getFirstAsync:async (sql,...args)=>sqlite.prepare(sql).get(...args)??null,
-  },shellOrigin);
+  };
+  const bridge=()=>openQueue(adapter,shellOrigin);
   try{
     const queue=await bridge();
     const request=command('/tickets',scope,randomUUID(),{clientTicketId:randomUUID(),position:'ໂຕະ ທົດສອບ'});
@@ -481,6 +483,31 @@ try {
     assert.equal(after.portions.length,1);
     assert.equal(orderPosts,1);
     console.log('PASS: dropped order ACK; SQLite draft and command reopen, receipt clears both, one POST and one portion');
+    const outbox=await openOutbox(adapter,shellOrigin);
+    let tick=100;
+    const clock={now:()=>tick,lease:randomUUID,jitter:()=>0};
+    const nextTicket=randomUUID();
+    const queuedTicket=command('/tickets',scope,randomUUID(),{clientTicketId:nextTicket,position:'ໂຕະຄິວ QA'});
+    const queuedOrder=command(`/tickets/${nextTicket}/orders`,scope,randomUUID(),order.body);
+    assert.equal(await outbox.enqueue(queuedTicket,tick),true);
+    assert.equal(await outbox.enqueue(queuedOrder,tick,queuedTicket.key),true);
+    assert.equal((await drainOne(outbox,relaunched,scope,clock)).outcome.state,'committed');
+    dropNextOrder=true;
+    assert.equal((await drainOne(outbox,relaunched,scope,clock)).outcome.state,'uncertain');
+    assert.equal(await drainOne(outbox,relaunched,scope,clock),null);
+    sqlite.close();
+    sqlite=new DatabaseSync(diskPath);
+    const outboxAfterRestart=await openOutbox(adapter,shellOrigin);
+    tick+=1000;
+    const recoveredOrder=await drainOne(outboxAfterRestart,relaunched,scope,clock);
+    assert.equal(recoveredOrder.key,queuedOrder.key);
+    assert.equal(recoveredOrder.outcome.state,'committed');
+    assert.equal(orderPosts,2);
+    const queuedDetail=await relaunched.read(`/tickets/${nextTicket}`,'GET',{loc:scope.locationId,userId:scope.userId});
+    assert.equal(queuedDetail.portions.length,1);
+    assert.equal(await drainOne(outboxAfterRestart,relaunched,scope,clock),null);
+    console.log('PASS: multi-command SQLite outbox enforces create-before-order; D1 receipt-first retry completes after SQLite reopen with no duplicate POST');
+
 
   }finally{
     sqlite.close();
