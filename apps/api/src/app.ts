@@ -103,7 +103,7 @@ app.use('/api/v1/*',async(c,next)=>{
   }
   await next();
   const loc=c.get('location'),ns=c.env.REALTIME;
-  if(ns&&loc&&c.req.method!=='GET'&&c.res.ok&&!c.req.path.startsWith('/api/v1/realtime/')&&!c.req.path.startsWith('/api/v1/devices')){
+  if(ns&&loc&&c.req.method!=='GET'&&(c.res.ok||(c.res.status===422&&c.req.path.endsWith('/orders')))&&!c.req.path.startsWith('/api/v1/realtime/')&&!c.req.path.startsWith('/api/v1/devices')){
     // A wake is an acceleration only. A durable alarm catches commits missed by this call.
     try{c.executionCtx.waitUntil(wakeRealtime(ns,loc).catch(()=>{}));}catch{/* no runtime lifecycle hook; DO alarm remains authoritative for delivery */}
   }

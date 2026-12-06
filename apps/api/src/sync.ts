@@ -28,7 +28,7 @@ const inbox=`inbox AS (
   FROM notifications n JOIN outbox_events e ON e.location_id=n.location_id AND e.id=n.event_id
   WHERE n.location_id=?1 AND n.recipient_id=?2 AND EXISTS(SELECT 1 FROM scoped)
    AND (e.event_type='production.ready'
-      OR (e.event_type='ticket.bill_requested' AND EXISTS(SELECT 1 FROM scoped WHERE role='OWNER'))
+      OR (e.event_type IN ('ticket.bill_requested','routing.unavailable') AND EXISTS(SELECT 1 FROM scoped WHERE role='OWNER'))
       OR (e.event_type='production.rerouted' AND (${rerouteVisible('e')}))
       OR (e.event_type='order.submitted' AND EXISTS(SELECT 1 FROM scoped WHERE role='PRODUCTION')
         AND EXISTS(SELECT 1 FROM order_items i JOIN station_assignments a
@@ -109,8 +109,13 @@ export function registerSyncRoutes(app:Hono<Env>){
           SELECT 1 FROM station_assignments a WHERE a.location_id=i.location_id AND a.user_id=?2 AND a.station_id=i.station_snapshot))
         UNION
         SELECT e.entity_id,NULL FROM chosen e WHERE e.event_type='ticket.bill_requested'
+        UNION
+        SELECT a.ticket_id,NULL FROM chosen e JOIN route_alerts a ON a.location_id=?1 AND a.id=e.entity_id
+        WHERE e.event_type='routing.unavailable'
       )
       SELECT e.event_id AS id,e.event_type AS type,e.created_at AS occurredAt,e.read_at AS readAt,
+        (SELECT p.name FROM route_alerts a JOIN products p ON p.location_id=a.location_id AND p.id=a.product_id
+          WHERE a.location_id=?1 AND a.id=e.entity_id AND e.event_type='routing.unavailable') AS affectedProduct,
         (SELECT json_group_array(json_object(
           'ticketNo',t.ticket_no,'position',t.position,
           'ticketId',CASE WHEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF')) THEN t.id ELSE NULL END,
@@ -121,10 +126,11 @@ export function registerSyncRoutes(app:Hono<Env>){
         )) FROM tickets t WHERE t.location_id=?1 AND t.id IN (SELECT ticket_id FROM related)) AS tickets
       FROM chosen e`,
     c.get('location'),c.get('actor'),c.get('session'),Date.now(),id.data).first<{
-      id:string;type:string;occurredAt:string;readAt:string|null;tickets:string;
+      id:string;type:string;occurredAt:string;readAt:string|null;tickets:string;affectedProduct:string|null;
     }>();
     if(!notice)throw new ApiError('NOT_FOUND',404);
-    return json(c,{...notice,tickets:JSON.parse(notice.tickets) as unknown[]});
+    const {affectedProduct,...publicNotice}=notice;
+    return json(c,{...publicNotice,tickets:JSON.parse(notice.tickets) as unknown[],...(affectedProduct?{affectedProduct}:{})});
   });
   app.patch('/api/v1/notifications/:id/read',async c=>{
     const id=z.uuid().safeParse(c.req.param('id'));
@@ -154,7 +160,7 @@ export function registerSyncRoutes(app:Hono<Env>){
           CASE
             WHEN e.event_type IN ('production.ready','product.availability.changed','catalog.changed') THEN 1
             WHEN e.event_type='production.rerouted' THEN (${rerouteVisible('e')})
-            WHEN e.event_type='ticket.bill_requested' THEN EXISTS(SELECT 1 FROM scoped WHERE role='OWNER')
+            WHEN e.event_type IN ('ticket.bill_requested','routing.unavailable') THEN EXISTS(SELECT 1 FROM scoped WHERE role='OWNER')
             WHEN e.event_type IN ('ticket.created','ticket.moved','ticket.merged','order.item_voided')
               THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))
             WHEN e.event_type='order.submitted' THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))

@@ -4,6 +4,7 @@ import type { Db } from './auth/config';
 import { ApiError,execute,guard,record,statement } from './commands';
 import type { Env } from './http';
 import { command,input,json,requireRole,uuid,ver } from './http';
+import { NoOrderRoute,recordRouteAlert } from './route-alerts';
 type Product={id:string;name:string;price_lak:number;available:number;primary_station_id:string|null;default_station_id:string|null};
 type Route={id:string;name:string;active:number;priority:number};
 type Unit={id:string;station_id:string;status:string;version:number};
@@ -112,10 +113,10 @@ export function registerOrderRoutes(app:Hono<Env>){
         const product=products.results.find(p=>p.id===i.productId);
         if(!product?.available) throw new ApiError('PRODUCT_UNAVAILABLE',422);
         const primary=product.primary_station_id??product.default_station_id;
-        if(!primary) throw new ApiError('ROUTE_UNAVAILABLE',422);
+        if(!primary) throw new NoOrderRoute(product.id);
         const targets=[primary,...rules.results.filter(r=>r.product_id===i.productId).map(r=>r.station_id)];
         const station=targets.map(target=>stations.results.find(s=>s.id===target)).find(s=>s?.active===1);
-        if(!station) throw new ApiError('ROUTE_UNAVAILABLE',422);
+        if(!station) throw new NoOrderRoute(product.id);
         return {...i,id:crypto.randomUUID(),product,station,unitIds:Array.from({length:i.quantity},()=>crypto.randomUUID())};
       });
       const totalLak=plan.reduce((total,i)=>total+i.product.price_lak*i.quantity,0);
@@ -153,6 +154,9 @@ export function registerOrderRoutes(app:Hono<Env>){
       const t=await ticketInfo(cmd.db,cmd.location,id);
       if(t?.day_status==='CLOSED') return new ApiError('DAY_CLOSED',409);
       return new ApiError('TICKET_CONFLICT',409);
+    }).catch(async error=>{
+      if(error instanceof NoOrderRoute)await recordRouteAlert(cmd,id,error.productId).catch(()=>{});
+      throw error;
     });
     return json(c,result,201);
   });

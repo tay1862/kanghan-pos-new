@@ -409,12 +409,12 @@ const outboxLabels={
   en:{ack:'Server accepted the order',error:'Could not read the order queue',QUEUED:'Queued · not confirmed by the server',SENDING:'Sending · waiting for confirmation',CONFLICT:'Rejected · review the ticket or catalog',FAILED:'Delivery unknown · contact the owner and do not resend',PAUSED:'Paused · check account access',review:'Unlock draft for review',confirm:'Confirm: keep the draft and stop retrying the rejected order',check:'Check order queue',queueOffline:'Queue until connected',receipt:'Look up server receipt',unconfirmed:'Still unconfirmed. Do not resend.',reject:'Could not queue the order · draft kept'},
 };
 const inboxLabels={
-  lo:{title:'ແຈ້ງເຕືອນ',unread:'ຍັງບໍ່ອ່ານ',read:'ອ່ານແລ້ວ',mark:'ໝາຍວ່າອ່ານແລ້ວ',order:'ອໍເດີໃໝ່',details:'ເບິ່ງລາຍລະອຽດ',ticket:'ເປີດບິນ',noDetails:'ບໍ່ມີລາຍລະອຽດບິນ.'},
-  th:{title:'การแจ้งเตือน',unread:'ยังไม่ได้อ่าน',read:'อ่านแล้ว',mark:'ทำเครื่องหมายว่าอ่านแล้ว',order:'ออเดอร์ใหม่',details:'ดูรายละเอียด',ticket:'เปิดบิล',noDetails:'ไม่มีรายละเอียดบิล'},
-  en:{title:'Notifications',unread:'Unread',read:'Read',mark:'Mark as read',order:'New production order',details:'View details',ticket:'Open ticket',noDetails:'No ticket details available.'},
+  lo:{title:'ແຈ້ງເຕືອນ',unread:'ຍັງບໍ່ອ່ານ',read:'ອ່ານແລ້ວ',mark:'ໝາຍວ່າອ່ານແລ້ວ',order:'ອໍເດີໃໝ່',details:'ເບິ່ງລາຍລະອຽດ',ticket:'ເປີດບິນ',noDetails:'ບໍ່ມີລາຍລະອຽດບິນ.',routing:'ສົ່ງອໍເດີບໍ່ໄດ້: ບໍ່ມີຈຸດຜະລິດທີ່ໃຊ້ໄດ້'},
+  th:{title:'การแจ้งเตือน',unread:'ยังไม่ได้อ่าน',read:'อ่านแล้ว',mark:'ทำเครื่องหมายว่าอ่านแล้ว',order:'ออเดอร์ใหม่',details:'ดูรายละเอียด',ticket:'เปิดบิล',noDetails:'ไม่มีรายละเอียดบิล',routing:'ส่งออเดอร์ไม่ได้: ไม่มีจุดผลิตที่ใช้งานได้'},
+  en:{title:'Notifications',unread:'Unread',read:'Read',mark:'Mark as read',order:'New production order',details:'View details',ticket:'Open ticket',noDetails:'No ticket details available.',routing:'Order blocked: no available station'},
 };
-type Notice={id:string;type:'production.ready'|'ticket.bill_requested'|'order.submitted'|'production.rerouted';occurredAt:string;readAt:string|null};
-type NoticeDetail=Notice&{tickets:{ticketId:string|null;ticketNo:number;position:string;stationNames:string[]}[]};
+type Notice={id:string;type:'production.ready'|'ticket.bill_requested'|'order.submitted'|'production.rerouted'|'routing.unavailable';occurredAt:string;readAt:string|null};
+type NoticeDetail=Notice&{affectedProduct?:string;tickets:{ticketId:string|null;ticketNo:number;position:string;stationNames:string[]}[]};
 type InboxPage={notifications:Notice[];unreadCount:number;nextCursor:number|null};
 function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpenTicket,initialNotice}:{
   api:Client;userId:string;loc:string;locale:Language;style:Layout;revision:number;onExpired:()=>void;openTicket:(id:string)=>void;canOpenTicket:boolean;initialNotice?:string;
@@ -476,11 +476,12 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpe
       <Text accessibilityLiveRegion="polite" style={{color:style.ink}}>{n.unread}: {page.unreadCount}</Text>
       {shown.length===0 && <Text style={{color:style.ink}}>{t.empty}</Text>}
       {shown.map(item=><View key={item.id} style={s.section}>
-        <Text style={[s.copy,{color:style.ink}]}>{item.type==='production.ready'?o.ready:item.type==='ticket.bill_requested'?o.request:item.type==='production.rerouted'?rerouteNotice(locale):n.order} · {item.readAt?n.read:n.unread}</Text>
+        <Text style={[s.copy,{color:style.ink}]}>{item.type==='production.ready'?o.ready:item.type==='ticket.bill_requested'?o.request:item.type==='production.rerouted'?rerouteNotice(locale):item.type==='routing.unavailable'?n.routing:n.order} · {item.readAt?n.read:n.unread}</Text>
         <Text style={{color:style.ink}}>{new Date(item.occurredAt).toLocaleString(locale)}</Text>
         <Action title={n.details} style={style} selected={chosen===item.id} press={()=>setChosen(chosen===item.id?undefined:item.id)}/>
         {chosen===item.id&&(detailError!==undefined?<Text accessibilityRole="alert" style={{color:style.ink}}>{explain(detailError,t)}</Text>:
           detail?.id===item.id?<View style={s.section}>
+            {!!detail.affectedProduct&&<Text style={{color:style.ink}}>{detail.affectedProduct}</Text>}
             {!detail.tickets.length&&<Text style={{color:style.ink}}>{n.noDetails}</Text>}
             {detail.tickets.map(ticket=><View key={ticket.ticketNo} style={s.section}>
               <Text style={{color:style.ink}}>#{ticket.ticketNo} · {ticket.position}</Text>

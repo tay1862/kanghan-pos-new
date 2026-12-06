@@ -950,7 +950,29 @@ try {
   assert.equal(fallbackSale.items[0].stationId,stationFixture.id);
   assert.equal(fallbackSale.totalLak,99000);
   const switchedOff=await check(await patchStation(owner,{...disable,expectedCatalogVersion:await versionOf()}),200);
+  if(Date.now()%60000>58500)await new Promise(resolve=>setTimeout(resolve,1600));
+  const beforeRouteFailure=await check(await send('/api/v1/tickets/'+menuTicket.id,{cookie:owner}),200);
+  const failedRouteKey=randomUUID();
+  await check(await post(menuOrder,staff,{items:[three[1],three[2]],catalogVersion:switchedOff.catalogVersion},failedRouteKey),422,'ROUTE_UNAVAILABLE');
   await check(await orderFromCatalog([three[2]],switchedOff.catalogVersion),422,'ROUTE_UNAVAILABLE');
+  const afterRouteFailure=await check(await send('/api/v1/tickets/'+menuTicket.id,{cookie:owner}),200);
+  assert.deepEqual(afterRouteFailure,beforeRouteFailure);
+  assert.equal(await db.prepare('SELECT command_id FROM command_receipts WHERE command_id=?').bind(failedRouteKey).first(),null);
+  const routeAlerts=await db.prepare('SELECT id FROM route_alerts WHERE location_id=? AND product_id=?').bind('restaurant',coffee.id).all();
+  assert.equal(routeAlerts.results.length,1);
+  const alertId=routeAlerts.results[0].id;
+  assert.ok((await check(await getInbox(owner),200)).notifications.some(n=>n.id===alertId&&n.type==='routing.unavailable'));
+  assert.ok((await check(await getInbox(staff),200)).notifications.every(n=>n.id!==alertId));
+  const alertDetail=await check(await noticeDetail(owner,alertId),200);
+  assert.equal(alertDetail.affectedProduct,coffee.name);
+  assert.deepEqual(alertDetail.tickets.map(t=>t.ticketId),[menuTicket.id]);
+  await check(await noticeDetail(staff,alertId),404,'NOT_FOUND');
+  await check(await noticeDetail(kds,alertId),404,'NOT_FOUND');
+  const escalationSeq=(await db.prepare('SELECT sequence FROM outbox_events WHERE id=?').bind(alertId).first()).sequence;
+  assert.ok((await check(await send('/api/v1/sync/events?after='+(escalationSeq-1),{cookie:owner}),200)).events.some(x=>x.eventId===alertId));
+  assert.ok((await check(await send('/api/v1/sync/events?after='+(escalationSeq-1),{cookie:staff}),200)).events.every(x=>x.eventId!==alertId));
+  console.log('PASS: denied mixed order changes no units/bill/receipt; rapid retry coalesces an Owner-only no-route notice');
+
   const secondFallback=await check(await orderFromCatalog([three[0]],switchedOff.catalogVersion),201);
   assert.equal(secondFallback.items[0].stationId,'bar');
   const archivedFish=await check(await catalogPatch('/products/'+fish.id,{archive:true,reason:'QA archive product',
