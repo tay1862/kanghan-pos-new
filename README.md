@@ -1,6 +1,6 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo preview and an authenticated read-only mobile shell, a Hono development API with username sessions, scoped staff management, tickets, order submission and station queues, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo preview and an authenticated mobile shell, a Hono development API with username sessions, scoped staff management, tickets, order submission and station queues, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Development
 
@@ -27,7 +27,7 @@ Repeat a mutation with the original UUID idempotency key and same normalized bod
 
 ## Mobile and staff development
 
-Without configuration, the Expo app opens a static preview. Compile a development build for a trusted synthetic HTTPS API by setting `EXPO_PUBLIC_KANGHAN_API_ORIGIN` to a bare origin, with no path or query. It is public build configuration, not a secret. The API endpoint must not redirect. The app reads locations and roles from the server, uses native SecureStore for the signed session, and can display open tickets, details, products and assigned production queues. No native device install or restaurant acceptance has been performed; the mobile screens are currently read-only.
+Without configuration, the Expo app opens a static preview. Compile a development build for a trusted synthetic HTTPS API by setting `EXPO_PUBLIC_KANGHAN_API_ORIGIN` to a bare origin, with no path or query. It is public build configuration, not a secret. The API endpoint must not redirect. The app reads locations and roles from the server, uses native SecureStore for the signed session, and can display open tickets, details, products and assigned production queues. Ticket creation/move, bill request, order review/submit and per-unit Start/Ready are wired to the API contract. One unconfirmed nonfinancial mutation per account/location is retained in app-local SQLite; reconfirming uses the server receipt or the exact original command. Offline drafts, general offline availability and native recovery behavior are not yet accepted. No native device install or restaurant acceptance has been performed.
 
 Staff administration is scoped to the selected location and requires an Owner session. A managed account is tied to its provisioning location, can hold Staff and Production roles, and cannot obtain Owner privileges through these routes. Managed accounts use non-deliverable internal identifiers; the app does not send email. Passwords are hashed by the pinned Better Auth password implementation, and auth and control records are committed together through D1. The local probe verifies sign-in, station scope, reset and deactivation revocation, and rollback. Production Owner bootstrap, recovery and MFA are separate release requirements.
 

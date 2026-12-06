@@ -1,0 +1,49 @@
+import { Failure } from './api';
+import type { Client } from './api';
+
+export type Scope={userId:string;locationId:string};
+export type Command=Readonly<{
+  scope:Scope;
+  key:string;
+  route:string;
+  body:Readonly<Record<string,unknown>>;
+}>;
+export type Outcome<T>=
+  | {state:'committed';data:T}
+  | {state:'uncertain'}
+  | {state:'quarantined';code:string}
+  | {state:'blocked';code:string};
+
+export function command(route:string,scope:Scope,key:string,body:Record<string,unknown>):Command{
+  // Financial mutations never use this queue path.
+  if (!/^(?:\/tickets(?:\/[a-f0-9-]+\/(?:orders|move|request-bill)|\/merge)?|\/production\/units\/(?:[a-f0-9-]+\/(?:start|ready)|bulk))$/i.test(route)
+    || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(key)) throw new Failure('INVALID_INPUT');
+  return {route,scope:{...scope},key,body:JSON.parse(JSON.stringify(body))};
+}
+
+const knownRejections=new Set(['INVALID_INPUT','FORBIDDEN','NOT_FOUND','DUPLICATE_POSITION','DAY_CLOSED','TICKET_MERGED',
+  'TICKET_CONFLICT','STATE_CONFLICT','PRICE_CHANGED','PRODUCT_UNAVAILABLE','ROUTE_UNAVAILABLE','INVALID_TOTAL','IDEMPOTENCY_MISMATCH']);
+
+export async function runCommand<T>(api:Pick<Client,'read'>,current:Scope,job:Command,attempt:'submit'|'recover'):Promise<Outcome<T>>{
+  if(current.userId!==job.scope.userId||current.locationId!==job.scope.locationId) return {state:'quarantined',code:'SCOPE_CHANGED'};
+  const loc=job.scope.locationId,userId=job.scope.userId;
+  if(attempt==='recover'){
+    try{
+      const found=await api.read<{state:string;result:T}>(`/commands/${job.key}`,'GET',{loc,userId});
+      return found.state==='COMMITTED'?{state:'committed',data:found.result}:{state:'uncertain'};
+    }catch(e){
+      if(!(e instanceof Failure)) return {state:'uncertain'};
+      if(['UNAUTHENTICATED','FORBIDDEN','SCOPE_CHANGED'].includes(e.code)) return {state:'quarantined',code:e.code};
+      if(e.code!=='NOT_FOUND') return {state:'uncertain'};
+    }
+  }
+  try{
+    const result=await api.read<T>(job.route,'POST',{loc,userId,key:job.key,body:job.body});
+    return {state:'committed',data:result};
+  }catch(e){
+    if(!(e instanceof Failure)) return {state:'uncertain'};
+    if(['UNAUTHENTICATED','FORBIDDEN','SCOPE_CHANGED'].includes(e.code)) return {state:'quarantined',code:e.code};
+    if(knownRejections.has(e.code)) return {state:'blocked',code:e.code};
+    return {state:'uncertain'};
+  }
+}

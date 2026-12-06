@@ -1,0 +1,41 @@
+import { expect, test } from 'bun:test';
+import { Failure } from './api';
+import type { Client } from './api';
+import { command,runCommand } from './command';
+const scope={userId:'operator',locationId:'qa-branch'};
+const key='00000000-0000-4000-8000-000000000001';
+const job=command('/tickets',scope,key,{position:'ໂຕະ 07'});
+
+type Mock=Parameters<Client['read']>;
+function fake(perform:(...x:Mock)=>unknown){
+  return {read:async <T>(...x:Mock)=>perform(...x) as T};
+}
+test('recovers a lost response via the original receipt instead of creating another order',async()=>{
+  const calls:Mock[]=[];
+  let committed=false;
+  const api=fake((...args)=>{
+    calls.push(args);
+    if(args[1]==='GET') return {state:'COMMITTED',result:{id:'same-ticket'}};
+    committed=true;
+    throw new Failure('NETWORK');
+  });
+  expect(await runCommand(api,scope,job,'submit')).toEqual({state:'uncertain'});
+  expect(committed).toBe(true);
+  expect(await runCommand(api,scope,job,'recover')).toEqual({state:'committed',data:{id:'same-ticket'}});
+  expect(calls[0][2]?.key).toBe(key);
+  expect(calls.map(x=>x[1])).toEqual(['POST','GET']);
+});
+test('missing receipt reuses the exact original command; authorization and finance stay outside',async()=>{
+  const calls:Mock[]=[];
+  const api=fake((...args)=>{
+    calls.push(args);
+    if(args[1]==='GET') throw new Failure('NOT_FOUND');
+    return {id:'same-ticket'};
+  });
+  expect(await runCommand(api,{...scope,userId:'other'},job,'recover')).toEqual({state:'quarantined',code:'SCOPE_CHANGED'});
+  expect(calls).toHaveLength(0);
+  expect(()=>command('/payments',scope,key,{amount:1})).toThrow('INVALID_INPUT');
+  expect(await runCommand(api,scope,job,'recover')).toEqual({state:'committed',data:{id:'same-ticket'}});
+  expect(calls[0]).toEqual([`/commands/${key}`,'GET',{loc:scope.locationId,userId:scope.userId}]);
+  expect(calls[1]).toEqual(['/tickets','POST',{loc:scope.locationId,userId:scope.userId,key,body:{position:'ໂຕະ 07'}}]);
+});

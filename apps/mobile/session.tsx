@@ -1,8 +1,11 @@
+import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback,useEffect,useState } from 'react';
 import { ActivityIndicator,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useColorScheme } from 'react-native';
 import { apiOrigin,createClient,Failure } from './api';
 import type { Catalog,Client,Detail,Identity,Ticket,Unit } from './api';
+import { nativeQueue } from './native-queue';
+import { useCommand } from './use-command';
 
 export type Language='lo'|'th'|'en';
 const labels={
@@ -19,8 +22,17 @@ const labels={
     location:'Location',tickets:'Open tickets',catalog:'Catalog',production:'Production queue',empty:'No items',back:'Back',status:'Status',refresh:'Refresh',
     OWNER:'Owner',STAFF:'Staff',PRODUCTION:'Production',more:'Show more',offlineLogout:'Signed out on this device. Server sign-out was not confirmed.'},
 };
+const operations={
+  lo:{position:'ເລກໂຕະ ຫຼື ຊື່ບິນ',create:'ເປີດບິນ',duplicate:'ມີບິນເລກໂຕະນີ້ແລ້ວ',confirm:'ຢືນຢັນເປີດບິນແຍກ',start:'ເລີ່ມເຮັດ',ready:'ພ້ອມເສີບ',
+    recovery:'ຍັງບໍ່ຮູ້ຜົນຄຳສັ່ງ. ກວດອີກຄັ້ງກ່ອນສົ່ງໃໝ່.',recover:'ກວດຜົນຄຳສັ່ງເດີມ',committed:'ບັນທຶກແລ້ວ',conflict:'ຂໍ້ມູນປ່ຽນແລ້ວ. ໂຫຼດໃໝ່ກ່ອນ.',closed:'ຍັງບໍ່ໄດ້ເປີດມື້ຂາຍ',request:'ຂໍບິນ',move:'ຍ້າຍໂຕະ',addOrder:'ເພີ່ມອໍເດີ',send:'ສົ່ງເຂົ້າຄົວ',note:'ໝາຍເຫດ',plus:'ເພີ່ມ',minus:'ຫຼຸດ',total:'ລວມກ່ອນສ່ວນຫຼຸດ ແລະ ອາກອນ',sold:'ໝົດ',review:'ກວດອໍເດີ',updated:'ລາຄາ ຫຼືເມນູປ່ຽນແລ້ວ. ໂຫຼດໃໝ່.'},
+  th:{position:'เลขโต๊ะหรือชื่อบิล',create:'เปิดบิล',duplicate:'มีบิลสำหรับโต๊ะนี้แล้ว',confirm:'ยืนยันเปิดบิลแยก',start:'เริ่มทำ',ready:'พร้อมเสิร์ฟ',
+    recovery:'ยังไม่ทราบผลคำสั่ง ตรวจสอบก่อนส่งใหม่',recover:'ตรวจผลคำสั่งเดิม',committed:'บันทึกแล้ว',conflict:'ข้อมูลเปลี่ยนแล้ว กรุณาโหลดใหม่',closed:'ยังไม่เปิดวันขาย',request:'ขอบิล',move:'ย้ายโต๊ะ',addOrder:'เพิ่มออเดอร์',send:'ส่งเข้าครัว',note:'หมายเหตุ',plus:'เพิ่ม',minus:'ลด',total:'รวมก่อนส่วนลดและภาษี',sold:'หมด',review:'ตรวจออเดอร์',updated:'ราคาหรือเมนูเปลี่ยนแล้ว กรุณาโหลดใหม่'},
+  en:{position:'Table number or ticket name',create:'Open ticket',duplicate:'There is already an open ticket for this table',confirm:'Confirm separate ticket',start:'Start',ready:'Ready',
+    recovery:'Outcome unknown. Check the existing command before sending another.',recover:'Check existing command',committed:'Saved',conflict:'Data changed. Refresh and review.',closed:'The business day is not open',request:'Request bill',move:'Move table',addOrder:'Add order',send:'Send to production',note:'Note',plus:'Add',minus:'Remove',total:'Subtotal before discount and tax',sold:'Sold out',review:'Review order',updated:'Price or availability changed. Refresh and review.'},
+};
 const appOrigin=apiOrigin(process.env.EXPO_PUBLIC_KANGHAN_API_ORIGIN);
 const client=appOrigin?createClient(appOrigin,SecureStore):null;
+const openQueue=appOrigin?nativeQueue(appOrigin):undefined;
 export const liveEnabled=client!==null;
 type Texts=typeof labels.en;
 const formats={lo:'lo-LA',th:'th-TH',en:'en-US'};
@@ -144,13 +156,54 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
     </View>
     {pane==='production' && <View style={s.row}>{stations.map(x=><Action key={x.stationId} title={x.stationName}
       press={()=>setStation(x.stationId)} style={style} selected={station===x.stationId}/>)}</View>}
-    {(pane!=='production'||station) && <Panels key={JSON.stringify([loc,pane,station])} api={api} loc={loc} pane={pane}
+    {openQueue && <OperationPanels key={JSON.stringify([me.userId,loc])} api={api} userId={me.userId} loc={loc} pane={pane}
       station={station} locale={locale} style={style} onExpired={onExpired}/>}
   </View>;
 }
 
-function Panels({api,loc,pane,station,locale,style,onExpired}:{api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
-  const t=labels[locale];
+function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired}:{api:Client;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
+  if(!openQueue)return null;
+  return <ConnectedPanel api={api} queue={openQueue} userId={userId} loc={loc} pane={pane} station={station} locale={locale} style={style} onExpired={onExpired}/>;
+}
+
+function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired}:{api:Client;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
+  const tx=useCommand(api,queue,userId,loc);
+  const [position,setPosition]=useState('');
+  const [generation,setGeneration]=useState(0);
+  const [duplicatePosition,setDuplicatePosition]=useState<string>();
+  const t=labels[locale],o=operations[locale];
+  const submit=async (route?:string,body?:Record<string,unknown>)=>{
+    const out=await tx.submit(route,body);
+    if(out?.state==='committed'){setPosition('');setDuplicatePosition(undefined);setGeneration(n=>n+1);}
+    if(out?.state==='blocked' && out.code==='DUPLICATE_POSITION' && typeof body?.position==='string') setDuplicatePosition(body.position);
+    if(out?.state==='quarantined' && out.code==='UNAUTHENTICATED')onExpired();
+  };
+  const canMutate=tx.loaded&&!tx.busy&&!tx.job;
+  const code=tx.result?.state==='blocked'?tx.result.code:undefined;
+  const duplicate=code==='DUPLICATE_POSITION' && duplicatePosition===position.trim();
+  const message=tx.job?o.recovery:tx.result?.state==='committed'?o.committed:duplicate?o.duplicate:
+    code==='DAY_CLOSED'?o.closed:code && ['PRICE_CHANGED','PRODUCT_UNAVAILABLE','ROUTE_UNAVAILABLE'].includes(code)?o.updated:code?.endsWith('CONFLICT')?o.conflict:code?explain(new Failure(code),t):null;
+  return <View style={s.section}>
+    {pane==='tickets' && <View style={[s.panel,{backgroundColor:style.panel}]}>
+      <TextInput accessibilityLabel={o.position} value={position} onChangeText={value=>{setPosition(value);setDuplicatePosition(undefined);}} placeholder={o.position}
+        placeholderTextColor="#738078" maxLength={80} editable={canMutate}
+        style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
+      <Action title={o.create} style={style} disabled={!position.trim()||!canMutate}
+        press={()=>void submit('/tickets',{clientTicketId:randomUUID(),position:position.trim()})}/>
+      {duplicate && <Action title={o.confirm} style={style} disabled={!position.trim()||!canMutate}
+        press={()=>void submit('/tickets',{clientTicketId:randomUUID(),position:position.trim(),confirmDuplicate:true})}/>}
+    </View>}
+    {message && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>{message}</Text>}
+    {tx.job && <Action title={o.recover} style={style} disabled={!tx.loaded||tx.busy} press={()=>void submit()}/>}
+    {(pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
+      locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit}/>}
+  </View>;
+}
+function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,submit}:{
+  api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void;
+  canMutate:boolean;position:string;submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
+}){
+  const t=labels[locale],o=operations[locale];
   const [ticket,setTicket]=useState<string>();
   const [state,stage]=useState<Page>();
   const [error,setError]=useState<unknown>();
@@ -193,14 +246,85 @@ function Panels({api,loc,pane,station,locale,style,onExpired}:{api:Client;loc:st
     {state?.kind==='tickets' && state.rows.map(x=><Action key={x.id} title={`#${x.ticketNo} · ${x.position} · ${statusName(x.status,locale)}`}
       press={()=>change(()=>setTicket(x.id))} style={style}/>)}
     {state?.kind==='catalog' && state.rows.map(x=><Text key={x.id} style={[s.copy,{color:style.ink}]}>{x.name} · {amount(x.priceLak,locale)}</Text>)}
-    {state?.kind==='production' && state.rows.map(x=><Text key={x.id} style={[s.copy,{color:style.ink}]}>
-      {x.position} · {x.name} · {statusName(x.status,locale)}{x.note?` · ${x.note}`:''}</Text>)}
+    {state?.kind==='production' && state.rows.map(x=><View key={x.id} style={s.row}>
+      <Text style={[s.copy,{color:style.ink}]}>{x.position} · {x.name} · {statusName(x.status,locale)}{x.note?` · ${x.note}`:''}</Text>
+      {['PENDING','PREPARING'].includes(x.status) && <Action title={x.status==='PENDING'?o.start:o.ready}
+        press={()=>void submit(`/production/units/${x.id}/${x.status==='PENDING'?'start':'ready'}`,{expectedVersion:x.version})}
+        style={style} disabled={!canMutate}/>}
+      </View>)}
     {state && state.kind!=='detail' && state.next!==null &&
       <Action title={t.more} press={()=>change(()=>setCursor(state.next))} style={style}/>}
     {state?.kind==='detail' && <View style={s.section}>
       <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>#{state.value.ticketNo} · {state.value.position}</Text>
       <Text style={[s.copy,{color:style.ink}]}>{statusName(state.value.status,locale)} · {amount(state.value.itemSubtotalLak,locale)}</Text>
+      {['OPEN','BILL_REQUESTED'].includes(state.value.status) && <View style={s.row}>
+        <Action title={o.move} press={()=>void submit(`/tickets/${state.value.id}/move`,{position:position.trim(),expectedVersion:state.value.version})}
+          style={style} disabled={!canMutate || !position.trim()}/>
+        {state.value.status==='OPEN' && <Action title={o.request} press={()=>void submit(`/tickets/${state.value.id}/request-bill`,{expectedVersion:state.value.version})}
+          style={style} disabled={!canMutate}/>}
+      </View>}
+      {['OPEN','BILL_REQUESTED'].includes(state.value.status) && <OrderDraft ticket={state.value.id} api={api} loc={loc}
+        locale={locale} style={style} enabled={canMutate} submit={submit}/>}
       {state.value.portions.map(x=><Text key={x.unitId} style={[s.copy,{color:style.ink}]}>{x.name} #{x.ordinal} · {statusName(x.status,locale)}</Text>)}
+    </View>}
+  </View>;
+}
+function OrderDraft({ticket,api,loc,locale,style,enabled,submit}:{
+  ticket:string;api:Client;loc:string;locale:Language;style:Layout;enabled:boolean;
+  submit:(route:string,body:Record<string,unknown>)=>Promise<void>;
+}){
+  const o=operations[locale],t=labels[locale];
+  const [catalog,setCatalog]=useState<Catalog&{nextCursor?:string|null}>();
+  const [draft,setDraft]=useState<Record<string,{quantity:number;note:string}>>({});
+  const [review,setReview]=useState(false);
+  const [loading,setLoading]=useState(false);
+  const [error,setError]=useState<unknown>();
+  const selected=catalog?.products.filter(p=>draft[p.id]?.quantity>0)??[];
+  const qty=selected.reduce((n,p)=>n+draft[p.id].quantity,0);
+  const subtotal=selected.reduce((n,p)=>n+draft[p.id].quantity*p.priceLak,0);
+  async function load(){
+    setLoading(true);setError(undefined);setReview(false);
+    try{
+      const next=await api.read<Catalog&{nextCursor:string|null}>('/products','GET',{loc});
+      // Keep reviewed edits until the operator explicitly removes them; unavailable rows cannot be sent.
+      setCatalog(next);
+      setDraft(old=>Object.fromEntries(Object.entries(old).filter(([id])=>next.products.some(p=>p.id===id))));
+    }catch(e){setError(e);}
+    finally{setLoading(false);}
+  }
+  function step(id:string,diff:number){
+    setDraft(old=>{
+      const entry=old[id]??{quantity:0,note:''};
+      const next=Math.max(0,entry.quantity+diff);
+      if(diff>0&&(qty>=30||(!entry.quantity&&selected.length>=12)))return old;
+      return {...old,[id]:{...entry,quantity:next}};
+    });
+  }
+  const products=review?selected:catalog?.products??[];
+  const allowed=enabled && qty>0 && selected.every(x=>x.available===1) && Number.isSafeInteger(subtotal);
+  return <View style={s.section}>
+    <Action title={catalog?t.refresh:o.addOrder} style={style} press={()=>void load()} disabled={!enabled||loading}/>
+    {loading && <ActivityIndicator color={style.brand} accessibilityLabel={t.wait}/>}
+    {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
+    {catalog?.nextCursor && <Text style={[s.copy,{color:style.ink}]}>{t.catalog}: 100+</Text>}
+    {products.map(p=><View key={p.id} style={s.section}>
+      <Text style={[s.copy,{color:style.ink}]}>{p.name} · {amount(p.priceLak,locale)}{p.available!==1?` · ${o.sold}`:''}</Text>
+      {review?<Text style={[s.copy,{color:style.ink}]}>×{draft[p.id].quantity} {draft[p.id].note}</Text>:<View style={s.row}>
+        <Action title={o.minus} style={style} press={()=>step(p.id,-1)} disabled={!enabled||!draft[p.id]?.quantity}/>
+        <Text style={[s.copy,{color:style.ink}]}>{draft[p.id]?.quantity??0}</Text>
+        <Action title={o.plus} style={style} press={()=>step(p.id,1)} disabled={!enabled||p.available!==1||qty>=30||(!draft[p.id]?.quantity&&selected.length>=12)}/>
+      </View>}
+      {!review && draft[p.id]?.quantity>0 && <TextInput accessibilityLabel={`${p.name}: ${o.note}`} value={draft[p.id].note}
+        editable={enabled} onChangeText={note=>setDraft(old=>({...old,[p.id]:{...old[p.id],note}}))}
+        maxLength={250} placeholder={o.note} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand}]}/>}
+    </View>)}
+    {catalog && qty>0 && <Text style={[s.copy,{color:style.ink}]}>{o.total}: {amount(subtotal,locale)}</Text>}
+    {catalog && !review && <Action title={o.review} style={style} press={()=>setReview(true)} disabled={!allowed}/>}
+    {catalog && review && <View style={s.row}>
+      <Action title={t.back} style={style} press={()=>setReview(false)} disabled={!enabled}/>
+      <Action title={o.send} style={style} disabled={!allowed} press={()=>void submit(`/tickets/${ticket}/orders`,{
+        catalogVersion:catalog.catalogVersion,items:selected.map(p=>({productId:p.id,...draft[p.id]})),
+      })}/>
     </View>}
   </View>;
 }

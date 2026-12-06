@@ -9,7 +9,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T02 | Blocked | Physical DPDA M804 + representative Android/iPhone unavailable for paper, cut and recovery tests. |
 | T03 | Ready for review | D1 emulator checked concurrent commands, replay, conflict and rollback; not hosted D1. |
 | T04 | Blocked | Local reconnect/dedup spike passed. Shop Wi-Fi and native push not tested. |
-| T05 | In progress | Frozen Bun workspace, lint, typecheck, units, bundle and local integration. [GitHub CI passed for the preceding API checkpoint](https://github.com/tay1862/kanghan-pos-new/actions/runs/47630198069); this revision was tested locally. |
+| T05 | In progress | Frozen Bun workspace, lint, typecheck, units, bundle and local integration. [GitHub CI passed for the staff/mobile shell checkpoint](https://github.com/tay1862/kanghan-pos-new/actions/runs/47631818581); this revision was tested locally. |
 | T06 | In progress | Localized mobile preview; all 25 screens and physical accessibility acceptance incomplete. |
 | T07 | In progress | Local D1 tests cover Owner staff provisioning/listing, versioned role and station changes, activation, reset, session revocation and signed mobile authentication. No public signup. Production Owner bootstrap, MFA and recovery pending. |
 | T08 | In progress | Auth/core/order/staff migrations applied to disposable D1. Command receipt, audit and outbox atomic; injected failure rolled back. Hosted migrations and recovery not tested. |
@@ -21,8 +21,10 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T14 | In progress | Durable outbox records; notification dispatch, inbox, provider and mobile realtime not integrated. |
 | T15–T16 | Exploratory rules only | Whole-Kip split allocation, mixed tender, partial and refund cap unit tests. No checkout, payment or refund API or ledger.  |
 | T17 | In progress | HTTPS username login, signed session and SecureStore integration with an actual API-backed role shell; transport unit tests and JS exports pass. Native install and on-device session behavior not verified. |
-| T18–T19 | In progress | Scoped read-only list/detail, catalog and station queue on mobile. Native ordering and KDS actions, E2E and device tests pending. |
-| T20–T24 | Not started | Notifications, checkout, offline cache/queue and full administration. |
+| T18–T19 | In progress | Mobile ticket creation/duplicate warning, move, bill request, single-page order draft/review and submit, and per-unit KDS Start/Ready wired to the local API contract. Complete catalog, search, merge/void, bulk, availability, and native device E2E pending. |
+| T20–T21 | Not started | Notifications/realtime and finance UI. |
+| T22–T23 | In progress | Scoped SQLite single pending-command slot and recovery via server receipt or exact same key; unit tests reopening a real SQLite file passed. Full outbox, draft cache, backoff and native relaunch/device fault tests pending. |
+| T24 | Not started | Full Owner administration UI. |
 | T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
 | T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |
 | T33–T37 | Not started | Signed builds, store distribution, staff UAT, pilot and production handoff. |

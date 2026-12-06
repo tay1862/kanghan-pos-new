@@ -6,7 +6,7 @@ export type Identity={
 };
 export type Ticket={id:string;ticketNo:number;position:string;status:string;version:number};
 export type Detail=Ticket&{itemSubtotalLak:number;portions:{unitId:string;name:string;ordinal:number;status:string}[]};
-export type Catalog={catalogVersion:number;products:{id:string;name:string;priceLak:number}[]};
+export type Catalog={catalogVersion:number;products:{id:string;name:string;priceLak:number;available:number}[]};
 export type Unit={id:string;position:string;name:string;status:string;version:number;note:string};
 export class Failure extends Error{
   constructor(readonly code:string){super(code);}
@@ -24,12 +24,13 @@ type Storage={
   setItemAsync(key:string,value:string):Promise<void>;
   deleteItemAsync(key:string):Promise<void>;
 };
-type Payload={body?:object;loc?:string;key?:string};
+type Payload={body?:object;loc?:string;key?:string;userId?:string};
 const signed=(session:string|null)=>session!==null && session.length<512 && /^[a-z0-9_%+-]+\.[a-z0-9_%+-]+$/i.test(session);
 export function createClient(origin:string,store:Storage,fetcher=fetch){
   if(apiOrigin(origin)!==origin) throw new Failure('INVALID_ORIGIN');
   const slot=`kanghan.session.${Array.from(origin,x=>x.charCodeAt(0).toString(16).padStart(2,'0')).join('')}`;
   let token:string|null=null;
+  let actor:string|null=null;
   const send=async (path:string,method:string,args:Payload={},auth=true)=>{
     if(!/^\/[a-z0-9/_-]+(?:\?[a-zA-Z0-9=&_-]+)?$/i.test(path)) throw new Failure('INVALID_PATH');
     const {body,key,loc}=args;
@@ -40,10 +41,13 @@ export function createClient(origin:string,store:Storage,fetcher=fetch){
         ...(body?{body:JSON.stringify(body)}:{}),});
     }catch{throw new Failure('NETWORK');}
   };
-  const clear=async()=>{token=null;await store.deleteItemAsync(slot);};
+  const clear=async()=>{token=null;actor=null;await store.deleteItemAsync(slot);};
   const read=async <T>(path:string,method='GET',args:Payload={}):Promise<T>=>{
     if(!token) throw new Failure('UNAUTHENTICATED');
+    if(args.userId && actor!==args.userId) throw new Failure('SCOPE_CHANGED');
+    const sessionAtDispatch=token;
     const res=await send(path,method,args);
+    if(sessionAtDispatch!==token) throw new Failure('SCOPE_CHANGED');
     const result=await res.json().catch(()=>null) as {data?:T;error?:{code?:string}}|null;
     if(!res.ok){
       if(res.status===401){await clear();throw new Failure('UNAUTHENTICATED');}
@@ -58,7 +62,9 @@ export function createClient(origin:string,store:Storage,fetcher=fetch){
       const saved=await store.getItemAsync(slot);
       if(!signed(saved)) return null;
       token=saved;
-      return read<Identity>('/me');
+      const me=await read<Identity>('/me');
+      actor=me.userId;
+      return me;
     },
     async login(username:string,password:string){
       const res=await send('/auth/sign-in/username','POST',{body:{username,password}},false);
@@ -70,6 +76,7 @@ export function createClient(origin:string,store:Storage,fetcher=fetch){
         const me=await read<Identity>('/me');
         if(!me.roles.length) throw new Failure('FORBIDDEN');
         await store.setItemAsync(slot,session);
+        actor=me.userId;
         return me;
       }catch(e){
         try{if(token) await send('/auth/sign-out','POST');}catch{/* local clear takes priority */}
