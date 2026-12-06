@@ -91,6 +91,8 @@ try {
     const row=await db.prepare('SELECT count(*) AS n FROM '+table).first(); assert.equal(row.n,8,table);
   }
   await assert.rejects(db.prepare("UPDATE audit_logs SET action='wrong'").run(),/immutable_audit/);
+  await assert.rejects(db.prepare("DELETE FROM audit_logs WHERE location_id='restaurant'").run(),/immutable_audit/);
+  assert.equal((await db.prepare("SELECT COUNT(*) n FROM audit_logs WHERE location_id='restaurant'").first()).n,8);
   await db.batch([
     db.prepare("INSERT INTO stations(location_id,id,code,name) VALUES('restaurant','kitchen','K','Kitchen'),('restaurant','bar','B','Bar')"),
     db.prepare("INSERT INTO station_assignments VALUES('restaurant','kitchen',?)").bind(identities[2].id),

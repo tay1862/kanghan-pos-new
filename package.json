@@ -3,6 +3,7 @@
   "private": true,
   "packageManager": "bun@1.4.5",
   "workspaces": ["apps/*","packages/*"],
+  "overrides": {"minimatch": "11.0.10"},
   "scripts": {
     "lint": "biome lint apps/api/src apps/mobile/*.ts apps/mobile/*.tsx packages",
     "typecheck": "tsc --noEmit",
