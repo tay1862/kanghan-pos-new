@@ -1,5 +1,6 @@
 import { useEffect,useState } from 'react';
-import { ActivityIndicator,Text,View } from 'react-native';
+import { ActivityIndicator,View } from 'react-native';
+import { Text } from './native-typography';
 import { Failure } from './api';
 import type { Client } from './api';
 import { OwnerButton } from './owner-catalog';

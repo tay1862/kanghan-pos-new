@@ -1,7 +1,9 @@
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback,useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,AppState,Pressable,ScrollView,StyleSheet,Text,TextInput,View } from 'react-native';
+import { ActivityIndicator,AppState,Pressable,ScrollView,StyleSheet,View } from 'react-native';
+import { Text,TextInput } from './native-typography';
+import { FontNotices } from './font-notices';
 import { apiOrigin,createClient,Failure } from './api';
 import type { Catalog,Client,Detail,Identity,Role,Ticket,TicketSummary,Unit } from './api';
 import { nativeQueue } from './native-queue';
@@ -221,7 +223,7 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
     }
   }
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" style={{backgroundColor:style.page}} contentContainerStyle={s.outer}>
+    <ScrollView automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="never" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{backgroundColor:style.page}} contentContainerStyle={s.outer}>
       <Text accessibilityRole="header" style={[s.heading,{color:style.ink}]}>Kanghan POS</Text>
       <View style={s.row}>
         {([['lo','ລາວ'],['th','ไทย'],['en','English']] as const).map(([code,title])=>
@@ -268,6 +270,7 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
           {error!==undefined?explain(error,t):t.offlineLogout}
         </Text>
       }
+      <FontNotices locale={locale} ink={style.ink}/>
     </ScrollView>
   );
 }
@@ -1019,7 +1022,7 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,enqueue,open,use
   </View>;
 }
 const s=StyleSheet.create({
-  outer:{paddingHorizontal:20,paddingTop:72,paddingBottom:28,gap:14},
+  outer:{paddingHorizontal:20,paddingTop:20,paddingBottom:28,gap:14},
   heading:{fontSize:34,fontWeight:'700'},subheading:{fontSize:21,fontWeight:'600'},
   copy:{fontSize:16},row:{flexDirection:'row',flexWrap:'wrap',gap:8},section:{gap:10},
   button:{borderWidth:1,borderRadius:16,minHeight:48,minWidth:64,paddingHorizontal:12,paddingVertical:10,justifyContent:'center',alignItems:'center'},

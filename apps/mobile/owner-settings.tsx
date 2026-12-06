@@ -1,5 +1,6 @@
 import { useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,StyleSheet,Text,TextInput,View } from 'react-native';
+import { ActivityIndicator,StyleSheet,View } from 'react-native';
+import { Text,TextInput } from './native-typography';
 import { Failure } from './api';
 import type { Client } from './api';
 import type { Outcome } from './command';

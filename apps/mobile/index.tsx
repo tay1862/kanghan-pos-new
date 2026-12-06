@@ -2,7 +2,10 @@ import type { VenueRole } from '@kanghan/contracts';
 import { registerRootComponent } from 'expo';
 import * as SecureStore from 'expo-secure-store';
 import { useEffect,useRef,useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Pressable,ScrollView,StyleSheet,useColorScheme,View } from 'react-native';
+import { NativeTypography,Text } from './native-typography';
+import { FontNotices } from './font-notices';
+import { SafeAreaProvider,SafeAreaView,initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { liveEnabled, SessionScreen } from './session';
 import { defaultDevicePreferences,readDevicePreferences } from './device-preferences';
@@ -43,10 +46,10 @@ function Preview() {
   const panel = dark ? '#202020' : '#fff';
   const background = dark ? '#111' : '#f2f2f2';
   const t = strings[locale];
-  if(liveEnabled) return <SessionScreen locale={locale} setLocale={selectLocale} dark={dark} theme={prefs.theme} setTheme={(theme:ThemeMode)=>choose({theme})}/>;
+  if(liveEnabled) return <SafeAreaView style={{flex:1,backgroundColor:dark?'#171717':'#FFFFFF'}}><SessionScreen locale={locale} setLocale={selectLocale} dark={dark} theme={prefs.theme} setTheme={(theme:ThemeMode)=>choose({theme})}/></SafeAreaView>;
   const tab = role === 'OWNER' ? t.owner : role === 'STAFF' ? t.staff : t.kitchen;
   return (
-    <ScrollView style={{backgroundColor:background}} contentContainerStyle={styles.page}>
+    <SafeAreaView style={{flex:1,backgroundColor:background}}><ScrollView contentInsetAdjustmentBehavior="never" style={{backgroundColor:background}} contentContainerStyle={styles.page}>
       <Text accessibilityRole="header" style={[styles.title,{color:ink}]}>Kanghan POS</Text>
       <Text style={[styles.copy,{color:ink}]}>{t.preview}</Text>
       <View style={styles.row}>
@@ -70,11 +73,12 @@ function Preview() {
         <Text accessibilityRole="header" style={[styles.heading,{color:ink}]}>{t.home} · {t[role]}</Text>
         <Text style={[styles.copy,{color:ink}]}>{tab}</Text>
       </View>
-    </ScrollView>
+      <FontNotices locale={locale} ink={ink}/>
+    </ScrollView></SafeAreaView>
   );
 }
 const styles = StyleSheet.create({
-  page:{paddingHorizontal:20,paddingTop:72,paddingBottom:28,gap:14},
+  page:{paddingHorizontal:20,paddingTop:20,paddingBottom:28,gap:14},
   title:{fontSize:34,fontWeight:'700'},
   heading:{fontSize:20,fontWeight:'600'},
   copy:{fontSize:16},
@@ -82,4 +86,5 @@ const styles = StyleSheet.create({
   button:{borderWidth:1,borderRadius:18,minHeight:48,minWidth:64,paddingHorizontal:14,paddingVertical:10,justifyContent:'center',alignItems:'center'},
   card:{borderRadius:20,padding:18,gap:8},
 });
-registerRootComponent(Preview);
+function Root(){return <SafeAreaProvider initialMetrics={initialWindowMetrics}><NativeTypography><Preview/></NativeTypography></SafeAreaProvider>;}
+registerRootComponent(Root);

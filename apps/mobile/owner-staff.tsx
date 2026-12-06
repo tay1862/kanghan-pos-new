@@ -1,5 +1,6 @@
 import { useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,AppState,StyleSheet,Text,TextInput,View } from 'react-native';
+import { ActivityIndicator,AppState,StyleSheet,View } from 'react-native';
+import { Text,TextInput } from './native-typography';
 import { randomUUID } from 'expo-crypto';
 import { recoverCredential,submitCredential } from './staff-credentials';
 import type { CredentialInput,CredentialOutcome,StaffReceipts } from './staff-credentials';
