@@ -1,3 +1,4 @@
+import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback,useEffect,useRef,useState } from 'react';
 import { ActivityIndicator,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useColorScheme } from 'react-native';
@@ -10,6 +11,8 @@ import { OwnerStaff,ownerStaffTitle } from './owner-staff';
 import { OwnerSettings,ownerSettingsTitle } from './owner-settings';
 import { OwnerReroute,rerouteAction,rerouteNotice } from './owner-reroute';
 import { useLocationUpdates } from './sync';
+import { PushPreferences,pushAvailable } from './push-device';
+import { pushNoticeId,resolvePushNotice } from './push-notice';
 import { useOrderOutbox } from './use-order-outbox';
 import { canReviewOrder } from './outbox';
 import type { PendingOrder,PendingUnit } from './outbox';
@@ -183,6 +186,37 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
   const [pane,setPane]=useState<Pane>(()=>me.roles.some(x=>x.locationId===loc && ['STAFF','OWNER'].includes(x.role))?'tickets':'production');
   const [station,setStation]=useState(stations[0]?.stationId??'');
   const ordering=roles.includes('OWNER')||roles.includes('STAFF');
+  const [pushOpen,setPushOpen]=useState<{id:string;loc:string;nonce:number}>();
+  const activeLocation=useRef(loc);
+  activeLocation.current=loc;
+  const authorizedLocations=JSON.stringify(locations.map(([id])=>id));
+  const handledNotices=useRef(new Set<string>());
+  useEffect(()=>{
+    if(!pushAvailable)return;
+    let current=true;
+    const where=JSON.parse(authorizedLocations) as string[];
+    async function receive(response:Notifications.NotificationResponse){
+      if(!current||response.actionIdentifier!==Notifications.DEFAULT_ACTION_IDENTIFIER)return;
+      const data=response.notification.request.content.data,id=pushNoticeId(data);
+      if(!id||handledNotices.current.has(id))return;
+      handledNotices.current.add(id);
+      if(handledNotices.current.size>30){
+        const oldest=handledNotices.current.values().next().value;
+        if(oldest)handledNotices.current.delete(oldest);
+      }
+      Notifications.clearLastNotificationResponse();
+      const notice=await resolvePushNotice(api,data,activeLocation.current,where,me.userId,()=>current);
+      if(!current||!notice)return;
+      setLoc(notice.loc);
+      setStation(me.stations.find(x=>x.locationId===notice.loc)?.stationId??'');
+      setPane(me.roles.some(x=>x.locationId===notice.loc&&x.role!=='PRODUCTION')?'tickets':'production');
+      setPushOpen(old=>({...notice,nonce:(old?.nonce??0)+1}));
+    }
+    const sub=Notifications.addNotificationResponseReceivedListener(response=>void receive(response));
+    const last=Notifications.getLastNotificationResponse();
+    if(last)void receive(last);
+    return ()=>{current=false;sub.remove();};
+  },[api,authorizedLocations,me]);
   return <View style={s.section}>
     <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>{t.location}</Text>
     <View style={s.row}>{locations.map(([id,name])=><Action key={id} title={name} style={style} selected={id===loc}
@@ -196,20 +230,21 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
     {pane==='production' && <View style={s.row}>{stations.map(x=><Action key={x.stationId} title={x.stationName}
       press={()=>setStation(x.stationId)} style={style} selected={station===x.stationId}/>)}</View>}
     {openQueue && <OperationPanels key={JSON.stringify([me.userId,loc])} owner={roles.includes('OWNER')} api={api} userId={me.userId} loc={loc} pane={pane}
-      station={station} locale={locale} style={style} onExpired={onExpired} onTicketPane={()=>setPane('tickets')}/>}
+      station={station} locale={locale} style={style} onExpired={onExpired} onTicketPane={()=>setPane('tickets')} inboxLink={pushOpen?.loc===loc?pushOpen:undefined}/>}
   </View>;
 }
 
-function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired,owner,onTicketPane}:{api:Client;owner:boolean;onTicketPane:()=>void;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
+function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired,owner,onTicketPane,inboxLink}:{api:Client;owner:boolean;onTicketPane:()=>void;inboxLink?:{id:string;nonce:number};userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   if(!openQueue)return null;
-  return <ConnectedPanel api={api} owner={owner} queue={openQueue} userId={userId} loc={loc} pane={pane} station={station} locale={locale} style={style} onExpired={onExpired} onTicketPane={onTicketPane}/>;
+  return <ConnectedPanel api={api} owner={owner} queue={openQueue} userId={userId} loc={loc} pane={pane} station={station} locale={locale} style={style} onExpired={onExpired} onTicketPane={onTicketPane} inboxLink={inboxLink}/>;
 }
 
-function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired,owner,onTicketPane}:{api:Client;owner:boolean;onTicketPane:()=>void;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
+function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired,owner,onTicketPane,inboxLink}:{api:Client;owner:boolean;onTicketPane:()=>void;inboxLink?:{id:string;nonce:number};queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   const tx=useCommand(api,queue,userId,loc);
   const openStaffReceipts=useCallback(async()=>(await queue()).staffReceipts,[queue]);
   const updates=useLocationUpdates(api,queue,userId,loc,onExpired);
-  const [showInbox,setShowInbox]=useState(false);
+  const [showInbox,setShowInbox]=useState(Boolean(inboxLink));
+  useEffect(()=>{if(inboxLink)setShowInbox(true);},[inboxLink]);
   const [noticeTicket,setNoticeTicket]=useState<{id:string;nonce:number}>();
   const [adminTab,setAdminTab]=useState<'catalog'|'staff'|'settings'>('catalog');
   const [position,setPosition]=useState('');
@@ -254,7 +289,10 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
   const draftTicket=pane==='tickets'?localTicket:undefined;
   return <View style={s.section}>
     <Action title={inboxLabels[locale].title} style={style} selected={showInbox} press={()=>setShowInbox(x=>!x)}/>
-    {showInbox && <Inbox api={api} userId={userId} loc={loc} locale={locale} style={style} revision={updates.revision} onExpired={onExpired} canOpenTicket={!localTicket}
+    <View style={showInbox?s.section:{display:'none'}}>
+      <PushPreferences api={api} userId={userId} loc={loc} locale={locale} theme={style}/>
+    </View>
+    {showInbox && <Inbox key={inboxLink?.nonce} initialNotice={inboxLink?.id} api={api} userId={userId} loc={loc} locale={locale} style={style} revision={updates.revision} onExpired={onExpired} canOpenTicket={!localTicket}
       openTicket={id=>{setNoticeTicket(old=>({id,nonce:(old?.nonce??0)+1}));setShowInbox(false);onTicketPane();}}/>}
     <View style={showInbox?{display:'none'}:s.section}>
     {pane==='tickets' && <View style={[s.panel,{backgroundColor:style.panel}]}>
@@ -378,8 +416,8 @@ const inboxLabels={
 type Notice={id:string;type:'production.ready'|'ticket.bill_requested'|'order.submitted'|'production.rerouted';occurredAt:string;readAt:string|null};
 type NoticeDetail=Notice&{tickets:{ticketId:string|null;ticketNo:number;position:string;stationNames:string[]}[]};
 type InboxPage={notifications:Notice[];unreadCount:number;nextCursor:number|null};
-function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpenTicket}:{
-  api:Client;userId:string;loc:string;locale:Language;style:Layout;revision:number;onExpired:()=>void;openTicket:(id:string)=>void;canOpenTicket:boolean;
+function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpenTicket,initialNotice}:{
+  api:Client;userId:string;loc:string;locale:Language;style:Layout;revision:number;onExpired:()=>void;openTicket:(id:string)=>void;canOpenTicket:boolean;initialNotice?:string;
 }){
   const t=labels[locale],o=operations[locale],n=inboxLabels[locale];
   const [page,setPage]=useState<InboxPage>();
@@ -388,7 +426,7 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpe
   const [pending,setPending]=useState(true);
   const [error,setError]=useState<unknown>();
   const [marking,setMarking]=useState<string>();
-  const [chosen,setChosen]=useState<string>();
+  const [chosen,setChosen]=useState<string|undefined>(initialNotice);
   const [detail,setDetail]=useState<NoticeDetail>();
   const [detailError,setDetailError]=useState<unknown>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: live revisions recheck ticket/station access before showing detail
@@ -396,7 +434,7 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpe
     let current=true;
     setDetail(undefined);setDetailError(undefined);
     if(chosen)void api.read<NoticeDetail>(`/notifications/${chosen}`,'GET',{loc,userId})
-      .then(data=>{if(current&&data.id===chosen)setDetail(data);}).catch(e=>{
+      .then(data=>{if(current){if(data.id!==chosen)throw new Failure('NOT_FOUND');setDetail(data);}}).catch(e=>{
         if(!current)return;
         setDetailError(e);
         if(e instanceof Failure&&e.code==='UNAUTHENTICATED')onExpired();
@@ -427,6 +465,8 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpe
       if(e instanceof Failure&&['FORBIDDEN','NOT_FOUND','SCOPE_CHANGED'].includes(e.code))setPage(undefined);
     }finally{setMarking(undefined);}
   }
+  const noticeRows=page?.notifications??[];
+  const shown=detail&&!noticeRows.some(x=>x.id===detail.id)?[detail,...noticeRows]:noticeRows;
   return <View style={[s.panel,{backgroundColor:style.panel}]}>
     <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>{n.title}</Text>
     <Action title={t.refresh} style={style} disabled={pending||Boolean(marking)} press={()=>{setChosen(undefined);setBefore(undefined);refresh(x=>x+1);}}/>
@@ -434,8 +474,8 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpe
     {pending && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
     {!pending && page && <>
       <Text accessibilityLiveRegion="polite" style={{color:style.ink}}>{n.unread}: {page.unreadCount}</Text>
-      {page.notifications.length===0 && <Text style={{color:style.ink}}>{t.empty}</Text>}
-      {page.notifications.map(item=><View key={item.id} style={s.section}>
+      {shown.length===0 && <Text style={{color:style.ink}}>{t.empty}</Text>}
+      {shown.map(item=><View key={item.id} style={s.section}>
         <Text style={[s.copy,{color:style.ink}]}>{item.type==='production.ready'?o.ready:item.type==='ticket.bill_requested'?o.request:item.type==='production.rerouted'?rerouteNotice(locale):n.order} · {item.readAt?n.read:n.unread}</Text>
         <Text style={{color:style.ink}}>{new Date(item.occurredAt).toLocaleString(locale)}</Text>
         <Action title={n.details} style={style} selected={chosen===item.id} press={()=>setChosen(chosen===item.id?undefined:item.id)}/>
