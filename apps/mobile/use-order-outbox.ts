@@ -101,15 +101,16 @@ export function useOrderOutbox(api:Client,open:Local,userId:string,locationId:st
     finally{checking.current=false;}
   }
   const readBusinessDay=useCallback(async(allowCache=false)=>{
+    const stamp=open.cacheStamp(userId);
     const db=await open(),scope={userId,locationId};
     let value:{day:Day|null}|undefined;
     try{
       value=await api.read<{day:Day|null}>('/business-days/current','GET',{loc:locationId,userId});
-      if(alive.current)await db.writeCache(scope,dayCacheKey,value).catch(()=>{});
+      if(alive.current)await db.writeCache(scope,dayCacheKey,value,stamp).catch(()=>{});
     }catch(err){
       if(err instanceof Failure&&err.code==='UNAUTHENTICATED'&&alive.current)onExpired();
       if(!allowCache||!(err instanceof Failure)||err.code!=='NETWORK')return undefined;
-      value=(await db.readCache<{day:Day|null}>(scope,dayCacheKey))?.value;
+      value=(await db.readCache<{day:Day|null}>(scope,dayCacheKey,stamp))?.value;
     }
     return alive.current&&value?.day&&dayId.test(value.day.id)&&/^\d{4}-\d{2}-\d{2}$/.test(value.day.date)?value.day:undefined;
   },[api,open,userId,locationId,onExpired]);

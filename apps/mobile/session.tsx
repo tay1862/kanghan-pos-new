@@ -6,6 +6,7 @@ import { apiOrigin,createClient,Failure } from './api';
 import type { Catalog,Client,Detail,Identity,Role,Ticket,Unit } from './api';
 import { nativeQueue } from './native-queue';
 import { useCommand } from './use-command';
+import type { LocalWork } from './account-local';
 import { OwnerCatalog,ownerCatalogTitle } from './owner-catalog';
 import { OwnerStaff,ownerStaffTitle } from './owner-staff';
 import { OwnerSettings,ownerSettingsTitle } from './owner-settings';
@@ -81,16 +82,17 @@ const localLabels={
 };
 type CacheResult<T>={value:T;savedAt?:number};
 async function cachedRead<T>(open:Local,scope:Scope,key:string,read:()=>Promise<T>):Promise<CacheResult<T>>{
+  const stamp=open.cacheStamp(scope.userId);
   let value:T;
   try{value=await read();}
   catch(err){
     if(!(err instanceof Failure)||err.code!=='NETWORK')throw err;
-    const cached=await open().then(db=>db.readCache<T>(scope,key)).catch(()=>undefined);
+    const cached=await open().then(db=>db.readCache<T>(scope,key,stamp)).catch(()=>undefined);
     if(!cached)throw err;
     return cached;
   }
   // A cache write failure must not turn a successful server read into an offline result.
-  await open().then(db=>db.writeCache(scope,key,value)).catch(()=>{});
+  await open().then(db=>db.writeCache(scope,key,value,stamp)).catch(()=>{});
   return {value};
 }
 type Layout={ink:string;panel:string;brand:string};
@@ -106,12 +108,24 @@ const themeLabels={
   th:{system:'ตามมือถือ',light:'โหมดสว่าง',dark:'โหมดมืด'},
   en:{system:'System theme',light:'Light theme',dark:'Dark theme'},
 };
+const leavingLabels={
+  lo:{prompt:'ຍັງມີວຽກຄ້າງໃນມືຖືນີ້',draft:'ອໍເດີຮ່າງ',queued:'ຄຳສັ່ງຄ້າງ',receipt:'ລໍຖ້າກວດຜົນ',unsaved:'ມີຮ່າງທີ່ບັນທຶກບໍ່ສຳເລັດ. ກັບໄປກົດບັນທຶກໃໝ່ກ່ອນອອກ.',leaveUnsaved:'ອອກລະບົບໂດຍບໍ່ເກັບຮ່າງທີ່ຍັງບໍ່ບັນທຶກ',
+    unknown:'ກວດຈຳນວນວຽກຄ້າງບໍ່ໄດ້.',retained:'ວຽກຄ້າງຈະຢູ່ໃນເຄື່ອງນີ້. ເຂົ້າບັນຊີເກົ່າຄືນເພື່ອສືບຕໍ່.',
+    stay:'ຢູ່ໃນລະບົບຕໍ່',leave:'ອອກລະບົບແລະເກັບວຽກຄ້າງ',cleanup:'ລຶບຂໍ້ມູນທີ່ເຄີຍໂຫຼດອອກບໍ່ສຳເລັດ.',savedLogin:'ລຶບການເຂົ້າລະບົບທີ່ບັນທຶກໃນເຄື່ອງນີ້ບໍ່ສຳເລັດ.'},
+  th:{prompt:'ยังมีงานค้างบนเครื่องนี้',draft:'ร่างออเดอร์',queued:'คำสั่งค้าง',receipt:'รอตรวจผล',unsaved:'มีร่างที่บันทึกไม่สำเร็จ กลับไปลองบันทึกอีกครั้งก่อนออก',leaveUnsaved:'ออกโดยไม่เก็บร่างที่ยังไม่ได้บันทึก',
+    unknown:'ตรวจจำนวนงานค้างไม่ได้',retained:'งานค้างจะอยู่บนเครื่องนี้ ลงชื่อเข้าใช้บัญชีเดิมเพื่อทำต่อ',
+    stay:'อยู่ในระบบต่อ',leave:'ออกจากระบบและเก็บงานค้าง',cleanup:'ล้างข้อมูลที่เคยโหลดไม่สำเร็จ',savedLogin:'ลบข้อมูลเข้าสู่ระบบที่บันทึกบนเครื่องนี้ไม่สำเร็จ'},
+  en:{prompt:'There is unfinished work on this device',draft:'Order drafts',queued:'Pending commands',receipt:'Unconfirmed results',unsaved:'A draft could not be saved. Go back and retry saving it before signing out.',leaveUnsaved:'Sign out without unsaved changes',
+    unknown:'The device could not check for unfinished work.',retained:'Unfinished work stays on this device. Sign back into the same account to continue.',
+    stay:'Stay signed in',leave:'Sign out and keep work',cleanup:'Previously downloaded data could not be cleared.',savedLogin:'Saved sign-in could not be cleared from this device.'},
+};
 export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
   locale:Language;setLocale:(x:Language)=>void;dark:boolean;theme:ThemeMode;setTheme:(x:ThemeMode)=>void;
 }){
   const style={ink:dark?'#f3f4f3':'#18241b',panel:dark?'#202823':'#fff',brand:dark?'#15764b':'#146649'};
   const t=labels[locale];
   const [me,setMe]=useState<Identity|null>(null);
+  const active=useRef<Identity|null>(null);
   const [restoring,restoreState]=useState<'loading'|'done'|'failed'>('loading');
   const [attempt,tryAgain]=useState(0);
   const [username,setUsername]=useState('');
@@ -119,7 +133,36 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
   const [error,setError]=useState<unknown>();
   const [notice,setNotice]=useState(false);
   const [busy,setBusy]=useState(false);
-  const onExpired=useCallback(()=>{setMe(null);setError(new Failure('UNAUTHENTICATED'));},[]);
+  const [review,setReview]=useState<{work?:LocalWork}>();
+  const [cleanup,setCleanup]=useState(false);
+  const [credentialCleanup,setCredentialCleanup]=useState(false);
+  const ending=useRef(false);
+  const reviewing=useRef(false);
+  const leaving=leavingLabels[locale];
+  const enter=useCallback((identity:Identity|null)=>{
+    active.current=identity;
+    if(identity)openQueue?.activateAccount(identity.userId);
+    setMe(identity);setReview(undefined);setCleanup(false);setCredentialCleanup(false);
+  },[]);
+  const exit=useCallback(async(expired=false)=>{
+    const actor=active.current;
+    if(!client||!actor||ending.current)return;
+    ending.current=true;
+    active.current=null;
+    setBusy(true);setMe(null);setReview(undefined);setError(undefined);setCleanup(false);setCredentialCleanup(false);
+    try{
+      // Fence client responses synchronously, then retire account cache before a new sign-in.
+      const apiLogout=client.logout();
+      const storageClear=openQueue?.retireAccount(actor.userId);
+      const [server,cache]=await Promise.allSettled([apiLogout,storageClear]);
+      setNotice(!expired&&server.status==='fulfilled'&&!server.value);
+      setCredentialCleanup(server.status==='rejected');
+      setCleanup(cache.status==='rejected');
+      if(expired)setError(new Failure('UNAUTHENTICATED'));
+
+    }finally{ending.current=false;setBusy(false);}
+  },[]);
+  const onExpired=useCallback(()=>{void exit(true);},[exit]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the attempt counter explicitly retries restoring the stored session
   useEffect(()=>{
     if(!client) return;
@@ -127,29 +170,38 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
     client.restore().then(async result=>{
       if(!current)return;
       if(result && !result.roles.length){await client?.logout();throw new Failure('FORBIDDEN');}
-      if(current){setMe(result);restoreState('done');}
+      if(current){enter(result);restoreState('done');}
     }).catch(e=>{
       if(!current)return;
       restoreState(e instanceof Failure && ['UNAUTHENTICATED','FORBIDDEN'].includes(e.code)?'done':'failed');
       setError(e);
     });
     return ()=>{current=false;};
-  },[attempt]);
+  },[attempt,enter]);
   async function signIn(){
     if(!client || !username.trim() || !password || busy) return;
     setBusy(true);setError(undefined);setNotice(false);
     const value=password;
     setPassword('');
-    try{setMe(await client.login(username,value));setUsername('');}
+    try{enter(await client.login(username,value));setUsername('');}
     catch(e){setError(e);}
     finally{setBusy(false);}
   }
-  async function signOut(){
-    if(!client||busy)return;
-    setBusy(true);setMe(null);
-    try{setNotice(!await client.logout());setError(undefined);}
-    catch(e){setError(e);}
-    finally{setBusy(false);}
+  async function reviewSignOut(){
+    const actor=active.current;
+    if(!actor||busy||ending.current||reviewing.current)return;
+    reviewing.current=true;setBusy(true);
+    try{
+      const pending=await openQueue?.().then(db=>db.pendingAccount(actor.userId));
+      if(active.current!==actor)return;
+      if(pending&&pending.drafts+pending.queued+pending.receipts+pending.unsaved===0){await exit();return;}
+      setReview({work:pending});
+    }catch{
+      if(active.current===actor)setReview({});
+    }finally{
+      reviewing.current=false;
+      if(!ending.current)setBusy(false);
+    }
   }
   return (
     <ScrollView keyboardShouldPersistTaps="handled" style={{backgroundColor:dark?'#111713':'#edf5ee'}} contentContainerStyle={s.outer}>
@@ -174,11 +226,23 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
       }
       {me && client &&
         <View style={s.section}>
-          <Action title={t.signout} press={()=>void signOut()} disabled={busy} style={style}/>
-          <Workspace key={me.userId} api={client} me={me} locale={locale} style={style}
-            onExpired={onExpired}/>
+          {!review&&<Action title={t.signout} press={()=>void reviewSignOut()} disabled={busy} style={style}/>}
+          {review&&<View style={[s.panel,{backgroundColor:style.panel}]}>
+            <Text accessibilityRole="header" style={{color:style.ink}}>{leaving.prompt}</Text>
+            <Text style={{color:style.ink}}>{review.work?`${leaving.draft}: ${review.work.drafts} · ${leaving.queued}: ${review.work.queued} · ${leaving.receipt}: ${review.work.receipts}`:leaving.unknown}</Text>
+            {Boolean(review.work?.unsaved)&&<Text accessibilityRole="alert" style={{color:style.ink}}>{leaving.unsaved}</Text>}
+            <Text style={{color:style.ink}}>{leaving.retained}</Text>
+            <Action title={leaving.stay} press={()=>setReview(undefined)} disabled={busy} style={style}/>
+            <Action title={review.work?.unsaved?leaving.leaveUnsaved:leaving.leave} press={()=>void exit()} disabled={busy} style={style}/>
+          </View>}
+          <View pointerEvents={busy||review?'none':'auto'} importantForAccessibility={busy||review?'no-hide-descendants':'auto'}
+            accessibilityElementsHidden={Boolean(busy||review)} style={busy||review?{display:'none'}:s.section}>
+            <Workspace key={me.userId} api={client} me={me} locale={locale} style={style} onExpired={onExpired}/>
+          </View>
         </View>
       }
+      {credentialCleanup&&<Text accessibilityRole="alert" style={{color:style.ink}}>{leaving.savedLogin}</Text>}
+      {cleanup&&<Text accessibilityRole="alert" style={{color:style.ink}}>{leaving.cleanup}</Text>}
       {(error!==undefined || notice) &&
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>
           {error!==undefined?explain(error,t):t.offlineLogout}

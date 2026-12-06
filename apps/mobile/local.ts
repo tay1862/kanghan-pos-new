@@ -53,7 +53,14 @@ END;`;
 
 export function localStorage(sql:QueueSql,args:(scope:Scope)=>string[]){
   let draftWrites=Promise.resolve();
+  const incomplete=new Map<string,string>();
   return {
+    flushDraftWrites:()=>draftWrites,
+    unwrittenDrafts:(userId:string)=>[...incomplete.values()].filter(user=>user===userId).length,
+    async forgetUnwritten(userId:string){
+      await draftWrites;
+      for(const [key,user] of incomplete)if(user===userId)incomplete.delete(key);
+    },
     async readDraftSnapshot(scope:Scope,ticket:string){
       await draftWrites;
       const row=await sql.getFirstAsync<{lines_json:string;revision:string}>(`SELECT d.lines_json,r.revision
@@ -68,6 +75,7 @@ export function localStorage(sql:QueueSql,args:(scope:Scope)=>string[]){
       return row?JSON.parse(row.lines_json):[];
     },
     writeDraft(scope:Scope,ticket:string,lines:DraftLine[]){
+      const id=JSON.stringify([...args(scope),ticket]);
       const write=draftWrites.then(async()=>{
       if(!lines.length){
         await sql.runAsync(`DELETE FROM local_drafts_v1 WHERE api_origin=? AND user_id=? AND location_id=? AND ticket_id=?`,...args(scope),ticket);
@@ -79,7 +87,7 @@ export function localStorage(sql:QueueSql,args:(scope:Scope)=>string[]){
       await sql.runAsync(`INSERT INTO local_drafts_v1 VALUES(?,?,?,?,?)
         ON CONFLICT(api_origin,user_id,location_id,ticket_id) DO UPDATE SET lines_json=excluded.lines_json`,...args(scope),ticket,json);
       });
-      draftWrites=write.catch(()=>{});
+      draftWrites=write.then(()=>{incomplete.delete(id);},()=>{incomplete.set(id,scope.userId);});
       return write;
     },
     async readCache<T>(scope:Scope,key:string){

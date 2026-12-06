@@ -96,10 +96,11 @@ export function createClient(origin:string,store:Storage,fetcher=fetch){
     async logout(){
       const previous=token;
       // Quarantine pending sends immediately even if the server cannot be reached.
-      await clear();
-      if(!previous)return true;
-      try{return (await send('/auth/sign-out','POST',{},previous)).ok;}
-      catch{return false;}
+      const local=clear();
+      const remote=previous?send('/auth/sign-out','POST',{},previous).then(result=>result.ok,()=>false):Promise.resolve(true);
+      const [deleted,server]=await Promise.allSettled([local,remote]);
+      if(deleted.status==='rejected')throw new Failure('LOCAL_SIGNOUT_FAILED');
+      return server.status==='fulfilled'&&server.value;
     },
   };
 }

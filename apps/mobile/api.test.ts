@@ -86,3 +86,22 @@ test('logout fences old response bodies and revokes the old bearer, not the next
   expect([...values.values()]).toEqual(['account2.signature']);
   expect(await api.read('/me','GET',{userId:'second'})).toMatchObject({userId:'second'});
 });
+
+test('a SecureStore cleanup failure does not suppress server revocation of the old session',async()=>{
+  let revoked=0;
+  const fetcher=(async (path:string,options:RequestInit)=>{
+    if(path.endsWith('/sign-in/username'))return Response.json({}, {headers:{'set-auth-token':'qa-session.signature'}});
+    if(path.endsWith('/sign-out')){
+      expect(new Headers(options.headers).get('authorization')).toBe('Bearer qa-session.signature');
+      revoked++;return Response.json({success:true});
+    }
+    return Response.json({data:me});
+  }) as typeof fetch;
+  const api=createClient(origin,{
+    getItemAsync:async()=>null,setItemAsync:async()=>{},deleteItemAsync:async()=>{throw new Error('QA storage unavailable');},
+  },fetcher);
+  await api.login('staff','fixture');
+  await expect(api.logout()).rejects.toHaveProperty('code','LOCAL_SIGNOUT_FAILED');
+  expect(revoked).toBe(1);
+  await expect(api.read('/me')).rejects.toHaveProperty('code','UNAUTHENTICATED');
+});

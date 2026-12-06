@@ -14,6 +14,7 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
     let cursor:number|undefined;
     let restored=false;
     const scope={userId,locationId:loc};
+    const stamp=queue.cacheStamp(userId);
     async function snapshot(){
       const state=await api.read<{watermark:number}>('/sync/snapshot','GET',{loc,userId});
       if(!current)return;
@@ -41,7 +42,7 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
       try{
         const storage=await queue();
         if(!current)return;
-        if(!restored){cursor=await storage.readCursor(scope);restored=true;}
+        if(!restored){cursor=await storage.readCursor(scope,stamp);restored=true;}
         if(!current)return;
         if(cursor===undefined){
           await snapshot();
@@ -58,7 +59,7 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
             if(frame.hasMore)nextDelay=1000;
           }
         }
-        if(current && cursor!==undefined) await storage.saveCursor(scope,cursor);
+        if(current && cursor!==undefined) await storage.saveCursor(scope,cursor,stamp);
         delay=12000;
       }catch(err){
         if(!current)return;
