@@ -196,20 +196,21 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
     {pane==='production' && <View style={s.row}>{stations.map(x=><Action key={x.stationId} title={x.stationName}
       press={()=>setStation(x.stationId)} style={style} selected={station===x.stationId}/>)}</View>}
     {openQueue && <OperationPanels key={JSON.stringify([me.userId,loc])} owner={roles.includes('OWNER')} api={api} userId={me.userId} loc={loc} pane={pane}
-      station={station} locale={locale} style={style} onExpired={onExpired}/>}
+      station={station} locale={locale} style={style} onExpired={onExpired} onTicketPane={()=>setPane('tickets')}/>}
   </View>;
 }
 
-function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired,owner}:{api:Client;owner:boolean;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
+function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired,owner,onTicketPane}:{api:Client;owner:boolean;onTicketPane:()=>void;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   if(!openQueue)return null;
-  return <ConnectedPanel api={api} owner={owner} queue={openQueue} userId={userId} loc={loc} pane={pane} station={station} locale={locale} style={style} onExpired={onExpired}/>;
+  return <ConnectedPanel api={api} owner={owner} queue={openQueue} userId={userId} loc={loc} pane={pane} station={station} locale={locale} style={style} onExpired={onExpired} onTicketPane={onTicketPane}/>;
 }
 
-function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired,owner}:{api:Client;owner:boolean;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
+function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired,owner,onTicketPane}:{api:Client;owner:boolean;onTicketPane:()=>void;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   const tx=useCommand(api,queue,userId,loc);
   const openStaffReceipts=useCallback(async()=>(await queue()).staffReceipts,[queue]);
   const updates=useLocationUpdates(api,queue,userId,loc,onExpired);
   const [showInbox,setShowInbox]=useState(false);
+  const [noticeTicket,setNoticeTicket]=useState<{id:string;nonce:number}>();
   const [adminTab,setAdminTab]=useState<'catalog'|'staff'|'settings'>('catalog');
   const [position,setPosition]=useState('');
   const [generation,setGeneration]=useState(0);
@@ -253,7 +254,8 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
   const draftTicket=pane==='tickets'?localTicket:undefined;
   return <View style={s.section}>
     <Action title={inboxLabels[locale].title} style={style} selected={showInbox} press={()=>setShowInbox(x=>!x)}/>
-    {showInbox && <Inbox api={api} userId={userId} loc={loc} locale={locale} style={style} revision={updates.revision} onExpired={onExpired}/>}
+    {showInbox && <Inbox api={api} userId={userId} loc={loc} locale={locale} style={style} revision={updates.revision} onExpired={onExpired} canOpenTicket={!localTicket}
+      openTicket={id=>{setNoticeTicket(old=>({id,nonce:(old?.nonce??0)+1}));setShowInbox(false);onTicketPane();}}/>}
     <View style={showInbox?{display:'none'}:s.section}>
     {pane==='tickets' && <View style={[s.panel,{backgroundColor:style.panel}]}>
       <TextInput accessibilityLabel={o.position} value={position} onChangeText={value=>{setPosition(value);setCreateFailed(false);}} placeholder={o.position}
@@ -345,7 +347,8 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
         <OwnerCatalog key={generation} api={api} loc={loc} userId={userId} locale={locale} theme={style} enabled={canMutate}
           submit={submit} onExpired={onExpired}/>}
     </>}
-    {pane!=='ownerCatalog'&&!draftTicket && (pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} owner={owner} loc={loc} pane={pane} station={station}
+    {pane!=='ownerCatalog'&&!draftTicket && (pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation,pane==='tickets'?noticeTicket?.nonce:undefined])} api={api} owner={owner}
+      initialTicket={pane==='tickets'?noticeTicket?.id:undefined} onDismissTicket={()=>setNoticeTicket(undefined)} loc={loc} pane={pane} station={station}
       locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge} open={queue} userId={userId}
       orderEnabled={orderEnabled} pendingOrders={orders.pending} enqueueOrder={orders.enqueue} acknowledged={acknowledged}
       pendingUnits={orders.units} enqueueUnit={orders.enqueueUnit} unitRevision={unitRevision} remoteRevision={updates.revision}/>}
@@ -368,14 +371,15 @@ const outboxLabels={
   en:{ack:'Server accepted the order',error:'Could not read the order queue',QUEUED:'Queued · not confirmed by the server',SENDING:'Sending · waiting for confirmation',CONFLICT:'Rejected · review the ticket or catalog',FAILED:'Delivery unknown · contact the owner and do not resend',PAUSED:'Paused · check account access',review:'Unlock draft for review',confirm:'Confirm: keep the draft and stop retrying the rejected order',check:'Check order queue',queueOffline:'Queue until connected',receipt:'Look up server receipt',unconfirmed:'Still unconfirmed. Do not resend.',reject:'Could not queue the order · draft kept'},
 };
 const inboxLabels={
-  lo:{title:'ແຈ້ງເຕືອນ',unread:'ຍັງບໍ່ອ່ານ',read:'ອ່ານແລ້ວ',mark:'ໝາຍວ່າອ່ານແລ້ວ',order:'ອໍເດີໃໝ່'},
-  th:{title:'การแจ้งเตือน',unread:'ยังไม่ได้อ่าน',read:'อ่านแล้ว',mark:'ทำเครื่องหมายว่าอ่านแล้ว',order:'ออเดอร์ใหม่'},
-  en:{title:'Notifications',unread:'Unread',read:'Read',mark:'Mark as read',order:'New production order'},
+  lo:{title:'ແຈ້ງເຕືອນ',unread:'ຍັງບໍ່ອ່ານ',read:'ອ່ານແລ້ວ',mark:'ໝາຍວ່າອ່ານແລ້ວ',order:'ອໍເດີໃໝ່',details:'ເບິ່ງລາຍລະອຽດ',ticket:'ເປີດບິນ',noDetails:'ບໍ່ມີລາຍລະອຽດບິນ.'},
+  th:{title:'การแจ้งเตือน',unread:'ยังไม่ได้อ่าน',read:'อ่านแล้ว',mark:'ทำเครื่องหมายว่าอ่านแล้ว',order:'ออเดอร์ใหม่',details:'ดูรายละเอียด',ticket:'เปิดบิล',noDetails:'ไม่มีรายละเอียดบิล'},
+  en:{title:'Notifications',unread:'Unread',read:'Read',mark:'Mark as read',order:'New production order',details:'View details',ticket:'Open ticket',noDetails:'No ticket details available.'},
 };
 type Notice={id:string;type:'production.ready'|'ticket.bill_requested'|'order.submitted'|'production.rerouted';occurredAt:string;readAt:string|null};
+type NoticeDetail=Notice&{tickets:{ticketId:string|null;ticketNo:number;position:string;stationNames:string[]}[]};
 type InboxPage={notifications:Notice[];unreadCount:number;nextCursor:number|null};
-function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
-  api:Client;userId:string;loc:string;locale:Language;style:Layout;revision:number;onExpired:()=>void;
+function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpenTicket}:{
+  api:Client;userId:string;loc:string;locale:Language;style:Layout;revision:number;onExpired:()=>void;openTicket:(id:string)=>void;canOpenTicket:boolean;
 }){
   const t=labels[locale],o=operations[locale],n=inboxLabels[locale];
   const [page,setPage]=useState<InboxPage>();
@@ -384,6 +388,21 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
   const [pending,setPending]=useState(true);
   const [error,setError]=useState<unknown>();
   const [marking,setMarking]=useState<string>();
+  const [chosen,setChosen]=useState<string>();
+  const [detail,setDetail]=useState<NoticeDetail>();
+  const [detailError,setDetailError]=useState<unknown>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: live revisions recheck ticket/station access before showing detail
+  useEffect(()=>{
+    let current=true;
+    setDetail(undefined);setDetailError(undefined);
+    if(chosen)void api.read<NoticeDetail>(`/notifications/${chosen}`,'GET',{loc,userId})
+      .then(data=>{if(current&&data.id===chosen)setDetail(data);}).catch(e=>{
+        if(!current)return;
+        setDetailError(e);
+        if(e instanceof Failure&&e.code==='UNAUTHENTICATED')onExpired();
+      });
+    return ()=>{current=false;};
+  },[api,loc,userId,chosen,revision,onExpired]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision and manual refresh invalidate this server page
   useEffect(()=>{
     let active=true;
@@ -410,7 +429,7 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
   }
   return <View style={[s.panel,{backgroundColor:style.panel}]}>
     <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>{n.title}</Text>
-    <Action title={t.refresh} style={style} disabled={pending||Boolean(marking)} press={()=>{setBefore(undefined);refresh(x=>x+1);}}/>
+    <Action title={t.refresh} style={style} disabled={pending||Boolean(marking)} press={()=>{setChosen(undefined);setBefore(undefined);refresh(x=>x+1);}}/>
     {error!==undefined && <Text accessibilityRole="alert" style={{color:style.ink}}>{explain(error,t)}</Text>}
     {pending && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
     {!pending && page && <>
@@ -419,20 +438,31 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
       {page.notifications.map(item=><View key={item.id} style={s.section}>
         <Text style={[s.copy,{color:style.ink}]}>{item.type==='production.ready'?o.ready:item.type==='ticket.bill_requested'?o.request:item.type==='production.rerouted'?rerouteNotice(locale):n.order} · {item.readAt?n.read:n.unread}</Text>
         <Text style={{color:style.ink}}>{new Date(item.occurredAt).toLocaleString(locale)}</Text>
+        <Action title={n.details} style={style} selected={chosen===item.id} press={()=>setChosen(chosen===item.id?undefined:item.id)}/>
+        {chosen===item.id&&(detailError!==undefined?<Text accessibilityRole="alert" style={{color:style.ink}}>{explain(detailError,t)}</Text>:
+          detail?.id===item.id?<View style={s.section}>
+            {!detail.tickets.length&&<Text style={{color:style.ink}}>{n.noDetails}</Text>}
+            {detail.tickets.map(ticket=><View key={ticket.ticketNo} style={s.section}>
+              <Text style={{color:style.ink}}>#{ticket.ticketNo} · {ticket.position}</Text>
+              {!!ticket.stationNames.length&&<Text style={{color:style.ink}}>{ticket.stationNames.join(' · ')}</Text>}
+              {ticket.ticketId&&<Action title={n.ticket} style={style} disabled={!canOpenTicket}
+                press={()=>{if(ticket.ticketId)openTicket(ticket.ticketId);}}/>}
+            </View>)}
+          </View>:<ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>)}
         {!item.readAt && <Action title={n.mark} style={style} disabled={Boolean(marking)} press={()=>void mark(item.id)}/>}
       </View>)}
       {page.nextCursor!==null && <Action title={t.more} style={style} disabled={Boolean(marking)} press={()=>setBefore(page.nextCursor??undefined)}/>}
     </>}
   </View>;
 }
-function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId,orderEnabled,pendingOrders,enqueueOrder,acknowledged,pendingUnits,enqueueUnit,unitRevision,remoteRevision,owner}:{
+function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId,orderEnabled,pendingOrders,enqueueOrder,acknowledged,pendingUnits,enqueueUnit,unitRevision,remoteRevision,owner,initialTicket,onDismissTicket}:{
   api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void;
   canMutate:boolean;position:string;onRefresh:()=>void;submit:Submit;open:Local;userId:string;
   orderEnabled:boolean;pendingOrders:PendingOrder[];enqueueOrder:Enqueue;acknowledged?:{versions:Record<string,number>};
-  pendingUnits:PendingUnit[];enqueueUnit:EnqueueUnit;unitRevision:number;remoteRevision:number;owner:boolean;
+  pendingUnits:PendingUnit[];enqueueUnit:EnqueueUnit;unitRevision:number;remoteRevision:number;owner:boolean;initialTicket?:string;onDismissTicket:()=>void;
 }){
   const t=labels[locale],o=operations[locale],e=extra[locale];
-  const [ticket,setTicket]=useState<string>();
+  const [ticket,setTicket]=useState<string|undefined>(initialTicket);
   const [state,stage]=useState<Page>();
   const [savedAt,setSavedAt]=useState<number>();
   const [error,setError]=useState<unknown>();
@@ -499,7 +529,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
   const bulkAction=selection[0]?.status==='PENDING'?'START':'READY';
   return <View style={[s.panel,{backgroundColor:style.panel}]}>
     <View style={s.row}>
-      {ticket && <Action title={t.back} press={()=>change(()=>setTicket(undefined))} style={style}/>}
+      {ticket && <Action title={t.back} press={()=>change(()=>{setTicket(undefined);onDismissTicket();})} style={style}/>}
       <Action title={t.refresh} press={()=>change(()=>{setCursor(null);refresh(reload+1);onRefresh();})} style={style} disabled={pending}/>
     </View>
     {!ticket && pane!=='production' && <View style={s.row}>

@@ -491,6 +491,21 @@ try {
   assert.ok(readyNotice && billOnly);
   assert.equal(readyNotice.readAt,null);
   assert.ok(kitchenOnly.notifications.some(n=>n.id===readyNotice.id && n.readAt===null));
+  const noticeDetail=(cookie,id,loc='restaurant')=>send('/api/v1/notifications/'+id,{cookie,loc});
+  const readyStaff=await check(await noticeDetail(staff,readyNotice.id),200);
+  assert.equal(readyStaff.readAt,null);
+  assert.equal(readyStaff.tickets[0].ticketId,destination.id);
+  assert.equal(readyStaff.tickets[0].position,destination.position);
+  assert.deepEqual(readyStaff.tickets[0].stationNames,['Kitchen']);
+  const readyKitchen=await check(await noticeDetail(kds,readyNotice.id),200);
+  assert.deepEqual(readyKitchen.tickets,readyStaff.tickets.map(x=>({...x,ticketId:null})));
+  assert.deepEqual(Object.keys(readyKitchen.tickets[0]).sort(),['position','stationNames','ticketId','ticketNo']);
+  assert.deepEqual(Object.keys(readyKitchen).sort(),['id','occurredAt','readAt','tickets','type']);
+  const privateBillNotice=await check(await noticeDetail(owner,billOnly.id),200);
+  assert.ok(privateBillNotice.tickets[0].ticketId);
+  await check(await noticeDetail(staff,billOnly.id),404,'NOT_FOUND');
+  await check(await noticeDetail(other,readyNotice.id,'other'),404,'NOT_FOUND');
+  await check(await noticeDetail(other,readyNotice.id),403,'FORBIDDEN');
   const firstPage=await check(await getInbox(owner,'?limit=1'),200);
   assert.equal(firstPage.notifications.length,1);
   assert.ok(firstPage.nextCursor);
@@ -512,6 +527,7 @@ try {
   assert.ok(!(await check(await getInbox(kds),200)).notifications.some(n=>n.type==='order.submitted'));
   const kitchenOrder=kitchenOnly.notifications.find(n=>n.type==='order.submitted');
   await check(await mark(kds,kitchenOrder.id),404,'NOT_FOUND');
+  await check(await noticeDetail(kds,kitchenOrder.id),404,'NOT_FOUND');
   await db.prepare("INSERT INTO station_assignments(location_id,station_id,user_id) VALUES ('restaurant','kitchen',?)").bind(myKitchen).run();
   const otherUser=(await check(await send('/api/v1/me',{cookie:other}),200)).userId;
   await db.prepare('DELETE FROM session WHERE user_id=?').bind(otherUser).run();
@@ -978,6 +994,24 @@ try {
   const statuses=resultRace.map(x=>x.status).sort();
   assert.ok(statuses[0]===200&&[403,409].includes(statuses[1]),statuses.join(','));
   assert.equal((await db.prepare('SELECT COUNT(*) n FROM production_events WHERE unit_id=?').bind(raceUnit).first()).n,1);
+  const groupA=await check(await post('/tickets',owner,{clientTicketId:randomUUID(),position:'QA inbox ໂຕະ A'}),201);
+  const groupB=await check(await post('/tickets',owner,{clientTicketId:randomUUID(),position:'QA inbox ໂຕະ B'}),201);
+  const bulkTargets=[];
+  for(const ticket of [groupA,groupB]){
+    const batch=await check(await post(`/tickets/${ticket.id}/orders`,staff,{catalogVersion:await versionOf(),items:[{productId:'rice',quantity:1}]}),201);
+    bulkTargets.push({id:batch.items[0].unitIds[0],expectedVersion:1});
+  }
+  await check(await post('/production/units/bulk',kds,{action:'START',units:bulkTargets}),200);
+  const groupKey=randomUUID();
+  await check(await post('/production/units/bulk',kds,{action:'READY',units:bulkTargets.map(x=>({...x,expectedVersion:2}))},groupKey),200);
+  const groupEvent=await db.prepare("SELECT id FROM outbox_events WHERE correlation_id=? AND event_type='production.ready'").bind(groupKey).first();
+  const readyGroup=await check(await noticeDetail(staff,groupEvent.id),200);
+  assert.deepEqual(new Set(readyGroup.tickets.map(x=>x.ticketId)),new Set([groupA.id,groupB.id]));
+  assert.deepEqual(new Set(readyGroup.tickets.map(x=>x.position)),new Set([groupA.position,groupB.position]));
+  const kdsGroup=await check(await noticeDetail(kds,groupEvent.id),200);
+  assert.ok(kdsGroup.tickets.every(x=>x.ticketId===null&&x.stationNames.length===1));
+  assert.equal((await check(await getInbox(staff),200)).notifications.filter(n=>n.id===groupEvent.id).length,1);
+  console.log('PASS: inbox Ready detail reflects current ticket position; grouped Ready links all tickets once, Production details remain non-financial');
   console.log('PASS: pending-only reroute, guard against Start race, configured active location route, atomic rollback, both stations notified, no new charge or changed original destination');
   // Socket transport tests are loopback Miniflare only; browser/native WSS and background push are separate acceptance.
   const mint=(cookie,loc='restaurant')=>post('/realtime/grant',cookie,{},randomUUID(),{loc});

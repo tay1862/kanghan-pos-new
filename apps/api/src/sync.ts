@@ -31,8 +31,8 @@ const inbox=`inbox AS (
       OR (e.event_type='ticket.bill_requested' AND EXISTS(SELECT 1 FROM scoped WHERE role='OWNER'))
       OR (e.event_type='production.rerouted' AND (${rerouteVisible('e')}))
       OR (e.event_type='order.submitted' AND EXISTS(SELECT 1 FROM scoped WHERE role='PRODUCTION')
-        AND EXISTS(SELECT 1 FROM order_items i JOIN production_units u ON u.location_id=i.location_id AND u.item_id=i.id
-          JOIN station_assignments a ON a.location_id=u.location_id AND a.station_id=u.station_id AND a.user_id=?2
+        AND EXISTS(SELECT 1 FROM order_items i JOIN station_assignments a
+          ON a.location_id=i.location_id AND a.station_id=i.station_snapshot AND a.user_id=?2
           WHERE i.location_id=?1 AND i.batch_id=e.entity_id))
    )
 )`;
@@ -85,6 +85,46 @@ export function registerSyncRoutes(app:Hono<Env>){
     const records=JSON.parse(row.records) as {sequence:number}[];
     const notifications=records.slice(0,limit.data);
     return json(c,{notifications,unreadCount:row.unreadCount,nextCursor:records.length>limit.data?notifications.at(-1)?.sequence??null:null});
+  });
+  app.get('/api/v1/notifications/:id',async c=>{
+    const id=z.uuid().safeParse(c.req.param('id'));
+    if(!id.success)throw new ApiError('NOT_FOUND',404);
+    // Authorize the notification first; source JSON is used only for server-side key resolution.
+    const notice=await statement(c.get('db'),`WITH ${scoped}, ${inbox},
+      chosen AS (
+        SELECT n.event_id,n.event_type,n.entity_id,n.created_at,n.read_at,e.payload_json
+        FROM inbox n JOIN outbox_events e ON e.location_id=?1 AND e.id=n.event_id WHERE n.event_id=?5
+      ), related AS (
+        SELECT b.ticket_id,u.station_id
+        FROM chosen e JOIN production_units u ON u.location_id=?1 AND
+          (u.id=e.entity_id OR (e.event_type='production.ready' AND u.id IN (
+            SELECT json_extract(j.value,'$.id') FROM json_each(e.payload_json,'$.units') j WHERE j.type='object')))
+        JOIN order_items i ON i.location_id=u.location_id AND i.id=u.item_id
+        JOIN order_batches b ON b.location_id=i.location_id AND b.id=i.batch_id
+        WHERE e.event_type IN ('production.ready','production.rerouted')
+        UNION
+        SELECT b.ticket_id,i.station_snapshot FROM chosen e JOIN order_batches b ON b.location_id=?1 AND b.id=e.entity_id
+        JOIN order_items i ON i.location_id=b.location_id AND i.batch_id=b.id
+        WHERE e.event_type='order.submitted' AND (EXISTS(SELECT 1 FROM scoped WHERE role='OWNER') OR EXISTS(
+          SELECT 1 FROM station_assignments a WHERE a.location_id=i.location_id AND a.user_id=?2 AND a.station_id=i.station_snapshot))
+        UNION
+        SELECT e.entity_id,NULL FROM chosen e WHERE e.event_type='ticket.bill_requested'
+      )
+      SELECT e.event_id AS id,e.event_type AS type,e.created_at AS occurredAt,e.read_at AS readAt,
+        (SELECT json_group_array(json_object(
+          'ticketNo',t.ticket_no,'position',t.position,
+          'ticketId',CASE WHEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF')) THEN t.id ELSE NULL END,
+          'stationNames',json((SELECT json_group_array(name) FROM(
+            SELECT DISTINCT s.name AS name FROM related r JOIN stations s ON s.location_id=?1 AND s.id=r.station_id
+            WHERE r.ticket_id=t.id ORDER BY s.name
+          )))
+        )) FROM tickets t WHERE t.location_id=?1 AND t.id IN (SELECT ticket_id FROM related)) AS tickets
+      FROM chosen e`,
+    c.get('location'),c.get('actor'),c.get('session'),Date.now(),id.data).first<{
+      id:string;type:string;occurredAt:string;readAt:string|null;tickets:string;
+    }>();
+    if(!notice)throw new ApiError('NOT_FOUND',404);
+    return json(c,{...notice,tickets:JSON.parse(notice.tickets) as unknown[]});
   });
   app.patch('/api/v1/notifications/:id/read',async c=>{
     const id=z.uuid().safeParse(c.req.param('id'));
