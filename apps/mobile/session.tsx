@@ -175,7 +175,8 @@ function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired}:{a
 
 function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired}:{api:Client;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   const tx=useCommand(api,queue,userId,loc);
-  const updates=useLocationUpdates(api,userId,loc,onExpired);
+  const updates=useLocationUpdates(api,queue,userId,loc,onExpired);
+  const [showInbox,setShowInbox]=useState(false);
   const [position,setPosition]=useState('');
   const [generation,setGeneration]=useState(0);
   const [duplicatePosition,setDuplicatePosition]=useState<string>();
@@ -192,6 +193,9 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
   const message=tx.job?o.recovery:tx.result?.state==='committed'?o.committed:duplicate?o.duplicate:
     code==='DAY_CLOSED'?o.closed:code && ['PRICE_CHANGED','PRODUCT_UNAVAILABLE','ROUTE_UNAVAILABLE'].includes(code)?o.updated:(code?.endsWith('CONFLICT')||code==='REFRESH_REQUIRED')?o.conflict:code?explain(new Failure(code),t):null;
   return <View style={s.section}>
+    <Action title={inboxLabels[locale].title} style={style} selected={showInbox} press={()=>setShowInbox(x=>!x)}/>
+    {showInbox && <Inbox api={api} userId={userId} loc={loc} locale={locale} style={style} revision={updates.revision} onExpired={onExpired}/>}
+    <View style={showInbox?{display:'none'}:s.section}>
     {pane==='tickets' && <View style={[s.panel,{backgroundColor:style.panel}]}>
       <TextInput accessibilityLabel={o.position} value={position} onChangeText={value=>{setPosition(value);setDuplicatePosition(undefined);}} placeholder={o.position}
         placeholderTextColor="#738078" maxLength={80} editable={canMutate}
@@ -206,6 +210,65 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     {tx.job && <Action title={o.recover} style={style} disabled={!tx.loaded||tx.busy} press={()=>void submit()}/>}
     {(pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
       locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge}/>}
+    </View>
+  </View>;
+}
+const inboxLabels={
+  lo:{title:'ແຈ້ງເຕືອນ',unread:'ຍັງບໍ່ອ່ານ',read:'ອ່ານແລ້ວ',mark:'ໝາຍວ່າອ່ານແລ້ວ',order:'ອໍເດີໃໝ່'},
+  th:{title:'การแจ้งเตือน',unread:'ยังไม่ได้อ่าน',read:'อ่านแล้ว',mark:'ทำเครื่องหมายว่าอ่านแล้ว',order:'ออเดอร์ใหม่'},
+  en:{title:'Notifications',unread:'Unread',read:'Read',mark:'Mark as read',order:'New production order'},
+};
+type Notice={id:string;type:'production.ready'|'ticket.bill_requested'|'order.submitted';occurredAt:string;readAt:string|null};
+type InboxPage={notifications:Notice[];unreadCount:number;nextCursor:number|null};
+function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
+  api:Client;userId:string;loc:string;locale:Language;style:Layout;revision:number;onExpired:()=>void;
+}){
+  const t=labels[locale],o=operations[locale],n=inboxLabels[locale];
+  const [page,setPage]=useState<InboxPage>();
+  const [before,setBefore]=useState<number>();
+  const [manual,refresh]=useState(0);
+  const [pending,setPending]=useState(true);
+  const [error,setError]=useState<unknown>();
+  const [marking,setMarking]=useState<string>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision and manual refresh invalidate this server page
+  useEffect(()=>{
+    let active=true;
+    setPending(true);setError(undefined);
+    api.read<InboxPage>('/notifications','GET',{loc,userId,query:{before}}).then(value=>{
+      if(active)setPage(value);
+    }).catch(e=>{
+      if(!active)return;
+      setPage(undefined);setError(e);
+      if(e instanceof Failure&&e.code==='UNAUTHENTICATED')onExpired();
+    }).finally(()=>{if(active)setPending(false);});
+    return ()=>{active=false;};
+  },[api,userId,loc,before,manual,revision,onExpired]);
+  async function mark(id:string){
+    setMarking(id);setError(undefined);
+    try{
+      await api.read(`/notifications/${id}/read`,'PATCH',{loc,userId});
+      refresh(n=>n+1);
+    }catch(e){
+      setError(e);
+      if(e instanceof Failure&&e.code==='UNAUTHENTICATED')onExpired();
+      if(e instanceof Failure&&['FORBIDDEN','NOT_FOUND','SCOPE_CHANGED'].includes(e.code))setPage(undefined);
+    }finally{setMarking(undefined);}
+  }
+  return <View style={[s.panel,{backgroundColor:style.panel}]}>
+    <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>{n.title}</Text>
+    <Action title={t.refresh} style={style} disabled={pending||Boolean(marking)} press={()=>{setBefore(undefined);refresh(x=>x+1);}}/>
+    {error!==undefined && <Text accessibilityRole="alert" style={{color:style.ink}}>{explain(error,t)}</Text>}
+    {pending && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
+    {!pending && page && <>
+      <Text accessibilityLiveRegion="polite" style={{color:style.ink}}>{n.unread}: {page.unreadCount}</Text>
+      {page.notifications.length===0 && <Text style={{color:style.ink}}>{t.empty}</Text>}
+      {page.notifications.map(item=><View key={item.id} style={s.section}>
+        <Text style={[s.copy,{color:style.ink}]}>{item.type==='production.ready'?o.ready:item.type==='ticket.bill_requested'?o.request:n.order} · {item.readAt?n.read:n.unread}</Text>
+        <Text style={{color:style.ink}}>{new Date(item.occurredAt).toLocaleString(locale)}</Text>
+        {!item.readAt && <Action title={n.mark} style={style} disabled={Boolean(marking)} press={()=>void mark(item.id)}/>}
+      </View>)}
+      {page.nextCursor!==null && <Action title={t.more} style={style} disabled={Boolean(marking)} press={()=>setBefore(page.nextCursor??undefined)}/>}
+    </>}
   </View>;
 }
 function Panels({api,loc,pane,station,locale,style,onExpired,canMutate,position,submit,onRefresh}:{

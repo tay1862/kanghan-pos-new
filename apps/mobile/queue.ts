@@ -14,8 +14,23 @@ const migration=`CREATE TABLE IF NOT EXISTS local_commands_v1 (
 type Row={command_key:string;path:string;body_json:string};
 export async function openQueue(sql:QueueSql,apiOrigin:string){
   await sql.execAsync(migration);
+  await sql.execAsync(`CREATE TABLE IF NOT EXISTS local_sync_v1 (
+    api_origin TEXT NOT NULL, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
+    cursor INTEGER NOT NULL CHECK(cursor>=0),
+    PRIMARY KEY(api_origin,user_id,location_id)
+  )`);
   const args=(scope:Scope)=>[apiOrigin,scope.userId,scope.locationId];
   return {
+    async readCursor(scope:Scope){
+      const row=await sql.getFirstAsync<{cursor:number}>(`SELECT cursor FROM local_sync_v1
+        WHERE api_origin=? AND user_id=? AND location_id=?`,...args(scope));
+      return row && Number.isSafeInteger(row.cursor) && row.cursor>=0?row.cursor:undefined;
+    },
+    async saveCursor(scope:Scope,cursor:number){
+      if(!Number.isSafeInteger(cursor)||cursor<0)throw new Error('Invalid sync cursor');
+      await sql.runAsync(`INSERT INTO local_sync_v1(api_origin,user_id,location_id,cursor) VALUES(?,?,?,?)
+        ON CONFLICT(api_origin,user_id,location_id) DO UPDATE SET cursor=excluded.cursor`,...args(scope),cursor);
+    },
     async read(scope:Scope):Promise<Command|null>{
       const row=await sql.getFirstAsync<Row>(`SELECT command_key,path,body_json FROM local_commands_v1
         WHERE api_origin=? AND user_id=? AND location_id=?`,...args(scope));

@@ -2,13 +2,25 @@ import { useEffect,useState } from 'react';
 import { AppState } from 'react-native';
 import { Failure } from './api';
 import type { Client } from './api';
+import type { nativeQueue } from './native-queue';
 
 type Frame={events:{eventId:string;sequence:number}[];nextCursor:number;watermark:number;hasMore:boolean;resyncRequired:boolean};
 
-export function useLocationUpdates(api:Client,userId:string,loc:string,onExpired:()=>void){
+export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueue>,userId:string,loc:string,onExpired:()=>void){
   const [updated,setUpdated]=useState(false);
+  const [revision,setRevision]=useState(0);
   useEffect(()=>{
     let cursor:number|undefined;
+    let restored=false;
+    const scope={userId,locationId:loc};
+    async function snapshot(){
+      const state=await api.read<{watermark:number}>('/sync/snapshot','GET',{loc,userId});
+      if(!current)return;
+      cursor=state.watermark;
+      // Snapshot establishes the replay boundary; existing views refresh explicitly to preserve drafts.
+      setUpdated(true);
+      setRevision(n=>n+1);
+    }
     let running=false;
     let current=true;
     let authorized=true;
@@ -23,14 +35,26 @@ export function useLocationUpdates(api:Client,userId:string,loc:string,onExpired
       cancelTimer();
       let nextDelay=12000;
       try{
-        const frame=await api.read<Frame>('/sync/events','GET',{loc,userId,query:{after:cursor??0,limit:cursor===undefined?1:50}});
+        const storage=await queue();
         if(!current)return;
-        if(cursor===undefined){cursor=frame.watermark;}
-        else{
-          cursor=frame.nextCursor;
-          if(frame.resyncRequired||frame.events.length>0)setUpdated(true);
-          if(frame.hasMore)nextDelay=1000;
+        if(!restored){cursor=await storage.readCursor(scope);restored=true;}
+        if(!current)return;
+        if(cursor===undefined){
+          await snapshot();
+          nextDelay=1000;
+        }else{
+          const frame=await api.read<Frame>('/sync/events','GET',{loc,userId,query:{after:cursor,limit:50}});
+          if(!current)return;
+          if(frame.resyncRequired){
+            await snapshot();
+            nextDelay=1000;
+          }else{
+            cursor=frame.nextCursor;
+            if(frame.events.length>0){setUpdated(true);setRevision(n=>n+1);}
+            if(frame.hasMore)nextDelay=1000;
+          }
         }
+        if(current && cursor!==undefined) await storage.saveCursor(scope,cursor);
         delay=12000;
       }catch(err){
         if(!current)return;
@@ -53,6 +77,6 @@ export function useLocationUpdates(api:Client,userId:string,loc:string,onExpired
     });
     void poll();
     return ()=>{current=false;cancelTimer();subscription.remove();};
-  },[api,userId,loc,onExpired]);
-  return {updated,acknowledge:()=>setUpdated(false)};
+  },[api,queue,userId,loc,onExpired]);
+  return {updated,revision,acknowledge:()=>setUpdated(false)};
 }

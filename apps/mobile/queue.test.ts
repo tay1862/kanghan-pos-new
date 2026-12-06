@@ -38,3 +38,34 @@ test('SQLite durable command slot survives reopening, scopes reads and cannot ov
     await dir.rm(root,{recursive:true,force:true});
   }
 });
+
+
+test('SQLite sync cursor survives reopen, can resync backward, and isolates each scope',async()=>{
+  const dir=await import('node:fs/promises');
+  const root=await dir.mkdtemp('/tmp/kanghan-sync-');
+  const file=`${root}/sync.sqlite`;
+  let db=new Database(file);
+  const sql:QueueSql={
+    execAsync:async statement=>{db.exec(statement);},
+    runAsync:async (statement,...args)=>db.prepare(statement).run(...args),
+    getFirstAsync:async <T>(statement:string,...args:(string|number)[])=>db.prepare(statement).get(...args) as T|null,
+  };
+  const scope={userId:'qa-actor',locationId:'qa-site'};
+  try{
+    const first=await openQueue(sql,'https://qa.example.test');
+    expect(await first.readCursor(scope)).toBeUndefined();
+    await first.saveCursor(scope,42);
+    db.close();db=new Database(file);
+    const restored=await openQueue(sql,'https://qa.example.test');
+    expect(await restored.readCursor(scope)).toBe(42);
+    expect(await restored.readCursor({...scope,userId:'other'})).toBeUndefined();
+    expect(await restored.readCursor({...scope,locationId:'other'})).toBeUndefined();
+    expect(await (await openQueue(sql,'https://other.example.test')).readCursor(scope)).toBeUndefined();
+    await expect(restored.saveCursor(scope,-1)).rejects.toThrow();
+    await restored.saveCursor(scope,8);
+    expect(await restored.readCursor(scope)).toBe(8);
+  }finally{
+    db.close();
+    await dir.rm(root,{recursive:true,force:true});
+  }
+});
