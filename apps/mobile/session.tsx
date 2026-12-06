@@ -6,6 +6,7 @@ import type { Catalog,Client,Detail,Identity,Ticket,Unit } from './api';
 import { nativeQueue } from './native-queue';
 import { useCommand } from './use-command';
 import { OwnerCatalog,ownerCatalogTitle } from './owner-catalog';
+import { OwnerStaff,ownerStaffTitle } from './owner-staff';
 import { useLocationUpdates } from './sync';
 import { useOrderOutbox } from './use-order-outbox';
 import { canReviewOrder } from './outbox';
@@ -204,8 +205,10 @@ function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired}:{a
 
 function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired}:{api:Client;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   const tx=useCommand(api,queue,userId,loc);
+  const openStaffReceipts=useCallback(async()=>(await queue()).staffReceipts,[queue]);
   const updates=useLocationUpdates(api,queue,userId,loc,onExpired);
   const [showInbox,setShowInbox]=useState(false);
+  const [staffAdmin,setStaffAdmin]=useState(false);
   const [position,setPosition]=useState('');
   const [generation,setGeneration]=useState(0);
   const [acknowledged,setAcknowledged]=useState<{ticket:string;seq:number;versions:Record<string,number>}>();
@@ -327,8 +330,16 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     {(orders.pending.length>0||orders.tickets.length>0||orders.units.length>0||orders.failed) &&
       <Action title={queueText.check} style={style} press={()=>void orders.pump()}/>}
 
-    {pane==='ownerCatalog'&&<OwnerCatalog key={generation} api={api} loc={loc} userId={userId} locale={locale} theme={style} enabled={canMutate}
-      submit={submit} onExpired={onExpired}/>}
+    {pane==='ownerCatalog'&&<>
+      <View style={s.row}>
+        <Action title={ownerCatalogTitle(locale)} style={style} selected={!staffAdmin} press={()=>setStaffAdmin(false)}/>
+        <Action title={ownerStaffTitle(locale)} style={style} selected={staffAdmin} press={()=>setStaffAdmin(true)}/>
+      </View>
+      {staffAdmin?<OwnerStaff key={JSON.stringify([userId,loc,generation])} api={api} loc={loc} userId={userId} locale={locale} theme={style}
+        enabled={canMutate} submit={submit} onExpired={onExpired} openReceipts={openStaffReceipts}/>:
+        <OwnerCatalog key={generation} api={api} loc={loc} userId={userId} locale={locale} theme={style} enabled={canMutate}
+          submit={submit} onExpired={onExpired}/>}
+    </>}
     {pane!=='ownerCatalog'&&!draftTicket && (pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
       locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge} open={queue} userId={userId}
       orderEnabled={orderEnabled} pendingOrders={orders.pending} enqueueOrder={orders.enqueue} acknowledged={acknowledged}

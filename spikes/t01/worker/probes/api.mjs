@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp,readdir,readFile,rm } from 'node:fs/promises';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 const app = new URL('../../../../apps/api/',import.meta.url);
-const {createClient,command,runCommand,openQueue,openOutbox,drainOne}=await import(new URL('dist/mobile-contract/mobile-contract.js',app).href);
+const {createClient,command,runCommand,openQueue,openOutbox,drainOne,openStaffReceipts,recoverCredential,submitCredential}=await import(new URL('dist/mobile-contract/mobile-contract.js',app).href);
 const mf=new Miniflare(await convertV4MiniflareOptions({
   modules:true,script:await readFile(new URL('dist/local/local-test-worker.js',app),'utf8'),
   compatibilityDate:'2026-12-06',compatibilityFlags:['nodejs_compat'],
@@ -260,6 +260,94 @@ try {
   const output=JSON.stringify(rows);
   assert.ok(!output.includes(newPassword) && !output.includes(nextPassword) && !output.includes(savedAccount.password));
   console.log('PASS: Owner staff provisioning/rollback, normalized sign-in, station scoping, reset/revocation, stale version and safe audit');
+  const adminDir=await mkdtemp('/tmp/kanghan-staff-receipt-');
+  const adminDisk=adminDir+'/receipts.sqlite';
+  let adminSql=new DatabaseSync(adminDisk);
+  const adminAdapter={
+    execAsync:async sql=>adminSql.exec(sql),
+    runAsync:async (sql,...args)=>({changes:Number(adminSql.prepare(sql).run(...args).changes)}),
+    getFirstAsync:async (sql,...args)=>adminSql.prepare(sql).get(...args)??null,
+  };
+  const adminOrigin='https://qa-kanghan.example.test';
+  const adminData=new Map();
+  const adminStorage={
+    getItemAsync:async key=>adminData.get(key)??null,
+    setItemAsync:async (key,value)=>{adminData.set(key,value);},
+    deleteItemAsync:async key=>{adminData.delete(key);},
+  };
+  let staffPosts=0;
+  const adminFetch=async(url,options)=>{
+    const target=new URL(url);
+    assert.equal(target.origin,adminOrigin);
+    assert.equal(options.redirect,'error');
+    const headers=new Headers(options.headers);
+    headers.set('origin','http://localhost');
+    headers.set('CF-Connecting-IP','192.0.2.73');
+    headers.set('X-Forwarded-For','192.0.2.73');
+    const res=await mf.dispatchFetch('http://localhost'+target.pathname+target.search,{...options,headers});
+    if(options.method==='POST'&&(target.pathname.endsWith('/staff')||target.pathname.endsWith('/reset-password'))){
+      staffPosts++;
+      assert.ok(res.ok,await res.clone().text());
+      throw new Error('Synthetic lost response after D1 committed staff command');
+    }
+    return res;
+  };
+  try{
+    let admin=createClient(adminOrigin,adminStorage,adminFetch);
+    const adminIdentity=await admin.login(identities[0].username,identities[0].password);
+    const adminScope={userId:adminIdentity.userId,locationId:'restaurant'};
+    let receipts=await openStaffReceipts(adminAdapter,adminOrigin);
+    const staffName='credential'+randomUUID().slice(0,8);
+    const originalSecret=randomUUID()+randomUUID();
+    const resetSecret=randomUUID()+randomUUID();
+    const online=()=>true;
+    const createKey=randomUUID(),nextKey=randomUUID();
+    const createInput={kind:'create',username:staffName,name:'QA receipt fixture',password:originalSecret,assignments:{roles:['STAFF'],stationIds:[]}};
+    assert.equal((await submitCredential(admin,receipts,adminScope,createKey,createInput,online)).state,'uncertain');
+    assert.equal((await submitCredential(admin,receipts,adminScope,nextKey,createInput,online)).state,'pending');
+    assert.equal(staffPosts,1);
+    adminSql.close();
+    adminSql=new DatabaseSync(adminDisk);
+    receipts=await openStaffReceipts(adminAdapter,adminOrigin);
+    admin=createClient(adminOrigin,adminStorage,adminFetch);
+    assert.equal((await admin.restore()).userId,adminIdentity.userId);
+    assert.equal(await receipts.read(adminScope),createKey);
+    assert.equal(await receipts.read({...adminScope,userId:'other'}),null);
+    assert.equal(await receipts.read({...adminScope,locationId:'other'}),null);
+    assert.equal(await (await openStaffReceipts(adminAdapter,'https://other.example.test')).read(adminScope),null);
+    assert.deepEqual(Object.keys(adminSql.prepare('SELECT * FROM local_staff_receipt_v1').get()).sort(),
+      ['api_origin','command_key','location_id','user_id']);
+    assert.ok(!(await readFile(adminDisk)).includes(originalSecret));
+    assert.equal((await recoverCredential(admin,receipts,adminScope,createKey,online)).state,'committed');
+    assert.equal(await receipts.read(adminScope),null);
+    const roster=()=>admin.read('/staff','GET',{loc:'restaurant',userId:adminIdentity.userId});
+    const account=(await roster()).staff.find(x=>x.username===staffName);
+    assert.equal(account.version,1);
+    assert.equal((await roster()).staff.filter(x=>x.username===staffName).length,1);
+    const managedClient=createClient(adminOrigin,{...adminStorage,setItemAsync:async()=>{},deleteItemAsync:async()=>{}},adminFetch);
+    assert.equal((await managedClient.login(staffName,originalSecret)).userId,account.id);
+    const resetInput={kind:'reset',id:account.id,expectedVersion:1,password:resetSecret};
+    assert.equal((await submitCredential(admin,receipts,adminScope,nextKey,resetInput,online)).state,'uncertain');
+    assert.ok(!(await readFile(adminDisk)).includes(resetSecret));
+    assert.equal((await recoverCredential(admin,receipts,adminScope,nextKey,online)).state,'committed');
+    assert.equal(staffPosts,2);
+    assert.equal((await roster()).staff.find(x=>x.id===account.id).version,2);
+    await assert.rejects(managedClient.read('/me'),{code:'UNAUTHENTICATED'});
+    assert.equal((await managedClient.login(staffName,resetSecret)).userId,account.id);
+    assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action='staff.reset' AND entity_id=?").bind(account.id).first()).n,1);
+    const wire=await db.prepare('SELECT result_json,request_hash FROM command_receipts WHERE command_id IN (?,?)').bind(createKey,nextKey).all();
+    assert.equal(wire.results.length,2);
+    for(const secret of [originalSecret,resetSecret])assert.ok(!JSON.stringify(wire).includes(secret));
+    const unconfirmed=randomUUID();
+    assert.equal(await receipts.prepare(adminScope,unconfirmed),true);
+    assert.equal((await recoverCredential(admin,receipts,adminScope,unconfirmed,online)).state,'missing');
+    assert.equal(await receipts.read(adminScope),unconfirmed);
+    assert.equal(staffPosts,2);
+    console.log('PASS: phone credential transport, SQLite receipt only, lost create/reset ACK recovered without resend, scoped recovery and revocation');
+  }finally{
+    adminSql.close();
+    await rm(adminDir,{recursive:true,force:true});
+  }
   const ownerStations=await check(await send('/api/v1/me',{cookie:owner}),200);
   assert.deepEqual(ownerStations.stations.map(x=>x.stationId),['bar','kitchen']);
   const stationMenu=await check(await send('/api/v1/stations/kitchen/availability',{cookie:kds}),200);

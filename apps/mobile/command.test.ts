@@ -75,3 +75,19 @@ test('owner catalog edits choose write method and recover without posting again'
   expect(await runCommand(api,scope,created,'submit')).toEqual({state:'committed',data:{id:'qa-menu'}});
   expect(calls.map(x=>[x[0],x[1]])).toEqual([['/products/qa-rice','PATCH'],[`/commands/${key}`,'GET'],[`/commands/${key}`,'GET'],['/categories','POST']]);
 });
+
+test('only non-secret owner staff changes enter the persistent command slot',async()=>{
+  const staff='/staff/00000000-0000-4000-8000-000000000002';
+  const safe={active:false,expectedVersion:4,assignments:{roles:['STAFF'],stationIds:[]}};
+  const calls:Mock[]=[];
+  const api=fake((...args)=>{calls.push(args);if(args[1]==='GET')throw new Failure('NOT_FOUND');return {active:false};});
+  expect(()=>command('/staff',scope,key,{password:'example-not-a-real-secret'})).toThrow('INVALID_INPUT');
+  expect(()=>command(`${staff}/reset-password`,scope,key,{password:'example-not-a-real-secret'})).toThrow('INVALID_INPUT');
+  expect(()=>command(staff,scope,key,{...safe,password:'example-not-a-real-secret'})).toThrow('INVALID_INPUT');
+  expect(()=>command(staff,scope,key,{...safe,assignments:{...safe.assignments,extra:'example-not-a-real-secret'}})).toThrow('INVALID_INPUT');
+  expect(()=>command(staff,scope,key,{...safe,expectedVersion:'example-not-a-real-secret'})).toThrow('INVALID_INPUT');
+  const job=command(staff,scope,key,safe);
+  expect(await runCommand(api,scope,job,'recover')).toEqual({state:'blocked',code:'REFRESH_REQUIRED'});
+  expect(await runCommand(api,scope,job,'submit')).toEqual({state:'committed',data:{active:false}});
+  expect(calls.map(x=>x[1])).toEqual(['GET','PATCH']);
+});

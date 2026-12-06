@@ -50,7 +50,7 @@ async function loadPages(api:Client,kind:Kind,loc:string,userId:string){
   throw new Failure('CATALOG_PAGE_LIMIT');
 }
 
-function Button({title,theme,selected=false,disabled=false,press}:{title:string;theme:Theme;selected?:boolean;disabled?:boolean;press:()=>void}){
+export function OwnerButton({title,theme,selected=false,disabled=false,press}:{title:string;theme:Theme;selected?:boolean;disabled?:boolean;press:()=>void}){
   return <Pressable accessibilityRole="button" accessibilityState={{selected,disabled}} disabled={disabled}
     onPress={press} style={[styles.button,{borderColor:theme.brand,backgroundColor:selected?theme.brand:theme.panel,opacity:disabled?0.55:1}]}>
     <Text style={{color:selected?'white':theme.ink}}>{title}</Text>
@@ -131,38 +131,38 @@ export function OwnerCatalog({api,loc,userId,locale,theme,enabled,submit,onExpir
   return <View style={[styles.panel,{backgroundColor:theme.panel}]}>
     <Text accessibilityRole="header" style={[styles.header,{color:theme.ink}]}>{t.title}</Text>
     <View style={styles.row}>
-      {modes.map(x=><Button key={x} title={t[x]} selected={kind===x} disabled={saving} theme={theme}
+      {modes.map(x=><OwnerButton key={x} title={t[x]} selected={kind===x} disabled={saving} theme={theme}
         press={()=>{choose(x);select(undefined);setMessage(undefined);}}/>)}
-      <Button title={t.reload} theme={theme} disabled={loading||saving} press={()=>{select(undefined);setMessage(undefined);reload(n=>n+1);}}/>
+      <OwnerButton title={t.reload} theme={theme} disabled={loading||saving} press={()=>{select(undefined);setMessage(undefined);reload(n=>n+1);}}/>
     </View>
     <Text style={{color:theme.ink}}>{t.tax}</Text>
     {loading&&<ActivityIndicator color={theme.brand}/>}
     {notice&&<Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{color:theme.ink}}>{notice}</Text>}
     {entry===undefined&&<>
-      <Button title={t.new} theme={theme} disabled={offlineBlocked} press={()=>edit(null)}/>
-      {(data[kind]??[]).map(x=><Button key={x.id} title={`${x.name}${x.archivedAt?` · ${t.archive}`:x.active===false?` · ${t.inactive}`:''}`}
+      <OwnerButton title={t.new} theme={theme} disabled={offlineBlocked} press={()=>edit(null)}/>
+      {(data[kind]??[]).map(x=><OwnerButton key={x.id} title={`${x.name}${x.archivedAt?` · ${t.archive}`:x.active===false?` · ${t.inactive}`:''}`}
         disabled={offlineBlocked||!!x.archivedAt} theme={theme} press={()=>edit(x)}/>)}
     </>}
     {entry!==undefined&&<>
-      <Button title={t.close} theme={theme} disabled={saving} press={()=>select(undefined)}/>
+      <OwnerButton title={t.close} theme={theme} disabled={saving} press={()=>select(undefined)}/>
       {field('id',t.id,80)}{field('name',t.name)}
       {kind==='stations'&&<>
         {field('code',t.code,80)}
-        <Button title={form.active?t.active:t.inactive} theme={theme} disabled={offlineBlocked} selected={form.active} press={()=>change('active',!form.active)}/>
+        <OwnerButton title={form.active?t.active:t.inactive} theme={theme} disabled={offlineBlocked} selected={form.active} press={()=>change('active',!form.active)}/>
       </>}
       {kind==='categories'&&field('sortOrder',t.sort,4)}
       {kind==='products'&&<>
         {field('price',t.price,16)}
         <Text style={{color:theme.ink}}>{t.categories}</Text>
-        <View style={styles.row}>{categories.map(x=><Button key={x.id} title={x.name} theme={theme} disabled={offlineBlocked}
+        <View style={styles.row}>{categories.map(x=><OwnerButton key={x.id} title={x.name} theme={theme} disabled={offlineBlocked}
           selected={form.categoryId===x.id} press={()=>{change('categoryId',x.id);change('fallbacks',[]);}}/>)}</View>
       </>}
       {kind!=='stations'&&<>
         <Text style={{color:theme.ink}}>{t.station}</Text>
         <View style={styles.row}>
-          <Button title={kind==='products'?t.byCategory:t.none} theme={theme} selected={!form.stationId} disabled={offlineBlocked}
+          <OwnerButton title={kind==='products'?t.byCategory:t.none} theme={theme} selected={!form.stationId} disabled={offlineBlocked}
             press={()=>{change('stationId','');change('fallbacks',[]);}}/>
-          {stations.filter(x=>x.active||form.stationId===x.id).map(x=><Button key={x.id} title={x.name} theme={theme} disabled={offlineBlocked||!x.active}
+          {stations.filter(x=>x.active||form.stationId===x.id).map(x=><OwnerButton key={x.id} title={x.name} theme={theme} disabled={offlineBlocked||!x.active}
             selected={form.stationId===x.id} press={()=>{change('stationId',x.id);change('fallbacks',form.fallbacks.filter(y=>y!==x.id));}}/>)}
         </View>
       </>}
@@ -170,15 +170,15 @@ export function OwnerCatalog({api,loc,userId,locale,theme,enabled,submit,onExpir
         <Text style={{color:theme.ink}}>{t.fallback}</Text>
         <View style={styles.row}>{stations.filter(x=>x.id!==primary&&(x.active||form.fallbacks.includes(x.id))).map(x=>{
           const order=form.fallbacks.indexOf(x.id);
-          return <Button key={x.id} title={order>=0?`${order+1}. ${x.name}`:x.name} theme={theme} selected={order>=0}
+          return <OwnerButton key={x.id} title={order>=0?`${order+1}. ${x.name}`:x.name} theme={theme} selected={order>=0}
             disabled={offlineBlocked||(order<0&&(!x.active||form.fallbacks.length>=8))}
             press={()=>change('fallbacks',order>=0?form.fallbacks.filter(y=>y!==x.id):[...form.fallbacks,x.id])}/>;
         })}</View>
       </>}
       {field('reason',t.reason,250)}
       <View style={styles.row}>
-        <Button title={t.save} theme={theme} disabled={offlineBlocked||!valid} press={()=>void save(false)}/>
-        {entry&&kind!=='stations'&&<Button title={confirm?t.confirm:t.archive} theme={theme} disabled={offlineBlocked||!form.reason.trim()}
+        <OwnerButton title={t.save} theme={theme} disabled={offlineBlocked||!valid} press={()=>void save(false)}/>
+        {entry&&kind!=='stations'&&<OwnerButton title={confirm?t.confirm:t.archive} theme={theme} disabled={offlineBlocked||!form.reason.trim()}
           press={()=>void save(true)}/>}
       </View>
     </>}

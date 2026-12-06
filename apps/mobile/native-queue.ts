@@ -1,6 +1,7 @@
 import { openDatabaseAsync } from 'expo-sqlite';
 import { openQueue } from './queue';
 import { openOutbox } from './outbox';
+import { openStaffReceipts } from './staff-credentials';
 
 export function nativeQueue(origin:string){
   const open=async()=>{
@@ -8,7 +9,8 @@ export function nativeQueue(origin:string){
     try{
       const legacy=await openQueue(sql,origin);
       const outbox=await openOutbox(sql,origin);
-      return {...legacy,outbox};
+      const staffReceipts=await openStaffReceipts(sql,origin);
+      return {...legacy,outbox,staffReceipts};
     }catch(e){await sql.closeAsync().catch(()=>{});throw e;}
   };
   let opening:ReturnType<typeof open>|undefined;
