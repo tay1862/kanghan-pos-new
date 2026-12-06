@@ -5,6 +5,7 @@
   "main": "index.tsx",
   "scripts": {
     "check:deps": "expo install --check",
+    "check:pilot": "bun tests/check-pilot.ts",
     "export:smoke": "expo export --platform android --platform ios --output-dir dist"
   },
   "dependencies": {

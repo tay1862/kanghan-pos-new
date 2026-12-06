@@ -16,6 +16,8 @@ import { PushPreferences,pushAvailable } from './push-device';
 import { pushNoticeId,resolvePushNotice } from './push-notice';
 import { modeFor,modePanes,modesFor,openingPane } from './workspace-mode';
 import { groupKds,unitElapsed } from './kds-view';
+import { livePalette } from './palette';
+import type { LivePalette } from './palette';
 import { ticketDetails } from './ticket-details';
 import { useOrderOutbox } from './use-order-outbox';
 import { canReviewOrder } from './outbox';
@@ -97,11 +99,11 @@ async function cachedRead<T>(open:Local,scope:Scope,key:string,read:()=>Promise<
   await open().then(db=>db.writeCache(scope,key,value,stamp)).catch(()=>{});
   return {value};
 }
-type Layout={ink:string;panel:string;brand:string};
+type Layout=LivePalette;
 function Action({title,press,style,disabled=false,selected=false}:{title:string;press:()=>void;style:Layout;disabled?:boolean;selected?:boolean}){
   return <Pressable accessibilityRole="button" accessibilityState={{disabled,selected}} disabled={disabled} onPress={press}
     style={[s.button,{borderColor:style.brand,backgroundColor:selected?style.brand:style.panel,opacity:disabled?0.55:1}]}>
-    <Text style={{color:selected?'white':style.ink,fontWeight:'600'}}>{title}</Text>
+    <Text style={{color:selected?style.selectedInk:style.ink,fontWeight:'600'}}>{title}</Text>
   </Pressable>;
 }
 
@@ -132,7 +134,7 @@ const leavingLabels={
 export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
   locale:Language;setLocale:(x:Language)=>void;dark:boolean;theme:ThemeMode;setTheme:(x:ThemeMode)=>void;
 }){
-  const style={ink:dark?'#f3f4f3':'#18241b',panel:dark?'#202823':'#fff',brand:dark?'#15764b':'#146649'};
+  const style=livePalette[dark?'dark':'light'];
   const t=labels[locale];
   const [me,setMe]=useState<Identity|null>(null);
   const active=useRef<Identity|null>(null);
@@ -219,7 +221,7 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
     }
   }
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" style={{backgroundColor:dark?'#111713':'#edf5ee'}} contentContainerStyle={s.outer}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={{backgroundColor:style.page}} contentContainerStyle={s.outer}>
       <Text accessibilityRole="header" style={[s.heading,{color:style.ink}]}>Kanghan POS</Text>
       <View style={s.row}>
         {([['lo','ລາວ'],['th','ไทย'],['en','English']] as const).map(([code,title])=>
@@ -232,9 +234,9 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
       {restoring==='done' && !me &&
         <View style={[s.panel,{backgroundColor:style.panel}]}>
           <TextInput accessibilityLabel={t.username} autoCapitalize="none" autoCorrect={false} autoComplete="username" value={username}
-            onChangeText={setUsername} placeholder={t.username} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
+            onChangeText={setUsername} placeholder={t.username} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
           <TextInput accessibilityLabel={t.password} secureTextEntry={!showPassword} autoCapitalize="none" autoComplete="current-password" value={password}
-            onChangeText={setPassword} placeholder={t.password} placeholderTextColor="#738078" maxLength={128}
+            onChangeText={setPassword} placeholder={t.password} placeholderTextColor={style.muted} maxLength={128}
             style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
           <Action title={showPassword?profileLabels[locale].hide:profileLabels[locale].show}
             style={style} disabled={busy} press={()=>setShowPassword(v=>!v)}/>
@@ -412,15 +414,15 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     <View style={showInbox?{display:'none'}:s.section}>
     {pane==='tickets' && <View style={[s.panel,{backgroundColor:style.panel}]}>
       <TextInput accessibilityLabel={o.position} value={position} onChangeText={value=>{setPosition(value);setCreateFailed(false);}} placeholder={o.position}
-        placeholderTextColor="#738078" maxLength={80} editable={orderEnabled}
+        placeholderTextColor={style.muted} maxLength={80} editable={orderEnabled}
         style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
       <Action title={card.details} style={style} selected={showDetails} press={()=>setShowDetails(x=>!x)}/>
       {showDetails&&<>
         <TextInput accessibilityLabel={card.guests} value={guestText} onChangeText={setGuestText} placeholder={card.guests}
-          placeholderTextColor="#738078" maxLength={3} keyboardType="number-pad" editable={orderEnabled}
+          placeholderTextColor={style.muted} maxLength={3} keyboardType="number-pad" editable={orderEnabled}
           style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
         <TextInput accessibilityLabel={o.note} value={ticketNote} onChangeText={setTicketNote} placeholder={o.note}
-          placeholderTextColor="#738078" maxLength={250} editable={orderEnabled} multiline style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
+          placeholderTextColor={style.muted} maxLength={250} editable={orderEnabled} multiline style={[s.field,{color:style.ink,borderColor:style.brand}]}/>
       </>}
       <Action title={o.create} style={style} disabled={!position.trim()||!extras||!orderEnabled||orders.tickets.some(x=>x.position===position.trim())}
         press={()=>{if(!extras)return;const name=position.trim(),oldGuests=guestText,oldNote=ticketNote;
@@ -733,7 +735,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
     </View>
     {!ticket&&(pane!=='production'||filter!=='AVAILABILITY')&&<View style={s.row}>
       <TextInput accessibilityLabel={e.search} value={searchText} onChangeText={setSearchText} maxLength={80}
-        placeholder={e.search} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+        placeholder={e.search} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
       <Action title={e.search} style={style} disabled={pending}
         press={()=>change(()=>{setCursor(null);setSearch(searchText.trim());refresh(reload+1);})}/>
     </View>}
@@ -809,7 +811,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
         selected={product?.id===x.id} disabled={!canMutate} press={()=>{setProduct(x);setReason('');}}/>)}
       {product && <View style={s.row}>
         <TextInput accessibilityLabel={e.reason} value={reason} onChangeText={setReason} maxLength={250}
-          placeholder={e.reason} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+          placeholder={e.reason} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
         <Action title={product.available===1?e.close:e.reopen} style={style} disabled={!canMutate||!reason.trim()}
           press={()=>void submit(`/products/${product.id}/availability`,{stationId:station,available:product.available!==1,
             reason:reason.trim(),expectedCatalogVersion:state.value.catalogVersion})}/>
@@ -843,7 +845,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
             press={()=>{setVoiding(voiding===x.unitId?undefined:x.unitId);setReason('');}}/>}
         {voiding===x.unitId && x.status==='PENDING' && <View style={s.row}>
           <TextInput accessibilityLabel={e.reason} value={reason} onChangeText={setReason} maxLength={250}
-            placeholder={e.reason} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+            placeholder={e.reason} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
           <Action title={e.confirmVoid} style={style} disabled={!canMutate||!reason.trim()}
             press={()=>void submit(`/order-items/${x.itemId}/void`,{units:[{id:x.unitId,expectedVersion:x.version}],reason:reason.trim()})}/>
         </View>}
@@ -881,7 +883,7 @@ function MergePicker({api,loc,source,locale,style,canMutate,submit}:{
     <Text style={[s.copy,{color:style.ink}]}>{e.mergeInto}</Text>
     <View style={s.row}>
       <TextInput accessibilityLabel={e.search} value={query} onChangeText={setQuery} maxLength={80}
-        placeholder={e.search} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+        placeholder={e.search} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
       <Action title={e.search} style={style} press={()=>void load()} disabled={loading||!canMutate}/>
     </View>
     {loading && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
@@ -984,7 +986,7 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,enqueue,open,use
     </View>}
     {catalog && !review && <View style={s.row}>
       <TextInput accessibilityLabel={e.search} value={searchText} onChangeText={setSearchText} maxLength={80}
-        placeholder={e.search} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
+        placeholder={e.search} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
       <Action title={e.search} style={style} press={()=>void load()} disabled={!editable}/>
     </View>}
     {products.map(p=>{
@@ -1000,7 +1002,7 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,enqueue,open,use
         </View>}
         {!review && row && <TextInput accessibilityLabel={`${p.name}: ${o.note}`} value={row.note}
           editable={editable} onChangeText={note=>persist(latest.current.map(x=>x.product.id===p.id?{...x,note}:x))}
-          maxLength={250} placeholder={o.note} placeholderTextColor="#738078" style={[s.field,{color:style.ink,borderColor:style.brand}]}/>}
+          maxLength={250} placeholder={o.note} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand}]}/>}
       </View>;
     })}
     {catalog?.nextCursor && !review && !showDraft && <Action title={t.more} style={style} press={()=>void load(true)} disabled={!editable}/>}

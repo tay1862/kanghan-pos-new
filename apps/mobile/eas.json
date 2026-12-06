@@ -1,0 +1,17 @@
+{
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "pilot": {
+      "distribution": "internal",
+      "environment": "preview",
+      "android": {"buildType": "apk"}
+    },
+    "pilot-ios-testflight": {
+      "distribution": "store",
+      "environment": "preview"
+    }
+  }
+}
