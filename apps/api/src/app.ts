@@ -12,6 +12,7 @@ import { registerOrderRoutes } from './orders';
 import { registerCatalogAdmin } from './catalog-admin';
 import { registerMergeRoute } from './merge';
 import { registerSyncRoutes } from './sync';
+import { registerBusinessSettings } from './business-settings';
 import { registerStaffRoutes, usernameField } from './staff';
 
 const app = new Hono<Env>();
@@ -193,6 +194,7 @@ app.post('/api/v1/tickets',async c=>{
   return json(c,result,201);
 });
 registerStaffRoutes(app);
+registerBusinessSettings(app);
 registerSyncRoutes(app);
 registerOrderRoutes(app);
 registerCatalogAdmin(app);

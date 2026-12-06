@@ -91,3 +91,16 @@ test('only non-secret owner staff changes enter the persistent command slot',asy
   expect(await runCommand(api,scope,job,'submit')).toEqual({state:'committed',data:{active:false}});
   expect(calls.map(x=>x[1])).toEqual(['GET','PATCH']);
 });
+
+test('receipt branding draft is online only and cannot admit tax or scope fields',async()=>{
+  const route='/business-settings';
+  const safe={expectedVersion:1,header:'ຮ້ານ',footer:'',reason:'QA branding'};
+  expect(()=>command(route,scope,key,{...safe,vatEnabled:true})).toThrow('INVALID_INPUT');
+  expect(()=>command(route,scope,key,{...safe,locationId:'other'})).toThrow('INVALID_INPUT');
+  const methods:string[]=[];
+  const api=fake((_route,method)=>{methods.push(method??'GET');if(method==='GET')throw new Failure('NOT_FOUND');return {version:2};});
+  const settings=command(route,scope,key,safe);
+  expect(await runCommand(api,scope,settings,'recover')).toEqual({state:'blocked',code:'REFRESH_REQUIRED'});
+  expect(await runCommand(api,scope,settings,'submit')).toEqual({state:'committed',data:{version:2}});
+  expect(methods).toEqual(['GET','PATCH']);
+});
