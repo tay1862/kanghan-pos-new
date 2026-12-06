@@ -490,11 +490,16 @@ try {
     const queuedTicket=command('/tickets',scope,randomUUID(),{clientTicketId:nextTicket,position:'ໂຕະຄິວ QA'});
     const queuedOrder=command(`/tickets/${nextTicket}/orders`,scope,randomUUID(),order.body);
     assert.equal(await outbox.enqueue(queuedTicket,tick),true);
-    assert.equal(await outbox.enqueue(queuedOrder,tick,queuedTicket.key),true);
+    await restored.writeDraft(scope,nextTicket,draft);
+    const queuedDraft=await restored.readDraftSnapshot(scope,nextTicket);
+    assert.ok(queuedDraft);
+    assert.equal(await outbox.enqueue(queuedOrder,tick,queuedTicket.key,queuedDraft.revision),true);
     assert.equal((await drainOne(outbox,relaunched,scope,clock)).outcome.state,'committed');
     dropNextOrder=true;
     assert.equal((await drainOne(outbox,relaunched,scope,clock)).outcome.state,'uncertain');
     assert.equal(await drainOne(outbox,relaunched,scope,clock),null);
+    const laterDraft=[{...draft[0],note:'ຄຳສັ່ງໃໝ່'}];
+    await restored.writeDraft(scope,nextTicket,laterDraft);
     sqlite.close();
     sqlite=new DatabaseSync(diskPath);
     const outboxAfterRestart=await openOutbox(adapter,shellOrigin);
@@ -505,8 +510,9 @@ try {
     assert.equal(orderPosts,2);
     const queuedDetail=await relaunched.read(`/tickets/${nextTicket}`,'GET',{loc:scope.locationId,userId:scope.userId});
     assert.equal(queuedDetail.portions.length,1);
+    assert.deepEqual(await (await bridge()).readDraft(scope,nextTicket),laterDraft);
     assert.equal(await drainOne(outboxAfterRestart,relaunched,scope,clock),null);
-    console.log('PASS: multi-command SQLite outbox enforces create-before-order; D1 receipt-first retry completes after SQLite reopen with no duplicate POST');
+    console.log('PASS: multi-command SQLite outbox enforces create-before-order; D1 receipt-first retry completes after SQLite reopen with no duplicate POST and preserves a newer draft');
 
 
   }finally{

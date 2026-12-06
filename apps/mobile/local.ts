@@ -3,12 +3,38 @@ import type { Command, Scope } from './command';
 import type { QueueSql } from './queue';
 
 export type DraftLine={product:Catalog['products'][number];quantity:number;note:string};
-export const localSchema=`
+export const draftSchema=`
 CREATE TABLE IF NOT EXISTS local_drafts_v1 (
   api_origin TEXT NOT NULL, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
   ticket_id TEXT NOT NULL, lines_json TEXT NOT NULL,
   PRIMARY KEY(api_origin,user_id,location_id,ticket_id)
 );
+CREATE TABLE IF NOT EXISTS local_draft_revision_v1 (
+  api_origin TEXT NOT NULL, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
+  ticket_id TEXT NOT NULL, revision TEXT NOT NULL,
+  PRIMARY KEY(api_origin,user_id,location_id,ticket_id)
+);
+CREATE TRIGGER IF NOT EXISTS local_draft_revision_insert_v1 AFTER INSERT ON local_drafts_v1
+BEGIN
+  INSERT INTO local_draft_revision_v1
+    VALUES(NEW.api_origin,NEW.user_id,NEW.location_id,NEW.ticket_id,lower(hex(randomblob(16))))
+    ON CONFLICT(api_origin,user_id,location_id,ticket_id) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS local_draft_revision_update_v1 AFTER UPDATE OF lines_json ON local_drafts_v1
+BEGIN
+  INSERT INTO local_draft_revision_v1
+    VALUES(NEW.api_origin,NEW.user_id,NEW.location_id,NEW.ticket_id,lower(hex(randomblob(16))))
+    ON CONFLICT(api_origin,user_id,location_id,ticket_id) DO UPDATE SET revision=excluded.revision;
+END;
+CREATE TRIGGER IF NOT EXISTS local_draft_revision_delete_v1 AFTER DELETE ON local_drafts_v1
+BEGIN
+  DELETE FROM local_draft_revision_v1 WHERE api_origin=OLD.api_origin
+    AND user_id=OLD.user_id AND location_id=OLD.location_id AND ticket_id=OLD.ticket_id;
+END;
+INSERT OR IGNORE INTO local_draft_revision_v1
+  SELECT api_origin,user_id,location_id,ticket_id,lower(hex(randomblob(16))) FROM local_drafts_v1;
+`;
+export const localSchema=`${draftSchema}
 CREATE TABLE IF NOT EXISTS local_read_cache_v1 (
   api_origin TEXT NOT NULL, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
   cache_key TEXT NOT NULL, value_json TEXT NOT NULL, saved_at INTEGER NOT NULL,
@@ -28,6 +54,13 @@ END;`;
 export function localStorage(sql:QueueSql,args:(scope:Scope)=>string[]){
   let draftWrites=Promise.resolve();
   return {
+    async readDraftSnapshot(scope:Scope,ticket:string){
+      await draftWrites;
+      const row=await sql.getFirstAsync<{lines_json:string;revision:string}>(`SELECT d.lines_json,r.revision
+        FROM local_drafts_v1 d JOIN local_draft_revision_v1 r USING(api_origin,user_id,location_id,ticket_id)
+        WHERE d.api_origin=? AND d.user_id=? AND d.location_id=? AND d.ticket_id=?`,...args(scope),ticket);
+      return row?{revision:row.revision,lines:JSON.parse(row.lines_json) as DraftLine[]}:undefined;
+    },
     async readDraft(scope:Scope,ticket:string):Promise<DraftLine[]>{
       await draftWrites;
       const row=await sql.getFirstAsync<{lines_json:string}>(`SELECT lines_json FROM local_drafts_v1

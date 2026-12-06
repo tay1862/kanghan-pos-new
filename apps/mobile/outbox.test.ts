@@ -3,6 +3,7 @@ import { expect,test } from 'bun:test';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { command } from './command';
 import { openOutbox } from './outbox';
+import { openQueue } from './queue';
 import type { QueueSql } from './queue';
 
 const key=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -90,5 +91,66 @@ test('offline outbox bounds retries and holds a conflict and its dependents for 
     expect(db.query('SELECT state FROM local_outbox_v1 ORDER BY seq').all()).toEqual([
       {state:'CONFLICT'},{state:'QUEUED'},{state:'FAILED'},
     ]);
+  }finally{db.close();}
+});
+
+test('receipt clears only the exact draft revision; a newer edit or stale enqueue is preserved',async()=>{
+  const db=new Database(':memory:');
+  try{
+    const local=await openQueue(bridge(db),url);
+    const outbox=await openOutbox(bridge(db),url);
+    const ticket=key(100);
+    const old=[{product:{id:'rice',name:'ຂ້າວ',priceLak:15000,available:1},quantity:1,note:'old'}];
+    const newer=[{...old[0],note:'new'}];
+    await local.writeDraft(scope,ticket,old);
+    const earlier=await local.readDraftSnapshot(scope,ticket);
+    if(!earlier)throw new Error('Missing draft');
+    const payload=(lines:typeof old)=>({items:lines.map(x=>({productId:x.product.id,quantity:x.quantity,note:x.note}))});
+    const original=command(`/tickets/${ticket}/orders`,scope,key(1),payload(old));
+    await expect(outbox.enqueue({...original,body:payload(newer)},0,undefined,earlier.revision)).rejects.toThrow('does not match');
+    expect(await outbox.enqueue(original,0,undefined,earlier.revision)).toBe(true);
+    const first=await outbox.claim(scope,0,key(10));
+    if(!first)throw new Error('Missing claim');
+    await local.writeDraft(scope,ticket,newer);
+    const latest=await local.readDraftSnapshot(scope,ticket);
+    if(!latest)throw new Error('Missing updated draft');
+    expect(latest.revision).not.toBe(earlier.revision);
+    expect(await outbox.finish(first,{state:'committed',data:{}},0,0)).toBe(true);
+    expect(await local.readDraft(scope,ticket)).toEqual(newer);
+    const second=command(`/tickets/${ticket}/orders`,scope,key(2),payload(newer));
+    expect(await outbox.enqueue(second,1,undefined,earlier.revision)).toBe(false);
+    expect(await outbox.enqueue(second,1,undefined,latest.revision)).toBe(true);
+    const claim=await outbox.claim(scope,1,key(11));
+    if(!claim)throw new Error('Missing claim');
+    expect(await outbox.finish(claim,{state:'committed',data:{}},1,0)).toBe(true);
+    expect(await local.readDraftSnapshot(scope,ticket)).toBeUndefined();
+  }finally{db.close();}
+});
+
+test('outbox schema upgrade preserves an older pending command',async()=>{
+  const db=new Database(':memory:');
+  try{
+    const old=await openOutbox(bridge(db),url);
+    const queued=command('/tickets',scope,key(1),{clientTicketId:key(100),position:'QA'});
+    await old.enqueue(queued,0);
+    db.exec(`DROP TRIGGER local_outbox_draft_ack_v1;
+      ALTER TABLE local_outbox_v1 DROP COLUMN draft_ticket;
+      ALTER TABLE local_outbox_v1 DROP COLUMN draft_revision;`);
+    const reopened=await openOutbox(bridge(db),url);
+    expect((await reopened.claim(scope,0,key(10)))?.job).toEqual(queued);
+  }finally{db.close();}
+});
+
+test('repeated process stops cannot exceed the maximum automatic attempts',async()=>{
+  const db=new Database(':memory:');
+  try{
+    const store=await openOutbox(bridge(db),url);
+    const queued=command('/tickets',scope,key(1),{clientTicketId:key(100),position:'QA'});
+    await store.enqueue(queued,0);
+    for(let attempt=1;attempt<=8;attempt++){
+      expect((await store.claim(scope,(attempt-1)*45_000,key(attempt+10)))?.attempt).toBe(attempt);
+    }
+    expect(await store.claim(scope,360_000,key(40))).toBeNull();
+    expect(db.query('SELECT state,error_code FROM local_outbox_v1').get()).toEqual({state:'FAILED',error_code:'UNCONFIRMED'});
   }finally{db.close();}
 });
