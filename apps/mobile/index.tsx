@@ -1,9 +1,12 @@
 import type { VenueRole } from '@kanghan/contracts';
 import { registerRootComponent } from 'expo';
-import { useState } from 'react';
+import * as SecureStore from 'expo-secure-store';
+import { useEffect,useRef,useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 
 import { liveEnabled, SessionScreen } from './session';
+import { defaultDevicePreferences,readDevicePreferences } from './device-preferences';
+import type { DevicePreferences,Language,ThemeMode } from './device-preferences';
 
 const strings = {
   lo: { preview:'ຕົວຢ່າງ UI · ບໍ່ມີການຂາຍຈິງ', role:'ເບິ່ງຕາມໜ້າທີ່', OWNER:'ເຈົ້າຂອງ', STAFF:'ພະນັກງານ', PRODUCTION:'ຈຸດຜະລິດ', home:'ໜ້າຫຼັກ', owner:'ຮັບເງິນ · ລາຍງານ', staff:'ບິນເປີດ · ອໍເດີ', kitchen:'ຄົວ · ບານ້ຳ · ຄາເຟ່' },
@@ -14,14 +17,33 @@ const roles: VenueRole[] = ['OWNER','STAFF','PRODUCTION'];
 const locales = [{ key:'lo', label:'ລາວ' }, {key:'th',label:'ไทย'}, {key:'en',label:'English'}] as const;
 
 function Preview() {
-  const [locale, selectLocale] = useState<keyof typeof strings>('lo');
+  const [prefs,setPrefs]=useState(defaultDevicePreferences);
+  const last=useRef(prefs);
+  const touched=useRef(false);
+  const writes=useRef(Promise.resolve());
+  const slot='kanghan.ui.v1';
+  useEffect(()=>{
+    let current=true;
+    void SecureStore.getItemAsync(slot).then(raw=>{
+      if(current&&!touched.current){const value=readDevicePreferences(raw);last.current=value;setPrefs(value);}
+    }).catch(()=>{});
+    return ()=>{current=false;};
+  },[]);
+  function choose(next:Partial<DevicePreferences>){
+    touched.current=true;
+    const saved={...last.current,...next};last.current=saved;setPrefs(saved);
+    writes.current=writes.current.then(()=>SecureStore.setItemAsync(slot,JSON.stringify(saved))).catch(()=>{});
+  }
+  const locale=prefs.locale;
+  const selectLocale=(value:Language)=>choose({locale:value});
   const [role, selectRole] = useState<VenueRole>('STAFF');
-  const dark = useColorScheme() === 'dark';
+  const system=useColorScheme();
+  const dark=prefs.theme==='dark'||(prefs.theme==='system'&&system==='dark');
   const ink = dark ? '#fff' : '#141414';
   const panel = dark ? '#202020' : '#fff';
   const background = dark ? '#111' : '#f2f2f2';
   const t = strings[locale];
-  if(liveEnabled) return <SessionScreen locale={locale} setLocale={selectLocale}/>;
+  if(liveEnabled) return <SessionScreen locale={locale} setLocale={selectLocale} dark={dark} theme={prefs.theme} setTheme={(theme:ThemeMode)=>choose({theme})}/>;
   const tab = role === 'OWNER' ? t.owner : role === 'STAFF' ? t.staff : t.kitchen;
   return (
     <ScrollView style={{backgroundColor:background}} contentContainerStyle={styles.page}>

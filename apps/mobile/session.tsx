@@ -1,9 +1,9 @@
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback,useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useColorScheme } from 'react-native';
+import { ActivityIndicator,Pressable,ScrollView,StyleSheet,Text,TextInput,View } from 'react-native';
 import { apiOrigin,createClient,Failure } from './api';
-import type { Catalog,Client,Detail,Identity,Ticket,Unit } from './api';
+import type { Catalog,Client,Detail,Identity,Role,Ticket,Unit } from './api';
 import { nativeQueue } from './native-queue';
 import { useCommand } from './use-command';
 import { OwnerCatalog,ownerCatalogTitle } from './owner-catalog';
@@ -13,13 +13,15 @@ import { OwnerReroute,rerouteAction,rerouteNotice } from './owner-reroute';
 import { useLocationUpdates } from './sync';
 import { PushPreferences,pushAvailable } from './push-device';
 import { pushNoticeId,resolvePushNotice } from './push-notice';
+import { modeFor,modePanes,modesFor,openingPane } from './workspace-mode';
 import { useOrderOutbox } from './use-order-outbox';
 import { canReviewOrder } from './outbox';
 import type { PendingOrder,PendingUnit } from './outbox';
 import type { DraftLine } from './local';
 import type { Outcome,Scope } from './command';
 
-export type Language='lo'|'th'|'en';
+import type { Language,ThemeMode } from './device-preferences';
+export type { Language } from './device-preferences';
 const labels={
   lo:{username:'ຊື່ຜູ້ໃຊ້',password:'ລະຫັດຜ່ານ',signin:'ເຂົ້າລະບົບ',signout:'ອອກລະບົບ',retry:'ລອງອີກຄັ້ງ',
     bad:'ຊື່ຜູ້ໃຊ້ ຫຼືລະຫັດບໍ່ຖືກ',network:'ຕໍ່ເຊື່ອມບໍ່ໄດ້',denied:'ບັນຊີບໍ່ມີສິດ',unavailable:'ໃຊ້ງານບໍ່ໄດ້ຕອນນີ້',wait:'ລອງໃໝ່ໃນອີກບຶດໜຶ່ງ',expired:'ກະລຸນາເຂົ້າລະບົບໃໝ່',
@@ -99,8 +101,14 @@ function Action({title,press,style,disabled=false,selected=false}:{title:string;
   </Pressable>;
 }
 
-export function SessionScreen({locale,setLocale}:{locale:Language;setLocale:(x:Language)=>void}){
-  const dark=useColorScheme()==='dark';
+const themeLabels={
+  lo:{system:'ຕາມມືຖື',light:'ສີສະຫວ່າງ',dark:'ສີມືດ'},
+  th:{system:'ตามมือถือ',light:'โหมดสว่าง',dark:'โหมดมืด'},
+  en:{system:'System theme',light:'Light theme',dark:'Dark theme'},
+};
+export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
+  locale:Language;setLocale:(x:Language)=>void;dark:boolean;theme:ThemeMode;setTheme:(x:ThemeMode)=>void;
+}){
   const style={ink:dark?'#f3f4f3':'#18241b',panel:dark?'#202823':'#fff',brand:dark?'#15764b':'#146649'};
   const t=labels[locale];
   const [me,setMe]=useState<Identity|null>(null);
@@ -150,6 +158,8 @@ export function SessionScreen({locale,setLocale}:{locale:Language;setLocale:(x:L
         {([['lo','ລາວ'],['th','ไทย'],['en','English']] as const).map(([code,title])=>
           <Action key={code} title={title} press={()=>setLocale(code)} style={style} selected={locale===code}/>)}
       </View>
+      <View style={s.row}>{(['system','light','dark'] as const).map(value=>
+        <Action key={value} title={themeLabels[locale][value]} style={style} selected={theme===value} press={()=>setTheme(value)}/>)}</View>
       {restoring==='loading' && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
       {restoring==='failed' && <Action title={t.retry} press={()=>{setError(undefined);restoreState('loading');tryAgain(attempt+1);}} style={style}/>}
       {restoring==='done' && !me &&
@@ -181,11 +191,26 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
   const t=labels[locale];
   const locations=[...new Map(me.roles.map(r=>[r.locationId,r.locationName])).entries()];
   const [loc,setLoc]=useState(locations[0]?.[0]??'');
-  const roles=me.roles.filter(r=>r.locationId===loc).map(r=>r.role);
+  const modes=modesFor(me,loc);
+  const [selectedMode,setMode]=useState<Role>();
+  const mode=modeFor(me,loc,selectedMode);
   const stations=me.stations.filter(x=>x.locationId===loc);
-  const [pane,setPane]=useState<Pane>(()=>me.roles.some(x=>x.locationId===loc && ['STAFF','OWNER'].includes(x.role))?'tickets':'production');
+  const [pane,setPane]=useState<Pane>(()=>openingPane(modeFor(me,loc)));
   const [station,setStation]=useState(stations[0]?.stationId??'');
-  const ordering=roles.includes('OWNER')||roles.includes('STAFF');
+  const panes=modePanes(mode,stations.length>0);
+  const visiblePane=panes.includes(pane)?pane:panes[0];
+  const activeMode=useRef(mode);
+  activeMode.current=mode;
+  function changeMode(next:Role){
+    if(!modes.includes(next))return;
+    setMode(next);setPane(openingPane(next));
+  }
+  function openTicketPane(){
+    const ordering=modes.find(r=>r==='OWNER'||r==='STAFF');
+    if(!ordering)return;
+    if(mode==='PRODUCTION')setMode(ordering);
+    setPane('tickets');
+  }
   const [pushOpen,setPushOpen]=useState<{id:string;loc:string;nonce:number}>();
   const activeLocation=useRef(loc);
   activeLocation.current=loc;
@@ -207,9 +232,10 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
       Notifications.clearLastNotificationResponse();
       const notice=await resolvePushNotice(api,data,activeLocation.current,where,me.userId,()=>current);
       if(!current||!notice)return;
+      const next=modeFor(me,notice.loc,activeMode.current);
       setLoc(notice.loc);
       setStation(me.stations.find(x=>x.locationId===notice.loc)?.stationId??'');
-      setPane(me.roles.some(x=>x.locationId===notice.loc&&x.role!=='PRODUCTION')?'tickets':'production');
+      setMode(next);setPane(openingPane(next));
       setPushOpen(old=>({...notice,nonce:(old?.nonce??0)+1}));
     }
     const sub=Notifications.addNotificationResponseReceivedListener(response=>void receive(response));
@@ -220,17 +246,16 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
   return <View style={s.section}>
     <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>{t.location}</Text>
     <View style={s.row}>{locations.map(([id,name])=><Action key={id} title={name} style={style} selected={id===loc}
-      press={()=>{setLoc(id);setStation(me.stations.find(x=>x.locationId===id)?.stationId??'');setPane(me.roles.some(x=>x.locationId===id&&x.role!=='PRODUCTION')?'tickets':'production');}}/>)}</View>
-    <Text style={[s.copy,{color:style.ink}]}>{roles.map(x=>t[x]).join(' · ')}</Text>
-    <View style={s.row}>
-      {ordering && (['tickets','catalog'] as const).map(x=><Action key={x} title={t[x]} press={()=>setPane(x)} style={style} selected={pane===x}/>)}
-      {roles.includes('OWNER')&&<Action title={ownerCatalogTitle(locale)} press={()=>setPane('ownerCatalog')} style={style} selected={pane==='ownerCatalog'}/>}
-      {stations.length>0 && <Action title={t.production} press={()=>setPane('production')} style={style} selected={pane==='production'}/>}
-    </View>
-    {pane==='production' && <View style={s.row}>{stations.map(x=><Action key={x.stationId} title={x.stationName}
+      press={()=>{const next=modeFor(me,id,mode);setLoc(id);setMode(next);
+        setStation(me.stations.find(x=>x.locationId===id)?.stationId??'');setPane(openingPane(next));}}/>)}</View>
+    <View style={s.row}>{modes.map(r=><Action key={r} title={t[r]} style={style} selected={r===mode} press={()=>changeMode(r)}/>)}</View>
+    <View style={s.row}>{panes.map(x=><Action key={x} title={x==='ownerCatalog'?ownerCatalogTitle(locale):t[x]}
+      press={()=>setPane(x)} style={style} selected={visiblePane===x}/>)}</View>
+    {visiblePane==='production'&&<View style={s.row}>{stations.map(x=><Action key={x.stationId} title={x.stationName}
       press={()=>setStation(x.stationId)} style={style} selected={station===x.stationId}/>)}</View>}
-    {openQueue && <OperationPanels key={JSON.stringify([me.userId,loc])} owner={roles.includes('OWNER')} api={api} userId={me.userId} loc={loc} pane={pane}
-      station={station} locale={locale} style={style} onExpired={onExpired} onTicketPane={()=>setPane('tickets')} inboxLink={pushOpen?.loc===loc?pushOpen:undefined}/>}
+    {openQueue&&!!visiblePane&&<OperationPanels key={JSON.stringify([me.userId,loc])} owner={mode==='OWNER'} api={api}
+      userId={me.userId} loc={loc} pane={visiblePane} station={station}
+      locale={locale} style={style} onExpired={onExpired} onTicketPane={openTicketPane} inboxLink={pushOpen?.loc===loc?pushOpen:undefined}/>}
   </View>;
 }
 
