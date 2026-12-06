@@ -48,3 +48,41 @@ test('saves only a signed credential, scopes requests and clears after revocatio
   await expect(api.read('/me')).rejects.toHaveProperty('code','UNAUTHENTICATED');
   expect(values.size).toBe(0);
 });
+
+test('logout fences old response bodies and revokes the old bearer, not the next account',async()=>{
+  const values=new Map<string,string>();
+  const storage={
+    getItemAsync:async (k:string)=>values.get(k)??null,
+    setItemAsync:async (k:string,v:string)=>{values.set(k,v);},
+    deleteItemAsync:async (k:string)=>{values.delete(k);},
+  };
+  let signIns=0;
+  let releaseOld=(response:Response)=>response;
+  const body=new Promise<Response>(resolve=>{releaseOld=response=>{resolve(response);return response;};});
+  let notifyBody=()=>{};
+  const reading=new Promise<void>(resolve=>{notifyBody=resolve;});
+  const fetcher=(async (path:string,options:RequestInit)=>{
+    const auth=new Headers(options.headers).get('authorization');
+    if(path.endsWith('/sign-in/username'))return Response.json({}, {headers:{'set-auth-token':`account${++signIns}.signature`}});
+    if(path.endsWith('/sign-out')){
+      expect(auth).toBe('Bearer account1.signature');
+      return Response.json({success:true});
+    }
+    if(path.endsWith('/tickets')){
+      const response=new Response(null,{status:401});
+      response.json=async()=>{notifyBody();return (await body).json();};
+      return response;
+    }
+    return Response.json({data:{...me,userId:auth?.includes('account2')?'second':'first'}});
+  }) as typeof fetch;
+  const api=createClient(origin,storage,fetcher);
+  await api.login('first','fixture');
+  const delayed=api.read('/tickets','GET',{userId:'first'}).catch(e=>e);
+  await reading;
+  expect(await api.logout()).toBe(true);
+  await api.login('second','fixture');
+  releaseOld(Response.json({error:{code:'UNAUTHENTICATED'}}));
+  expect(await delayed).toHaveProperty('code','SCOPE_CHANGED');
+  expect([...values.values()]).toEqual(['account2.signature']);
+  expect(await api.read('/me','GET',{userId:'second'})).toMatchObject({userId:'second'});
+});

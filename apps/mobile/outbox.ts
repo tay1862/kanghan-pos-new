@@ -2,6 +2,7 @@ import { command,runCommand } from './command';
 import type { Command,Outcome,Scope } from './command';
 import type { Client } from './api';
 import { draftSchema } from './local';
+import { legacySlotSchema } from './legacy-slot-schema';
 import type { DraftLine } from './local';
 import type { QueueSql } from './queue';
 
@@ -39,6 +40,17 @@ END;
 
 `;
 
+const transitionGate=`
+CREATE TRIGGER IF NOT EXISTS local_outbox_wait_for_legacy_v1 BEFORE INSERT ON local_outbox_v1
+WHEN EXISTS (SELECT 1 FROM local_commands_v1 WHERE api_origin=NEW.api_origin
+  AND user_id=NEW.user_id AND location_id=NEW.location_id)
+BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER IF NOT EXISTS local_legacy_wait_for_outbox_v1 BEFORE INSERT ON local_commands_v1
+WHEN EXISTS (SELECT 1 FROM local_outbox_v1 WHERE api_origin=NEW.api_origin
+  AND user_id=NEW.user_id AND location_id=NEW.location_id AND state<>'ACKED')
+BEGIN SELECT RAISE(IGNORE); END;
+`;
+
 type Row={command_key:string;path:string;body_json:string;attempts:number;lease:string};
 type Claim={job:Command;attempt:number;lease:string};
 
@@ -56,6 +68,7 @@ function laneOf(job:Command){
 }
 
 export async function openOutbox(sql:QueueSql,origin:string){
+  await sql.execAsync(legacySlotSchema);
   await sql.execAsync(draftSchema);
   await sql.execAsync(schema);
   // Upgrade a database opened by the earlier outbox core without dropping pending commands.
@@ -67,6 +80,7 @@ export async function openOutbox(sql:QueueSql,origin:string){
     }
   }
   await sql.execAsync(draftAck);
+  await sql.execAsync(transitionGate);
   const args=(scope:Scope)=>[origin,scope.userId,scope.locationId];
   return {
     async enqueue(job:Command,now:number,dependsOn?:string,draftRevision?:string){
@@ -117,6 +131,7 @@ export async function openOutbox(sql:QueueSql,origin:string){
         SET state='SENDING', attempts=attempts+1, lease=?, due_at=?
         WHERE seq=(SELECT q.seq FROM local_outbox_v1 q
           WHERE q.api_origin=? AND q.user_id=? AND q.location_id=?
+          AND NOT EXISTS (SELECT 1 FROM local_commands_v1 p WHERE ${sameScope})
           AND q.state IN ('QUEUED','SENDING') AND q.due_at<=? AND q.attempts<?
           AND NOT EXISTS (SELECT 1 FROM local_outbox_v1 p WHERE ${sameScope}
             AND p.lane=q.lane AND p.seq<q.seq AND p.state<>'ACKED')

@@ -1,3 +1,4 @@
+import { legacySlotSchema } from './legacy-slot-schema';
 import { localSchema,localStorage } from './local';
 import { command } from './command';
 import type { Command,Scope } from './command';
@@ -7,14 +8,9 @@ export type QueueSql={
   runAsync(sql:string,...args:(string|number)[]):Promise<{changes:number}>;
   getFirstAsync<T>(sql:string,...args:(string|number)[]):Promise<T|null>;
 };
-const migration=`CREATE TABLE IF NOT EXISTS local_commands_v1 (
-  api_origin TEXT NOT NULL, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
-  command_key TEXT NOT NULL, path TEXT NOT NULL, body_json TEXT NOT NULL,
-  PRIMARY KEY(api_origin,user_id,location_id)
-)`;
 type Row={command_key:string;path:string;body_json:string};
 export async function openQueue(sql:QueueSql,apiOrigin:string){
-  await sql.execAsync(migration);
+  await sql.execAsync(legacySlotSchema);
   await sql.execAsync(`CREATE TABLE IF NOT EXISTS local_sync_v1 (
     api_origin TEXT NOT NULL, user_id TEXT NOT NULL, location_id TEXT NOT NULL,
     cursor INTEGER NOT NULL CHECK(cursor>=0),

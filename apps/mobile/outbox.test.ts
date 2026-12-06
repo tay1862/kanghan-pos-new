@@ -154,3 +154,24 @@ test('repeated process stops cannot exceed the maximum automatic attempts',async
     expect(db.query('SELECT state,error_code FROM local_outbox_v1').get()).toEqual({state:'FAILED',error_code:'UNCONFIRMED'});
   }finally{db.close();}
 });
+
+test('legacy and durable queues cannot both admit pending work for the same signed-in scope',async()=>{
+  const db=new Database(':memory:');
+  try{
+    const legacy=await openQueue(bridge(db),url);
+    const outbox=await openOutbox(bridge(db),url);
+    const old=command('/tickets',scope,key(1),{clientTicketId:key(101),position:'QA1'});
+    const next=command('/tickets',scope,key(2),{clientTicketId:key(102),position:'QA2'});
+    expect(await legacy.prepare(old)).toBe(true);
+    expect(await outbox.enqueue(next,0)).toBe(false);
+    expect(await legacy.read(scope)).toEqual(old);
+    expect(await legacy.confirm(old)).toBe(true);
+    expect(await outbox.enqueue(next,0)).toBe(true);
+    expect(await legacy.prepare(old)).toBe(false);
+    expect(await legacy.prepare({...old,scope:{...scope,userId:'other'}})).toBe(true);
+    const claim=await outbox.claim(scope,0,key(10));
+    if(!claim)throw new Error('Missing claim');
+    expect(await outbox.finish(claim,{state:'committed',data:{}},0,0)).toBe(true);
+    expect(await legacy.prepare(old)).toBe(true);
+  }finally{db.close();}
+});

@@ -36,8 +36,9 @@ export function useCommand(api:Client,open:QueueFactory,userId:string,locationId
         if(!await queue.prepare(entry)){
           const current=await queue.read(scope);
           setJob(current);
-          setResult({state:'uncertain'});
-          return undefined;
+          const out=current?{state:'uncertain' as const}:{state:'blocked' as const,code:'LOCAL_PENDING_OUTBOX'};
+          setResult(out);
+          return out;
         }
       }
       if(!entry)return undefined;
