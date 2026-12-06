@@ -33,10 +33,22 @@ export function registerOrderRoutes(app:Hono<Env>){
     const search=c.req.query('search')?.trim()??'';
     const limit=z.coerce.number().int().min(1).max(100).safeParse(c.req.query('limit')??100);
     if(after.length>80||search.length>80||!limit.success) throw new ApiError('INVALID_INPUT',400);
-    // Version and product page come from the same SQL snapshot.
-    const row=await statement(db,`SELECT catalog_version AS version, (SELECT json_group_array(json_object('id',id,'name',name,'priceLak',price_lak,'available',available))
-      FROM (SELECT id,name,price_lak,available FROM products p WHERE p.location_id=l.id AND p.archived_at IS NULL AND EXISTS (SELECT 1 FROM categories cat WHERE cat.location_id=p.location_id AND cat.id=p.category_id AND cat.archived_at IS NULL) AND id>? AND instr(lower(name),lower(?))>0 ORDER BY id LIMIT ?)) AS page
-      FROM business_locations l WHERE id=?`,after,search,limit.data+1,loc).first<{version:number;page:string}>();
+    // Version, availability and destination preview share one location-scoped snapshot.
+    const row=await statement(db,`SELECT catalog_version AS version,
+      (SELECT json_group_array(json_object('id',id,'name',name,'priceLak',price_lak,'available',available,'stationName',stationName))
+      FROM (SELECT p.id,p.name,p.price_lak,p.available,CASE WHEN p.available=1 AND COALESCE(p.primary_station_id,cat.default_station_id) IS NOT NULL
+        THEN (SELECT s.name FROM stations s WHERE s.location_id=p.location_id AND s.active=1 AND
+          (s.id=COALESCE(p.primary_station_id,cat.default_station_id) OR EXISTS(
+            SELECT 1 FROM routing_rules r WHERE r.location_id=p.location_id AND r.product_id=p.id AND r.station_id=s.id))
+          ORDER BY CASE WHEN s.id=COALESCE(p.primary_station_id,cat.default_station_id) THEN -1 ELSE
+            (SELECT r.priority FROM routing_rules r WHERE r.location_id=p.location_id AND r.product_id=p.id AND r.station_id=s.id)
+          END,s.id LIMIT 1) ELSE NULL END AS stationName
+        FROM products p JOIN categories cat ON cat.location_id=p.location_id AND cat.id=p.category_id
+        WHERE p.location_id=l.id AND p.archived_at IS NULL AND cat.archived_at IS NULL AND p.id>? AND instr(lower(p.name),lower(?))>0
+        ORDER BY p.id LIMIT ?)) AS page
+        FROM business_locations l WHERE id=? AND EXISTS(SELECT 1 FROM active_roles r JOIN session ss ON ss.user_id=r.user_id
+          WHERE r.location_id=l.id AND r.user_id=? AND r.role IN ('OWNER','STAFF') AND ss.id=? AND ss.expires_at>?)`,
+      after,search,limit.data+1,loc,c.get('actor'),c.get('session'),Date.now()).first<{version:number;page:string}>();
     if(!row) throw new ApiError('FORBIDDEN',403);
     const products=JSON.parse(row.page) as {id:string}[];
     const page=products.slice(0,limit.data);

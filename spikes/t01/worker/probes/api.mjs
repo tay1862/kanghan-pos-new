@@ -78,6 +78,13 @@ try {
   await check(await post('/tickets/'+a.id+'/move',staff,{expectedVersion:1,position:'99'}),409,'TICKET_CONFLICT');
   const bill=await check(await post('/tickets/'+a.id+'/request-bill',staff,{expectedVersion:2}),200);
   assert.equal(bill.status,'BILL_REQUESTED');
+  const requestedList=await check(await send('/api/v1/tickets?view=BILL_REQUESTED',{cookie:staff}),200);
+  assert.deepEqual(requestedList.tickets.map(x=>x.id),[a.id]);
+  assert.equal(requestedList.tickets[0].itemSubtotalLak,0);
+  assert.ok(Date.parse(requestedList.tickets[0].createdAt)>0);
+  assert.ok(!('note' in requestedList.tickets[0])&&!('amountDueLak' in requestedList.tickets[0]));
+  await check(await send('/api/v1/tickets?view=unknown',{cookie:staff}),400,'INVALID_INPUT');
+  await check(await send('/api/v1/tickets?view=ALL',{cookie:staff,loc:'other'}),403,'FORBIDDEN');
   const ticketCounts=await db.prepare('SELECT count(*) AS n FROM tickets').first();
   assert.equal(ticketCounts.n,5);
   for(const table of ['command_receipts','audit_logs','outbox_events']){
@@ -92,6 +99,7 @@ try {
   ]);
   const catalog=await check(await send('/api/v1/products',{cookie:staff}),200);
   assert.equal(catalog.products.length,2);
+  assert.deepEqual(catalog.products.map(p=>[p.id,p.stationName]),[['rice','Kitchen'],['water','Bar']]);
   const p1=await check(await send('/api/v1/products?limit=1',{cookie:staff}),200);
   const p2=await check(await send('/api/v1/products?limit=1&after='+p1.nextCursor,{cookie:staff}),200);
   assert.deepEqual([p1.products[0].id,p2.products[0].id],['rice','water']);
@@ -143,6 +151,11 @@ try {
   assert.ok(cooking.units[0].startedAt>=cooking.units[0].submittedAt);
   assert.equal(cooking.units[0].finishedAt,null);
   assert.equal((await check(await post(base+u+'/ready',kds,{expectedVersion:2}),200)).status,'READY');
+  const readyTickets=await check(await send('/api/v1/tickets?view=READY&search='+encodeURIComponent('ໂຕະ 12'),{cookie:staff}),200);
+  assert.deepEqual(readyTickets.tickets.map(x=>x.id),[a.id]);
+  assert.equal(readyTickets.tickets[0].readyCount,1);
+  assert.equal(readyTickets.tickets[0].itemSubtotalLak,110000);
+  assert.equal((await check(await send('/api/v1/tickets?view=BILL_REQUESTED',{cookie:staff}),200)).tickets.length,0);
   const state=await db.prepare('SELECT status FROM production_units WHERE id=?').bind(o1.items[0].unitIds[1]).first();
   assert.equal(state.status,'PENDING');
   await db.prepare("CREATE TRIGGER qa_abort_order BEFORE INSERT ON outbox_events WHEN new.event_type='order.submitted' BEGIN SELECT RAISE(ABORT,'qa_injected'); END").run();
@@ -663,8 +676,9 @@ try {
     const product=catalog.products.find(x=>x.available===1&&(x.id==='qa-fish'||x.id==='fried-rice'))??catalog.products.find(x=>x.available===1);
     assert.ok(product);
     const ticket=recovered.data.id;
-    const draft=[{product,quantity:1,note:'ບໍ່ເຜັດ'}];
-    await recoveredQueue.writeDraft(scope,ticket,draft);
+    const {stationName:_preview,...draftProduct}=product;
+    const draft=[{product:draftProduct,quantity:1,note:'ບໍ່ເຜັດ'}];
+    await recoveredQueue.writeDraft(scope,ticket,[{...draft[0],product}]);
     const order=command(`/tickets/${ticket}/orders`,scope,randomUUID(),{
       catalogVersion:catalog.catalogVersion,items:[{productId:product.id,quantity:1,note:draft[0].note}],
     });
@@ -746,7 +760,7 @@ try {
     assert.equal((await relaunched.read(`/tickets/${nextTicket}`,'GET',{loc:scope.locationId,userId:scope.userId})).portions.length,2);
     console.log('PASS: held order recovered from actual D1 receipt by read only; no extra POST and matching draft cleared');
     const localId=randomUUID();
-    const duplicate=command('/tickets',scope,randomUUID(),{clientTicketId:localId,position:request.body.position});
+    const duplicate=command('/tickets',scope,randomUUID(),{clientTicketId:localId,position:request.body.position,guestCount:4,note:'ບ່ອນນັ່ງຂ້າງນອກ QA'});
     const child=command(`/tickets/${localId}/orders`,scope,randomUUID(),order.body);
     assert.equal(await outboxAfterRestart.enqueue(duplicate,tick),true);
     await (await bridge()).writeDraft(scope,localId,draft);
@@ -772,6 +786,11 @@ try {
     assert.equal(opened.key,consentKey);
     assert.equal(opened.outcome.state,'committed');
     assert.equal(opened.outcome.data.id,localId);
+    const duplicateExtras=await relaunched.read(`/tickets/${localId}`,'GET',{loc:scope.locationId,userId:scope.userId});
+    assert.equal(duplicateExtras.guestCount,4);
+    assert.equal(duplicateExtras.note,'ບ່ອນນັ່ງຂ້າງນອກ QA');
+    assert.equal((await relaunched.read('/tickets','GET',{loc:scope.locationId,userId:scope.userId,query:{view:'ALL'}}))
+      .tickets.find(t=>t.id===localId).guestCount,4);
     assert.deepEqual(await duplicateReopened.pendingTickets(scope),[]);
     assert.equal((await drainOne(duplicateReopened,relaunched,scope,clock)).key,child.key);
     assert.equal(await drainOne(duplicateReopened,relaunched,scope,clock),null);
@@ -977,9 +996,15 @@ try {
   const fallbackSale=await check(await orderFromCatalog([three[0]],disableKitchen.catalogVersion),201);
   assert.equal(fallbackSale.items[0].stationId,stationFixture.id);
   assert.equal(fallbackSale.totalLak,99000);
+  const shownFallback=(await check(await send('/api/v1/products',{cookie:staff}),200)).products.find(p=>p.id===fish.id);
+  assert.equal(shownFallback.stationName,activeCafe.name);
   const switchedOff=await check(await patchStation(owner,{...disable,expectedCatalogVersion:await versionOf()}),200);
   if(Date.now()%60000>58500)await new Promise(resolve=>setTimeout(resolve,1600));
+  const shownUnavailable=(await check(await send('/api/v1/products',{cookie:staff}),200)).products.find(p=>p.id===coffee.id);
+  assert.equal(shownUnavailable.stationName,null);
   const beforeRouteFailure=await check(await send('/api/v1/tickets/'+menuTicket.id,{cookie:owner}),200);
+  assert.ok(beforeRouteFailure.portions.every(p=>p.stationName&&Date.parse(p.submittedAt)>0));
+  assert.equal(new Set(beforeRouteFailure.portions.map(x=>x.batchId)).size,2);
   const failedRouteKey=randomUUID();
   await check(await post(menuOrder,staff,{items:[three[1],three[2]],catalogVersion:switchedOff.catalogVersion},failedRouteKey),422,'ROUTE_UNAVAILABLE');
   await check(await orderFromCatalog([three[2]],switchedOff.catalogVersion),422,'ROUTE_UNAVAILABLE');

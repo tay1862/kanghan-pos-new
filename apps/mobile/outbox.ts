@@ -128,7 +128,9 @@ export async function openOutbox(sql:QueueSql,origin:string){
       if(body.length>65_536||!Number.isSafeInteger(now)||now<0)throw new Error('Invalid queued payload');
       const scope=args(job.scope);
       if(job.route==='/tickets' && (typeof job.body.position!=='string'||!job.body.position.trim()||
-        job.body.position.length>80||job.body.confirmDuplicate===true||dependsOn))throw new Error('Invalid new ticket intent');
+        job.body.position.length>80||job.body.confirmDuplicate===true||dependsOn||
+        (job.body.guestCount!==undefined&&(typeof job.body.guestCount!=='number'||!Number.isInteger(job.body.guestCount)||job.body.guestCount<1||job.body.guestCount>999))||
+        (job.body.note!==undefined&&(typeof job.body.note!=='string'||job.body.note.length>250))))throw new Error('Invalid new ticket intent');
       if(draftRevision){
         const row=await sql.getFirstAsync<{lines_json:string}>(`SELECT d.lines_json FROM local_drafts_v1 d
           JOIN local_draft_revision_v1 r USING(api_origin,user_id,location_id,ticket_id)

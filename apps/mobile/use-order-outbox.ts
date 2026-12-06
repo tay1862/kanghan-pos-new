@@ -10,6 +10,8 @@ import type { PendingOrder,PendingTicket,PendingUnit } from './outbox';
 
 type Local=ReturnType<typeof nativeQueue>;
 type Day={id:string;date:string};
+import type { TicketDetails } from './ticket-details';
+
 const dayCacheKey='business-day:current';
 const dayId=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const dependencies={now:()=>Date.now(),lease:randomUUID,jitter:()=>Math.random()};
@@ -114,7 +116,7 @@ export function useOrderOutbox(api:Client,open:Local,userId:string,locationId:st
     }
     return alive.current&&value?.day&&dayId.test(value.day.id)&&/^\d{4}-\d{2}-\d{2}$/.test(value.day.date)?value.day:undefined;
   },[api,open,userId,locationId,onExpired]);
-  async function createTicket(position:string){
+  async function createTicket(position:string,details:TicketDetails={}){
     if(!alive.current||submitting.current||!ready||failed)return undefined;
     submitting.current=true;
     try{
@@ -122,7 +124,7 @@ export function useOrderOutbox(api:Client,open:Local,userId:string,locationId:st
       const day=await readBusinessDay(true);
       if(!alive.current||!day)return undefined;
       const id=randomUUID();
-      const ok=await db.outbox.enqueue(command('/tickets',{userId,locationId},randomUUID(),{clientTicketId:id,position,expectedBusinessDayId:day.id}),Date.now());
+      const ok=await db.outbox.enqueue(command('/tickets',{userId,locationId},randomUUID(),{clientTicketId:id,position,expectedBusinessDayId:day.id,...details}),Date.now());
       await refresh().catch(()=>{if(alive.current)setFailed(true);});
       if(ok)void pump();
       return ok?id:undefined;

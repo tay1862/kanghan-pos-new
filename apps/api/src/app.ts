@@ -153,12 +153,34 @@ app.get('/api/v1/tickets',async c=>{
   requireRole(c,...editable);
   const n=z.coerce.number().int().min(1).max(100).safeParse(c.req.query('limit')??50);
   const after=z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).safeParse(c.req.query('after')??0);
+  const view=z.enum(['ALL','READY','BILL_REQUESTED']).safeParse(c.req.query('view')??'ALL');
   const search=c.req.query('search')?.trim()??'';
-  if(!n.success||!after.success||search.length>80) throw new ApiError('INVALID_INPUT',400);
-  const {results}=await statement(c.get('db'),`SELECT ${ticketSelect} FROM tickets WHERE location_id=? AND ticket_no>? AND ${openTicket}
-    AND (instr(lower(position),lower(?))>0 OR CAST(ticket_no AS TEXT)=?) ORDER BY ticket_no LIMIT ?`,c.get('location'),after.data,search,search.replace(/^#/,''),n.data+1).all<Ticket>();
-  const rows=results.slice(0,n.data);
-  return json(c,{tickets:rows,nextCursor:results.length>n.data ? rows.at(-1)?.ticketNo ?? null : null});
+  if(!n.success||!after.success||!view.success||search.length>80)throw new ApiError('INVALID_INPUT',400);
+  // Base-item subtotal only; this route never computes an amount due, VAT or settlement.
+  const ready=`SELECT COUNT(*) FROM order_batches b JOIN order_items i ON i.location_id=b.location_id AND i.batch_id=b.id
+    JOIN production_units u ON u.location_id=i.location_id AND u.item_id=i.id
+    WHERE b.location_id=t.location_id AND b.ticket_id=t.id AND u.status='READY'`;
+  const row=await statement(c.get('db'),`WITH allowed AS (
+      SELECT 1 FROM active_roles r JOIN session s ON s.user_id=r.user_id
+      WHERE r.location_id=?1 AND r.user_id=?2 AND s.id=?3 AND s.expires_at>?4 AND r.role IN ('OWNER','STAFF')
+    ), page AS (
+      SELECT t.id,t.ticket_no,t.position,t.status,t.version,t.guest_count,t.created_at,t.business_day_id,
+        (${ready}) AS readyCount, (SELECT COALESCE(SUM(a.base_lak),0)
+          FROM bills b JOIN bill_allocations a ON a.location_id=b.location_id AND a.bill_id=b.id
+          WHERE b.location_id=t.location_id AND b.ticket_id=t.id AND a.active=1) AS itemSubtotalLak
+      FROM tickets t WHERE t.location_id=?1 AND t.ticket_no>?5 AND ${openTicket} AND EXISTS(SELECT 1 FROM allowed)
+        AND (instr(lower(t.position),lower(?6))>0 OR CAST(t.ticket_no AS TEXT)=?7)
+        AND (?8='ALL' OR (?8='BILL_REQUESTED' AND t.status='BILL_REQUESTED') OR (?8='READY' AND (${ready})>0))
+      ORDER BY t.ticket_no LIMIT ?9
+    ) SELECT EXISTS(SELECT 1 FROM allowed) AS authorized,(SELECT json_group_array(json_object(
+      'id',id,'ticketNo',ticket_no,'position',position,'status',status,'version',version,'guestCount',guest_count,
+      'createdAt',created_at,'businessDayId',business_day_id,'readyCount',readyCount,'itemSubtotalLak',itemSubtotalLak)) FROM page) AS tickets`,
+  c.get('location'),c.get('actor'),c.get('session'),Date.now(),after.data,search,search.replace(/^#/,''),view.data,n.data+1)
+    .first<{authorized:number;tickets:string}>();
+  if(!row?.authorized)throw new ApiError('FORBIDDEN',403);
+  const items=JSON.parse(row.tickets) as {ticketNo:number}[];
+  const tickets=items.slice(0,n.data);
+  return json(c,{tickets,nextCursor:items.length>n.data?tickets.at(-1)?.ticketNo??null:null});
 });
 app.get('/api/v1/tickets/:id',async c=>{
   requireRole(c,...editable);
@@ -166,11 +188,13 @@ app.get('/api/v1/tickets/:id',async c=>{
     FROM bills b JOIN bill_allocations a ON a.location_id=b.location_id AND a.bill_id=b.id
     WHERE b.location_id=t.location_id AND b.ticket_id=t.id AND a.active=1) AS itemSubtotalLak,
     (SELECT json_group_array(json_object('batchId',batchId,'itemId',itemId,'name',name,'quantity',quantity,
-    'unitPriceLak',unitPriceLak,'note',note,'unitId',unitId,'ordinal',ordinal,'stationId',stationId,'status',unitStatus,'version',unitVersion))
+    'unitPriceLak',unitPriceLak,'note',note,'unitId',unitId,'ordinal',ordinal,'stationId',stationId,'stationName',stationName,
+    'submittedAt',submittedAt,'status',unitStatus,'version',unitVersion))
     FROM (SELECT b.id AS batchId,i.id AS itemId,i.name_snapshot AS name,i.qty AS quantity,i.unit_price_lak AS unitPriceLak,i.note,
-    u.id AS unitId,u.ordinal,u.station_id AS stationId,u.status AS unitStatus,u.version AS unitVersion
+    u.id AS unitId,u.ordinal,u.station_id AS stationId,s.name AS stationName,b.created_at AS submittedAt,u.status AS unitStatus,u.version AS unitVersion
     FROM order_batches b JOIN order_items i ON i.location_id=b.location_id AND i.batch_id=b.id
     JOIN production_units u ON u.location_id=i.location_id AND u.item_id=i.id
+    JOIN stations s ON s.location_id=u.location_id AND s.id=u.station_id
     WHERE b.location_id=t.location_id AND b.ticket_id=t.id ORDER BY b.created_at,b.id,i.id,u.ordinal)) AS portionsJson,
     (SELECT target_id FROM ticket_merges m WHERE m.location_id=t.location_id AND m.source_id=t.id) AS mergedInto
     FROM tickets t WHERE location_id=? AND id=?`,c.get('location'),c.req.param('id')).first<Ticket&{itemSubtotalLak:number;portionsJson:string}>();
