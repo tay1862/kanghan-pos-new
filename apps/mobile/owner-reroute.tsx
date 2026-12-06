@@ -1,6 +1,7 @@
 import { useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,StyleSheet,View } from 'react-native';
+import { StyleSheet,View } from 'react-native';
 import { Text,TextInput } from './native-typography';
+import { BusyIndicator } from './busy-indicator';
 import { Failure } from './api';
 import type { Client,Unit } from './api';
 import type { Outcome } from './command';
@@ -54,7 +55,7 @@ export function OwnerReroute({api,unit,station,loc,userId,locale,theme,enabled,s
   }
   const ready=enabled&&!busy&&!error;
   return <View style={styles.box}>
-    {!options&&!error&&<ActivityIndicator color={theme.brand}/>}
+    {!options&&!error&&<BusyIndicator color={theme.brand}/>}
     {error&&<Text accessibilityRole="alert" style={{color:theme.ink}}>{['STATE_CONFLICT','ROUTE_UNAVAILABLE','REFRESH_REQUIRED'].includes(error)?t.changed:t.error}</Text>}
     {options&&!options.stations.length&&<Text style={{color:theme.ink}}>{t.none}</Text>}
     {options&&options.stations.length>0&&<>

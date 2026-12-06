@@ -1,6 +1,7 @@
 import { useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,StyleSheet,View } from 'react-native';
+import { StyleSheet,View } from 'react-native';
 import { Text,TextInput } from './native-typography';
+import { BusyIndicator } from './busy-indicator';
 import { Failure } from './api';
 import type { Client } from './api';
 import type { Outcome } from './command';
@@ -76,7 +77,7 @@ export function OwnerSettings({api,loc,userId,locale,theme,enabled,submit,onExpi
     <Text accessibilityRole="header" style={[styles.heading,{color:theme.ink}]}>{t.title}</Text>
     <OwnerOperations api={api} loc={loc} userId={userId} locale={locale} theme={theme} onExpired={onExpired}/>
     <OwnerButton title={t.refresh} theme={theme} disabled={loading||busy} press={()=>reload(n=>n+1)}/>
-    {loading&&<ActivityIndicator color={theme.brand}/>}
+    {loading&&<BusyIndicator color={theme.brand}/>}
     {error&&<Text accessibilityRole="alert" style={{color:theme.ink}}>{error==='SETTINGS_CONFLICT'?t.conflict:error==='UNKNOWN'?t.unknown:t.error}</Text>}
     {draft&&<>
       <Text style={{color:theme.ink}}>{t.location}: {draft.locationName}</Text>

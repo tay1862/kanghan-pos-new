@@ -1,6 +1,7 @@
 import { useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,AppState,StyleSheet,View } from 'react-native';
+import { AppState,StyleSheet,View } from 'react-native';
 import { Text,TextInput } from './native-typography';
+import { BusyIndicator } from './busy-indicator';
 import { randomUUID } from 'expo-crypto';
 import { recoverCredential,submitCredential } from './staff-credentials';
 import type { CredentialInput,CredentialOutcome,StaffReceipts } from './staff-credentials';
@@ -195,7 +196,7 @@ export function OwnerStaff({api,loc,userId,locale,theme,enabled,submit,onExpired
       {(selected||mode)&&<Button title={t.close} theme={theme} disabled={busy} press={leaveForm}/>}
       <Button title={t.reload} theme={theme} disabled={loading||busy} press={()=>{leaveForm();nextPage(undefined);setMutation(n=>n+1);}}/>
     </View>
-    {loading&&<ActivityIndicator color={theme.brand}/>}
+    {loading&&<BusyIndicator color={theme.brand}/>}
     {error&&<Text accessibilityRole="alert" style={{color:theme.ink}}>{error==='STAFF_CONFLICT'?t.conflict:error==='UNKNOWN'?t.unknown:error==='INVALID_INPUT'?c.invalid:t.error}</Text>}
     {receipt&&<>
       <Text accessibilityRole="alert" style={{color:theme.ink}}>{credentialStatus==='missing'?c.missing:c.checking}</Text>

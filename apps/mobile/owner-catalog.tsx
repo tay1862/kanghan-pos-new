@@ -1,6 +1,7 @@
 import { useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,Pressable,StyleSheet,View } from 'react-native';
+import { Pressable,StyleSheet,View } from 'react-native';
 import { Text,TextInput } from './native-typography';
+import { BusyIndicator } from './busy-indicator';
 import { Failure } from './api';
 import type { Client } from './api';
 import type { Outcome } from './command';
@@ -137,7 +138,7 @@ export function OwnerCatalog({api,loc,userId,locale,theme,enabled,submit,onExpir
       <OwnerButton title={t.reload} theme={theme} disabled={loading||saving} press={()=>{select(undefined);setMessage(undefined);reload(n=>n+1);}}/>
     </View>
     <Text style={{color:theme.ink}}>{t.tax}</Text>
-    {loading&&<ActivityIndicator color={theme.brand}/>}
+    {loading&&<BusyIndicator color={theme.brand}/>}
     {notice&&<Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{color:theme.ink}}>{notice}</Text>}
     {entry===undefined&&<>
       <OwnerButton title={t.new} theme={theme} disabled={offlineBlocked} press={()=>edit(null)}/>

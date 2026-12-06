@@ -1,8 +1,10 @@
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { useCallback,useEffect,useRef,useState } from 'react';
-import { ActivityIndicator,AppState,Pressable,ScrollView,StyleSheet,View } from 'react-native';
+import { AppState,Pressable,ScrollView,StyleSheet,View } from 'react-native';
 import { Text,TextInput } from './native-typography';
+import { BusyIndicator } from './busy-indicator';
+import { emptyFeedback } from './feedback';
 import { FontNotices } from './font-notices';
 import { apiOrigin,createClient,Failure } from './api';
 import type { Catalog,Client,Detail,Identity,Role,Ticket,TicketSummary,Unit } from './api';
@@ -32,15 +34,15 @@ export type { Language } from './device-preferences';
 const labels={
   lo:{username:'ຊື່ຜູ້ໃຊ້',password:'ລະຫັດຜ່ານ',signin:'ເຂົ້າລະບົບ',signout:'ອອກລະບົບ',retry:'ລອງອີກຄັ້ງ',
     bad:'ຊື່ຜູ້ໃຊ້ ຫຼືລະຫັດບໍ່ຖືກ',network:'ຕໍ່ເຊື່ອມບໍ່ໄດ້',denied:'ບັນຊີບໍ່ມີສິດ',unavailable:'ໃຊ້ງານບໍ່ໄດ້ຕອນນີ້',wait:'ລອງໃໝ່ໃນອີກບຶດໜຶ່ງ',expired:'ກະລຸນາເຂົ້າລະບົບໃໝ່',
-    location:'ສາຂາ',tickets:'ບິນເປີດ',catalog:'ເມນູ',production:'ຄິວອາຫານ',empty:'ບໍ່ມີລາຍການ',back:'ກັບຄືນ',status:'ສະຖານະ',refresh:'ໂຫຼດໃໝ່',
+    location:'ສາຂາ',tickets:'ບິນເປີດ',catalog:'ເມນູ',production:'ຄິວອາຫານ',back:'ກັບຄືນ',status:'ສະຖານະ',refresh:'ໂຫຼດໃໝ່',
     OWNER:'ເຈົ້າຂອງ',STAFF:'ພະນັກງານ',PRODUCTION:'ຈຸດຜະລິດ',more:'ສະແດງຕື່ມ',offlineLogout:'ອອກຈາກເຄື່ອງນີ້ແລ້ວ; ຍັງບໍ່ໄດ້ຢືນຢັນການປິດ session ຢູ່ server.'},
   th:{username:'ชื่อผู้ใช้',password:'รหัสผ่าน',signin:'เข้าสู่ระบบ',signout:'ออกจากระบบ',retry:'ลองอีกครั้ง',
     bad:'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง',network:'เชื่อมต่อไม่ได้',denied:'บัญชีไม่มีสิทธิ์',unavailable:'ยังใช้งานไม่ได้',wait:'รอสักครู่แล้วลองอีกครั้ง',expired:'กรุณาเข้าสู่ระบบใหม่',
-    location:'สาขา',tickets:'บิลเปิด',catalog:'เมนู',production:'คิวอาหาร',empty:'ไม่มีรายการ',back:'ย้อนกลับ',status:'สถานะ',refresh:'โหลดใหม่',
+    location:'สาขา',tickets:'บิลเปิด',catalog:'เมนู',production:'คิวอาหาร',back:'ย้อนกลับ',status:'สถานะ',refresh:'โหลดใหม่',
     OWNER:'เจ้าของ',STAFF:'พนักงาน',PRODUCTION:'จุดผลิต',more:'แสดงเพิ่ม',offlineLogout:'ออกจากเครื่องนี้แล้ว แต่ยังไม่ได้ยืนยันการปิดเซสชันที่เซิร์ฟเวอร์'},
   en:{username:'Username',password:'Password',signin:'Sign in',signout:'Sign out',retry:'Try again',
     bad:'Incorrect username or password',network:'Unable to connect',denied:'This account does not have access',unavailable:'Temporarily unavailable',wait:'Wait a moment and try again',expired:'Please sign in again',
-    location:'Location',tickets:'Open tickets',catalog:'Catalog',production:'Production queue',empty:'No items',back:'Back',status:'Status',refresh:'Refresh',
+    location:'Location',tickets:'Open tickets',catalog:'Catalog',production:'Production queue',back:'Back',status:'Status',refresh:'Refresh',
     OWNER:'Owner',STAFF:'Staff',PRODUCTION:'Production',more:'Show more',offlineLogout:'Signed out on this device. Server sign-out was not confirmed.'},
 };
 const operations={
@@ -231,7 +233,7 @@ export function SessionScreen({locale,setLocale,dark,theme,setTheme}:{
       </View>
       <View style={s.row}>{(['system','light','dark'] as const).map(value=>
         <Action key={value} title={themeLabels[locale][value]} style={style} selected={theme===value} press={()=>setTheme(value)}/>)}</View>
-      {restoring==='loading' && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
+      {restoring==='loading' && <BusyIndicator accessibilityLabel={t.wait} color={style.brand}/>}
       {restoring==='failed' && <Action title={t.retry} press={()=>{setError(undefined);restoreState('loading');tryAgain(attempt+1);}} style={style}/>}
       {restoring==='done' && !me &&
         <View style={[s.panel,{backgroundColor:style.panel}]}>
@@ -606,14 +608,15 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpe
   }
   const noticeRows=page?.notifications??[];
   const shown=detail&&!noticeRows.some(x=>x.id===detail.id)?[detail,...noticeRows]:noticeRows;
+  const empty=emptyFeedback(locale,'inbox',{count:shown.length,pending,failed:error!==undefined});
   return <View style={[s.panel,{backgroundColor:style.panel}]}>
     <Text accessibilityRole="header" style={[s.subheading,{color:style.ink}]}>{n.title}</Text>
     <Action title={t.refresh} style={style} disabled={pending||Boolean(marking)} press={()=>{setChosen(undefined);setBefore(undefined);refresh(x=>x+1);}}/>
     {error!==undefined && <Text accessibilityRole="alert" style={{color:style.ink}}>{explain(error,t)}</Text>}
-    {pending && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
+    {pending && <BusyIndicator accessibilityLabel={t.wait} color={style.brand}/>}
     {!pending && page && <>
       <Text accessibilityLiveRegion="polite" style={{color:style.ink}}>{n.unread}: {page.unreadCount}</Text>
-      {shown.length===0 && <Text style={{color:style.ink}}>{t.empty}</Text>}
+      {empty && <Text style={{color:style.ink}}>{empty}</Text>}
       {shown.map(item=><View key={item.id} style={s.section}>
         <Text style={[s.copy,{color:style.ink}]}>{item.type==='production.ready'?o.ready:item.type==='ticket.bill_requested'?o.request:item.type==='production.rerouted'?rerouteNotice(locale):item.type==='routing.unavailable'?n.routing:n.order} · {item.readAt?n.read:n.unread}</Text>
         <Text style={{color:style.ink}}>{new Date(item.occurredAt).toLocaleString(locale)}</Text>
@@ -628,7 +631,7 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired,openTicket,canOpe
               {ticket.ticketId&&<Action title={n.ticket} style={style} disabled={!canOpenTicket}
                 press={()=>{if(ticket.ticketId)openTicket(ticket.ticketId);}}/>}
             </View>)}
-          </View>:<ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>)}
+          </View>:<BusyIndicator accessibilityLabel={t.wait} color={style.brand}/>)}
         {!item.readAt && <Action title={n.mark} style={style} disabled={Boolean(marking)} press={()=>void mark(item.id)}/>}
       </View>)}
       {page.nextCursor!==null && <Action title={t.more} style={style} disabled={Boolean(marking)} press={()=>setBefore(page.nextCursor??undefined)}/>}
@@ -731,6 +734,10 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
     setPending(true);setError(undefined);refresh(n=>n+1);
   },[pane,filter,pending,selection.length,rerouting,remoteRevision]);
   const bulkAction=selection[0]?.status==='PENDING'?'START':'READY';
+  const empty=state&&state.kind!=='detail'?emptyFeedback(locale,state.kind,{
+    count:state.kind==='availability'?state.value.products.length:state.rows.length,pending,failed:error!==undefined,
+    filtered:Boolean(search||cursor!==null||(state.kind==='tickets'&&ticketView!=='ALL')||(state.kind==='production'&&filter)),
+  }):undefined;
   return <View style={[s.panel,{backgroundColor:style.panel}]}>
     <View style={s.row}>
       {ticket && <Action title={t.back} press={()=>change(()=>{setTicket(undefined);onDismissTicket();})} style={style}/>}
@@ -758,9 +765,9 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
     {selection.length>1 && <Action title={`${bulkAction==='START'?o.start:o.ready} ×${selection.length}`} style={style} disabled={!canMutate}
       press={()=>void submit('/production/units/bulk',{action:bulkAction,units:selection.map(u=>({id:u.id,expectedVersion:u.version}))})}/>}
     {savedAt!==undefined && <Text style={[s.copy,{color:style.ink}]}>{localLabels[locale].stale} · {new Date(savedAt).toLocaleString(formats[locale])}</Text>}
-    {pending && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
+    {pending && <BusyIndicator accessibilityLabel={t.wait} color={style.brand}/>}
     {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
-    {state && state.kind!=='detail' && state.kind!=='availability' && !state.rows.length && <Text style={[s.copy,{color:style.ink}]}>{t.empty}</Text>}
+    {empty && <Text style={[s.copy,{color:style.ink}]}>{empty}</Text>}
     {state?.kind==='tickets' && state.rows.map(x=><Action key={x.id} title={`#${x.ticketNo} · ${x.position} · ${statusName(x.status,locale)}${x.readyCount?` · ${card.ready} ${x.readyCount}`:''}\n${o.total}: ${amount(x.itemSubtotalLak,locale)} · ${new Date(x.createdAt).toLocaleTimeString(formats[locale],{hour:'2-digit',minute:'2-digit'})}`}
       press={()=>change(()=>{setMerge(false);setVoiding(undefined);setReason('');setTicket(x.id);})} style={style}/>)}
     {state?.kind==='catalog' && state.rows.map(x=><Text key={x.id} style={[s.copy,{color:style.ink}]}>{x.name} · {amount(x.priceLak,locale)}</Text>)}
@@ -809,7 +816,6 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
     {state && state.kind!=='detail' && state.kind!=='availability' && state.next!==null &&
       <Action title={t.more} press={()=>change(()=>setCursor(state.next))} style={style}/>}
     {state?.kind==='availability' && <View style={s.section}>
-      {!state.value.products.length && <Text style={[s.copy,{color:style.ink}]}>{t.empty}</Text>}
       {state.value.products.map(x=><Action key={x.id} title={`${x.name}${x.available===1?'':` · ${o.sold}`}`} style={style}
         selected={product?.id===x.id} disabled={!canMutate} press={()=>{setProduct(x);setReason('');}}/>)}
       {product && <View style={s.row}>
@@ -867,9 +873,11 @@ function MergePicker({api,loc,source,locale,style,canMutate,submit}:{
   const [cursor,setCursor]=useState<number|null>(null);
   const [target,select]=useState<Ticket>();
   const [loading,setLoading]=useState(false);
+  const [searched,markSearched]=useState(false);
   const [error,setError]=useState<unknown>();
+  const empty=searched&&cursor===null?emptyFeedback(locale,'merge',{count:rows.length,pending:loading,failed:error!==undefined}):undefined;
   async function load(append=false){
-    setLoading(true);setError(undefined);select(undefined);
+    setLoading(true);markSearched(true);setError(undefined);select(undefined);
     const value=append?search:query.trim();
     if(!append){setSearch(value);setRows([]);setCursor(null);}
     try{
@@ -889,8 +897,9 @@ function MergePicker({api,loc,source,locale,style,canMutate,submit}:{
         placeholder={e.search} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
       <Action title={e.search} style={style} press={()=>void load()} disabled={loading||!canMutate}/>
     </View>
-    {loading && <ActivityIndicator accessibilityLabel={t.wait} color={style.brand}/>}
+    {loading && <BusyIndicator accessibilityLabel={t.wait} color={style.brand}/>}
     {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
+    {empty&&<Text style={[s.copy,{color:style.ink}]}>{empty}</Text>}
     {rows.map(x=><Action key={x.id} title={`#${x.ticketNo} · ${x.position}`} style={style}
       selected={target?.id===x.id} press={()=>select(x)} disabled={!canMutate||loading}/>)}
     {cursor!==null && <Action title={t.more} press={()=>void load(true)} style={style} disabled={loading||!canMutate}/>}
@@ -972,12 +981,15 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,enqueue,open,use
     persist(item?lines.flatMap(x=>x===item?(quantity>0?[{...x,quantity}]:[]):[x]):[...lines,{product,quantity,note:''}]);
   }
   const products=review||showDraft?selected.map(x=>x.product):catalog?.products??[];
+  const empty=loaded&&!review&&catalog?emptyFeedback(locale,showDraft?'draft':'catalog',{
+    count:products.length,pending:loading,failed:error!==undefined,filtered:!showDraft&&Boolean(search),
+  }):undefined;
   const editable=enabled&&loaded&&!loading&&!submitting;
   const allowed=editable&&!saving&&!saveFailed&&qty>0
     &&selected.every(x=>fresh.get(x.product.id)?.available===1)&&Number.isSafeInteger(subtotal);
   return <View style={s.section}>
     <Action title={catalog?t.refresh:o.addOrder} style={style} press={()=>void load()} disabled={!editable}/>
-    {loading && <ActivityIndicator color={style.brand} accessibilityLabel={t.wait}/>}
+    {loading && <BusyIndicator color={style.brand} accessibilityLabel={t.wait}/>}
     {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
     {submitted===false && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{outboxLabels[locale].reject}</Text>}
     {savedAt!==undefined && <Text style={[s.copy,{color:style.ink}]}>{l.stale} · {new Date(savedAt).toLocaleString(formats[locale])}</Text>}
@@ -992,6 +1004,7 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,enqueue,open,use
         placeholder={e.search} placeholderTextColor={style.muted} style={[s.field,{color:style.ink,borderColor:style.brand,flex:1}]}/>
       <Action title={e.search} style={style} press={()=>void load()} disabled={!editable}/>
     </View>}
+    {empty&&<Text style={[s.copy,{color:style.ink}]}>{empty}</Text>}
     {products.map(p=>{
       const row=draft.find(x=>x.product.id===p.id);
       return <View key={p.id} style={s.section}>

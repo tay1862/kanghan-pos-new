@@ -5,6 +5,7 @@ import { useEffect,useRef,useState } from 'react';
 import { Pressable,ScrollView,StyleSheet,useColorScheme,View } from 'react-native';
 import { NativeTypography,Text } from './native-typography';
 import { FontNotices } from './font-notices';
+import { FeedbackSettings } from './busy-indicator';
 import { SafeAreaProvider,SafeAreaView,initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { liveEnabled, SessionScreen } from './session';
@@ -46,7 +47,7 @@ function Preview() {
   const panel = dark ? '#202020' : '#fff';
   const background = dark ? '#111' : '#f2f2f2';
   const t = strings[locale];
-  if(liveEnabled) return <SafeAreaView style={{flex:1,backgroundColor:dark?'#171717':'#FFFFFF'}}><SessionScreen locale={locale} setLocale={selectLocale} dark={dark} theme={prefs.theme} setTheme={(theme:ThemeMode)=>choose({theme})}/></SafeAreaView>;
+  if(liveEnabled) return <FeedbackSettings locale={locale}><SafeAreaView style={{flex:1,backgroundColor:dark?'#171717':'#FFFFFF'}}><SessionScreen locale={locale} setLocale={selectLocale} dark={dark} theme={prefs.theme} setTheme={(theme:ThemeMode)=>choose({theme})}/></SafeAreaView></FeedbackSettings>;
   const tab = role === 'OWNER' ? t.owner : role === 'STAFF' ? t.staff : t.kitchen;
   return (
     <SafeAreaView style={{flex:1,backgroundColor:background}}><ScrollView contentInsetAdjustmentBehavior="never" style={{backgroundColor:background}} contentContainerStyle={styles.page}>
