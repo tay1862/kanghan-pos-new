@@ -9,7 +9,8 @@
     "check:load": "bash tests/run-load.sh",
     "check:restore": "bash tests/run-load.sh --restore",
     "export:openapi": "bun tests/export-contract.ts",
-    "check:staging": "bun tests/check-staging.ts"
+    "check:staging": "bun tests/check-staging.ts",
+    "smoke:staging": "bun tests/smoke-staging.ts"
   },
   "dependencies": {
     "@kanghan/contracts": "workspace:*",

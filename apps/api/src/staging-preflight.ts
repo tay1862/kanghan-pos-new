@@ -23,10 +23,11 @@ const staging=z.object({
 const approved=z.object({origin:z.string(),databaseId:dbId,excludedIds:z.array(dbId)}).strict();
 type Issue='STAGING_CONFIG_INVALID'|'APPROVAL_INVENTORY_INVALID'|'STAGING_ORIGIN_MISMATCH'|'STAGING_DB_MISMATCH'|'STAGING_DB_NOT_ISOLATED';
 
-function workersOrigin(raw:string,worker:string){
+export function isStagingWorkerOrigin(raw:string,worker?:string){
   try{
     const url=new URL(raw),labels=url.hostname.split('.');
-    return url.origin===raw&&url.protocol==='https:'&&!url.port&&labels.length===4&&labels[0]===worker&&
+    return url.origin===raw&&url.protocol==='https:'&&!url.port&&labels.length===4&&name.safeParse(labels[0]).success&&
+      (worker===undefined||labels[0]===worker)&&
       /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(labels[1])&&labels[2]==='workers'&&labels[3]==='dev';
   }catch{return false;}
 }
@@ -39,7 +40,7 @@ export function verifyStaging(input:unknown,inventory:unknown):Issue[]{
   if(!expected.success)return ['APPROVAL_INVENTORY_INVALID'];
   const issues:Issue[]=[];
   const worker=config.data, approval=expected.data,id=worker.d1_databases[0].database_id;
-  if(!workersOrigin(approval.origin,worker.name)||worker.vars.BETTER_AUTH_URL!==approval.origin)issues.push('STAGING_ORIGIN_MISMATCH');
+  if(!isStagingWorkerOrigin(approval.origin,worker.name)||worker.vars.BETTER_AUTH_URL!==approval.origin)issues.push('STAGING_ORIGIN_MISMATCH');
   if(id!==approval.databaseId)issues.push('STAGING_DB_MISMATCH');
   if(approval.excludedIds.includes(id))issues.push('STAGING_DB_NOT_ISOLATED');
   return issues;
