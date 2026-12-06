@@ -1,6 +1,6 @@
 type Role = 'OWNER'|'STAFF'|'PRODUCTION';
-type Capability = 'VIEW_TICKET'|'ADD_ORDER'|'READ_PRODUCTION'|'UPDATE_PRODUCTION'|'TAKE_PAYMENT'|'REFUND'|'SPLIT_BILL'|'READ_REPORT';
-type Membership = Readonly<{
+type Capability = 'VIEW_TICKET'|'ADD_ORDER'|'READ_PRODUCTION'|'UPDATE_PRODUCTION'|'TAKE_PAYMENT'|'MANAGE_CHECKOUT'|'REFUND'|'SPLIT_BILL'|'READ_REPORT';
+export type Membership = Readonly<{
   locationId: string;
   active: boolean;
   roles: readonly Role[];
@@ -8,7 +8,7 @@ type Membership = Readonly<{
 }>;
 
 const permissions: Readonly<Record<Role, ReadonlySet<Capability>>> = {
-  OWNER: new Set(['VIEW_TICKET','ADD_ORDER','READ_PRODUCTION','UPDATE_PRODUCTION','TAKE_PAYMENT','REFUND','SPLIT_BILL','READ_REPORT']),
+  OWNER: new Set(['VIEW_TICKET','ADD_ORDER','READ_PRODUCTION','UPDATE_PRODUCTION','TAKE_PAYMENT','MANAGE_CHECKOUT','REFUND','SPLIT_BILL','READ_REPORT']),
   STAFF: new Set(['VIEW_TICKET','ADD_ORDER']),
   PRODUCTION: new Set(['READ_PRODUCTION','UPDATE_PRODUCTION']),
 };
