@@ -1,0 +1,1 @@
+{"expo":{"name":"Kanghan POS T01","slug":"kanghan-pos-t01","platforms":["ios","android"],"scheme":"kanghan-pos-t01","ios":{"bundleIdentifier":"org.kanghan.pos.t01"},"android":{"package":"org.kanghan.pos.t01"},"plugins":["expo-dev-client"]}}

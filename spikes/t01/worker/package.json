@@ -1,0 +1,1 @@
+{"name":"kanghan-pos-t01-worker","version":"0.0.0","private":true,"type":"module","scripts":{"dev":"wrangler dev --local","test":"bun test"},"dependencies":{"better-auth":"1.7.29","drizzle-orm":"0.45.4","hono":"4.13.23"},"devDependencies":{"wrangler":"4.171.0"}}

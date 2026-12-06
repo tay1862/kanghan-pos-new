@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+.wrangler/
+dist/
+ios/
+android/
+*.local
+.env
+.env.*
+!.env.example
+.dev.vars
+*.log
