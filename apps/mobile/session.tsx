@@ -348,7 +348,7 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     {pane!=='ownerCatalog'&&!draftTicket && (pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} owner={owner} loc={loc} pane={pane} station={station}
       locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge} open={queue} userId={userId}
       orderEnabled={orderEnabled} pendingOrders={orders.pending} enqueueOrder={orders.enqueue} acknowledged={acknowledged}
-      pendingUnits={orders.units} enqueueUnit={orders.enqueueUnit} unitRevision={unitRevision}/>}
+      pendingUnits={orders.units} enqueueUnit={orders.enqueueUnit} unitRevision={unitRevision} remoteRevision={updates.revision}/>}
     </View>
   </View>;
 }
@@ -425,11 +425,11 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
     </>}
   </View>;
 }
-function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId,orderEnabled,pendingOrders,enqueueOrder,acknowledged,pendingUnits,enqueueUnit,unitRevision,owner}:{
+function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId,orderEnabled,pendingOrders,enqueueOrder,acknowledged,pendingUnits,enqueueUnit,unitRevision,remoteRevision,owner}:{
   api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void;
   canMutate:boolean;position:string;onRefresh:()=>void;submit:Submit;open:Local;userId:string;
   orderEnabled:boolean;pendingOrders:PendingOrder[];enqueueOrder:Enqueue;acknowledged?:{versions:Record<string,number>};
-  pendingUnits:PendingUnit[];enqueueUnit:EnqueueUnit;unitRevision:number;owner:boolean;
+  pendingUnits:PendingUnit[];enqueueUnit:EnqueueUnit;unitRevision:number;remoteRevision:number;owner:boolean;
 }){
   const t=labels[locale],o=operations[locale],e=extra[locale];
   const [ticket,setTicket]=useState<string>();
@@ -489,6 +489,13 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
   useEffect(()=>{
     if(pane==='production'&&unitRevision){setPending(true);setError(undefined);selectUnit([]);refresh(n=>n+1);}
   },[pane,unitRevision]);
+  const appliedRemote=useRef(0);
+  useEffect(()=>{
+    if(pane!=='production'||filter==='AVAILABILITY'||pending||selection.length||rerouting||
+      appliedRemote.current===remoteRevision)return;
+    appliedRemote.current=remoteRevision;
+    setPending(true);setError(undefined);refresh(n=>n+1);
+  },[pane,filter,pending,selection.length,rerouting,remoteRevision]);
   const bulkAction=selection[0]?.status==='PENDING'?'START':'READY';
   return <View style={[s.panel,{backgroundColor:style.panel}]}>
     <View style={s.row}>

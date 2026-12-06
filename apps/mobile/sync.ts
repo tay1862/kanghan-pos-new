@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { Failure } from './api';
 import type { Client } from './api';
 import type { nativeQueue } from './native-queue';
+import { createRealtime } from './realtime';
 
 type Frame={events:{eventId:string;sequence:number}[];nextCursor:number;watermark:number;hasMore:boolean;resyncRequired:boolean};
 
@@ -22,6 +23,7 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
       setRevision(n=>n+1);
     }
     let running=false;
+    let requested=false;
     let current=true;
     let authorized=true;
     let foreground=AppState.currentState==='active';
@@ -30,7 +32,9 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
 
     function cancelTimer(){if(timer!==undefined){clearTimeout(timer);timer=undefined;}}
     async function poll(){
-      if(!current||!authorized||!foreground||running)return;
+      if(!current||!authorized||!foreground)return;
+      if(running){requested=true;return;}
+      requested=false;
       running=true;
       cancelTimer();
       let nextDelay=12000;
@@ -60,6 +64,7 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
         if(!current)return;
         if(err instanceof Failure && ['UNAUTHENTICATED','FORBIDDEN','SCOPE_CHANGED'].includes(err.code)){
           authorized=false;
+          realtime.dispose();
           if(err.code==='UNAUTHENTICATED')onExpired();
         }else{
           delay=Math.min(delay*2,60000);
@@ -67,16 +72,19 @@ export function useLocationUpdates(api:Client,queue:ReturnType<typeof nativeQueu
         }
       }finally{
         running=false;
-        if(current&&authorized&&foreground)timer=setTimeout(()=>void poll(),nextDelay);
+        if(current&&authorized&&foreground)timer=setTimeout(()=>void poll(),requested?0:nextDelay);
       }
     }
 
+    const realtime=createRealtime(api,loc,userId,()=>void poll());
     const subscription=AppState.addEventListener('change',state=>{
       foreground=state==='active';
+      realtime.foreground(foreground);
       if(foreground)void poll();else cancelTimer();
     });
+    realtime.foreground(foreground);
     void poll();
-    return ()=>{current=false;cancelTimer();subscription.remove();};
+    return ()=>{current=false;realtime.dispose();cancelTimer();subscription.remove();};
   },[api,queue,userId,loc,onExpired]);
   return {updated,revision,acknowledge:()=>setUpdated(false)};
 }

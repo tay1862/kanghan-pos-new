@@ -14,6 +14,8 @@ import { registerMergeRoute } from './merge';
 import { registerSyncRoutes } from './sync';
 import { registerBusinessSettings } from './business-settings';
 import { registerStaffRoutes, usernameField } from './staff';
+import { registerRealtimeGrant,registerRealtimeUpgrade,wakeRealtime } from './realtime';
+export { LocationRealtime } from './realtime';
 
 const app = new Hono<Env>();
 const pos = z.string().trim().min(1).refine(s=>[...s].length<=80 && ! /\p{Cc}/u.test(s));
@@ -81,6 +83,7 @@ function authHandler(c:C){
 app.post('/api/v1/auth/sign-out',authHandler);
 app.all('/api/v1/auth/*',c=>err(c,new ApiError('NOT_FOUND',404)));
 
+registerRealtimeUpgrade(app);
 app.use('/api/v1/*',async(c,next)=>{
   const auth=authFor(c.env);
   if(!auth || !c.env.DB) throw new ApiError('DEPENDENCY_UNAVAILABLE',503);
@@ -97,7 +100,13 @@ app.use('/api/v1/*',async(c,next)=>{
     c.set('location',id); c.set('timezone',rows.results[0].timezone); c.set('roles',rows.results.map(r=>r.role));
   }
   await next();
+  const loc=c.get('location'),ns=c.env.REALTIME;
+  if(ns&&loc&&c.req.method!=='GET'&&c.res.ok&&!c.req.path.startsWith('/api/v1/realtime/')){
+    // A wake is an acceleration only. A durable alarm catches commits missed by this call.
+    try{c.executionCtx.waitUntil(wakeRealtime(ns,loc).catch(()=>{}));}catch{/* no runtime lifecycle hook; DO alarm remains authoritative for delivery */}
+  }
 });
+registerRealtimeGrant(app);
 app.get('/api/v1/me',async c=>{
   const actor=c.get('actor');
   const db=c.get('db');

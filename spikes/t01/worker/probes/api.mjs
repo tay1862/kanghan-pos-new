@@ -8,7 +8,7 @@ const {createClient,command,runCommand,openQueue,openOutbox,drainOne,openStaffRe
 const mf=new Miniflare(await convertV4MiniflareOptions({
   modules:true,script:await readFile(new URL('dist/local/local-test-worker.js',app),'utf8'),
   compatibilityDate:'2026-12-06',compatibilityFlags:['nodejs_compat'],
-  d1Databases:{DB:'kanghan-synthetic-api'},bindings:{BETTER_AUTH_SECRET:randomUUID()+randomUUID(),BETTER_AUTH_URL:'http://localhost'},
+  d1Databases:{DB:'kanghan-synthetic-api'},durableObjects:{REALTIME:{className:'LocationRealtime',useSQLite:true}},bindings:{BETTER_AUTH_SECRET:randomUUID()+randomUUID(),BETTER_AUTH_URL:'http://localhost'},
 }));
 try {
   const db=await mf.getD1Database('DB');
@@ -979,6 +979,93 @@ try {
   assert.ok(statuses[0]===200&&[403,409].includes(statuses[1]),statuses.join(','));
   assert.equal((await db.prepare('SELECT COUNT(*) n FROM production_events WHERE unit_id=?').bind(raceUnit).first()).n,1);
   console.log('PASS: pending-only reroute, guard against Start race, configured active location route, atomic rollback, both stations notified, no new charge or changed original destination');
+  // Socket transport tests are loopback Miniflare only; browser/native WSS and background push are separate acceptance.
+  const mint=(cookie,loc='restaurant')=>post('/realtime/grant',cookie,{},randomUUID(),{loc});
+  const upgrade=(grant,extra={})=>mf.dispatchFetch('http://localhost/api/v1/realtime'+(extra.search??''),{headers:{
+    Upgrade:'websocket','Sec-WebSocket-Protocol':grant?'kanghan.realtime.v1, grant.'+grant:'kanghan.realtime.v1',
+    ...(extra.origin?{Origin:extra.origin}:{}),...(extra.loc?{'X-Location-Id':extra.loc}:{}),
+  }});
+  await check(await mint(undefined),401,'UNAUTHENTICATED');
+  await check(await mint(staff,'other'),403,'FORBIDDEN');
+  await check(await upgrade(undefined),401,'UNAUTHENTICATED');
+  const expiredGrant=await check(await mint(staff),201);
+  assert.equal(expiredGrant.protocol,'kanghan.realtime.v1');
+  assert.match(expiredGrant.grant,/^[a-f0-9]{64}$/);
+  assert.ok(!(JSON.stringify(await db.prepare('SELECT * FROM realtime_grants').all())).includes(expiredGrant.grant));
+  await db.prepare('UPDATE realtime_grants SET expires_at=0 WHERE actor_id=?').bind(identities[1].id).run();
+  await check(await upgrade(expiredGrant.grant),401,'UNAUTHENTICATED');
+  const staffGrant=await check(await mint(staff),201);
+  const otherLive=await login(identities[3]);
+  const otherGrant=await check(await mint(otherLive,'other'),201);
+  await check(await upgrade(staffGrant.grant,{origin:'https://other.example.test'}),403,'FORBIDDEN');
+  await check(await upgrade(staffGrant.grant,{search:'?grant=not-supported'}),400,'INVALID_INPUT');
+  const socketA=await upgrade(staffGrant.grant,{loc:'other'});
+  assert.equal(socketA.status,101,await (socketA.status===101?Promise.resolve(''):socketA.text()));
+  assert.equal(socketA.headers.get('Sec-WebSocket-Protocol'),'kanghan.realtime.v1');
+  await check(await upgrade(staffGrant.grant),401,'UNAUTHENTICATED');
+  const socketB=await upgrade(otherGrant.grant,{loc:'restaurant'});
+  assert.equal(socketB.status,101);
+  function watch(socket){
+    const messages=[];
+    let closed;
+    socket.addEventListener('message',e=>messages.push(JSON.parse(e.data)));
+    socket.addEventListener('close',e=>{closed=e.code;});
+    socket.accept();
+    return {socket,messages,closed:()=>closed};
+  }
+  const A=watch(socketA.webSocket),B=watch(socketB.webSocket);
+  let rejoined;
+  async function until(checkIt,label){
+    const deadline=Date.now()+15000;
+    while(!checkIt()){
+      if(Date.now()>deadline)assert.fail(label);
+      await new Promise(resolve=>setTimeout(resolve,60));
+    }
+  }
+  try{
+    await until(()=>A.messages.length===1&&B.messages.length===1,'both sockets should request initial replay');
+    assert.deepEqual(A.messages,[{type:'refresh'}]);
+    const eventsAtConnect=await check(await send('/api/v1/sync/snapshot',{cookie:staff}),200);
+    const viaApi=await check(await post('/tickets',staff,{clientTicketId:randomUUID(),position:'QA live hint'}),201);
+    await until(()=>A.messages.length>=2,'normal API mutation should trigger invalidation');
+    assert.deepEqual(A.messages[1],{type:'refresh'});
+    assert.equal(B.messages.length,1);
+    const normalReplay=await check(await send('/api/v1/sync/events?after='+eventsAtConnect.watermark,{cookie:staff}),200);
+    assert.ok(normalReplay.events.some(x=>x.entityId===viaApi.id));
+    // Commit directly in the outbox without calling the Worker wake path, as if delivery failed after commit.
+    const missedEvent=randomUUID(),missedEntity=randomUUID();
+    await db.prepare(`INSERT INTO outbox_events(id,location_id,event_type,entity_id,entity_version,correlation_id,payload_json,created_at)
+      VALUES(?,'restaurant','production.ready',?,1,?,'{}',?)`).bind(missedEvent,missedEntity,randomUUID(),new Date().toISOString()).run();
+    await until(()=>A.messages.length===3,'durable alarm should catch the missed publish');
+    assert.equal(B.messages.length,1);
+    const recovered=await check(await send('/api/v1/sync/events?after='+normalReplay.watermark,{cookie:staff}),200);
+    assert.equal(recovered.events.filter(x=>x.eventId===missedEvent).length,1);
+    const afterRecovery=await check(await send('/api/v1/sync/events?after='+recovered.watermark,{cookie:staff}),200);
+    assert.equal(afterRecovery.events.length,0);
+    const missedInbox=await check(await send('/api/v1/notifications',{cookie:staff}),200);
+    assert.equal(missedInbox.notifications.filter(x=>x.id===missedEvent).length,1);
+    A.socket.close();
+    const beforeJoin=await check(await post('/tickets',staff,{clientTicketId:randomUUID(),position:'QA missed while disconnected'}),201);
+    const freshGrant=await check(await mint(staff),201);
+    const resumed=await upgrade(freshGrant.grant);
+    assert.equal(resumed.status,101);
+    rejoined=watch(resumed.webSocket);
+    await until(()=>rejoined.messages.length===1,'reconnect requests initial replay');
+    const gaps=await check(await send('/api/v1/sync/events?after='+recovered.watermark,{cookie:staff}),200);
+    assert.equal(gaps.events.filter(x=>x.entityId===beforeJoin.id).length,1);
+    assert.ok(!gaps.events.some(x=>x.eventId===missedEvent));
+    // Deactivate directly to prove the next scheduled validation closes without waiting for a new broadcast.
+    await db.prepare("UPDATE memberships SET active=0 WHERE user_id=? AND location_id='restaurant'").bind(identities[1].id).run();
+    await until(()=>rejoined.closed()!==undefined||rejoined.messages.some(m=>m.type==='revoked'),'revoked socket should disconnect');
+    assert.ok(rejoined.closed()===4003||rejoined.messages.at(-1)?.type==='revoked');
+    assert.equal(B.closed(),undefined);
+    assert.equal(rejoined.messages.filter(m=>m.type==='refresh').length,1);
+    await check(await mint(staff),403,'FORBIDDEN');
+    await check(await send('/api/v1/sync/events',{cookie:staff}),403,'FORBIDDEN');
+  }finally{
+    for(const watched of [A,B,rejoined])try{watched?.socket.close();}catch{/* already closed */}
+  }
+  console.log('PASS: single-use scoped socket grants, no foreign hints, revoked connection closed, alarm repairs skipped publish and replay/inbox dedup');
   await db.prepare("UPDATE memberships SET active=0 WHERE user_id=? AND location_id='restaurant'").bind(identities[1].id).run();
   await check(await send('/api/v1/tickets',{cookie:staff}),403,'FORBIDDEN');
   await check(await send('/api/v1/sync/events',{cookie:staff}),403,'FORBIDDEN');

@@ -4,7 +4,13 @@
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  "durable_objects": {"bindings":[{"name":"REALTIME","class_name":"LocationRealtime"}]},
+  "migrations": [{"tag":"realtime-v1","new_sqlite_classes":["LocationRealtime"]}],
   "env": {
-    "staging": {"name":"kanghan-api-staging-unbound","workers_dev":false}
+    "staging": {
+      "name":"kanghan-api-staging-unbound",
+      "workers_dev":false,
+      "durable_objects":{"bindings":[{"name":"REALTIME","class_name":"LocationRealtime"}]}
+    }
   }
 }

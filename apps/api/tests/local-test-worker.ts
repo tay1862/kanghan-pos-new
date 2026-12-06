@@ -3,11 +3,12 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { username } from 'better-auth/plugins';
 import { drizzle } from 'drizzle-orm/d1';
 import app from '../src/app';
+export { LocationRealtime } from '../src/realtime';
 import type { Bindings } from '../src/auth/config';
 import * as schema from '../src/auth/schema';
 
 export default {
-  async fetch(request:Request,env:Bindings) {
+  async fetch(request:Request,env:Bindings,execution:Parameters<typeof app.fetch>[2]) {
     if (env.BETTER_AUTH_URL==='http://localhost' && new URL(request.url).origin==='http://localhost' && new URL(request.url).pathname==='/test-fixtures' && request.method==='POST') {
       if (!env.DB || !env.BETTER_AUTH_SECRET) return new Response(null,{status:503});
       const auth=betterAuth({
@@ -33,6 +34,6 @@ export default {
       }
       return Response.json(credentials);
     }
-    return app.fetch(request,env);
+    return app.fetch(request,env,execution);
   },
 };

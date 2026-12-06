@@ -66,6 +66,7 @@ export function createClient(origin:string,store:Storage,fetcher=fetch){
   };
   return {
     read,
+    realtimeAddress:()=>`wss://${new URL(origin).host}/api/v1/realtime`,
     async restore(){
       const saved=await store.getItemAsync(slot);
       if(!signed(saved)) return null;

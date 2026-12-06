@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth/minimal';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { bearer, username } from 'better-auth/plugins';
 import { drizzle } from 'drizzle-orm/d1';
+import type { RealtimeNamespace } from '../realtime';
 import * as schema from './schema';
 
 export interface SqlStatement {
@@ -16,6 +17,7 @@ export interface Db {
 }
 export type Bindings = {
   DB?: Db;
+  REALTIME?: RealtimeNamespace;
   BETTER_AUTH_SECRET?: string;
   BETTER_AUTH_URL?: string;
 };
