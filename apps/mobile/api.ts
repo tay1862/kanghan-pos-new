@@ -1,0 +1,87 @@
+export type Role='OWNER'|'STAFF'|'PRODUCTION';
+export type Identity={
+  userId:string;
+  roles:{locationId:string;locationName:string;role:Role}[];
+  stations:{locationId:string;stationId:string;stationName:string}[];
+};
+export type Ticket={id:string;ticketNo:number;position:string;status:string;version:number};
+export type Detail=Ticket&{itemSubtotalLak:number;portions:{unitId:string;name:string;ordinal:number;status:string}[]};
+export type Catalog={catalogVersion:number;products:{id:string;name:string;priceLak:number}[]};
+export type Unit={id:string;position:string;name:string;status:string;version:number;note:string};
+export class Failure extends Error{
+  constructor(readonly code:string){super(code);}
+}
+export function apiOrigin(raw:string|undefined){
+  if(!raw) return undefined;
+  try{
+    const url=new URL(raw);
+    if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/') return undefined;
+    return url.origin;
+  }catch{return undefined;}
+}
+type Storage={
+  getItemAsync(key:string):Promise<string|null>;
+  setItemAsync(key:string,value:string):Promise<void>;
+  deleteItemAsync(key:string):Promise<void>;
+};
+type Payload={body?:object;loc?:string;key?:string};
+const signed=(session:string|null)=>session!==null && session.length<512 && /^[a-z0-9_%+-]+\.[a-z0-9_%+-]+$/i.test(session);
+export function createClient(origin:string,store:Storage,fetcher=fetch){
+  if(apiOrigin(origin)!==origin) throw new Failure('INVALID_ORIGIN');
+  const slot=`kanghan.session.${Array.from(origin,x=>x.charCodeAt(0).toString(16).padStart(2,'0')).join('')}`;
+  let token:string|null=null;
+  const send=async (path:string,method:string,args:Payload={},auth=true)=>{
+    if(!/^\/[a-z0-9/_-]+(?:\?[a-zA-Z0-9=&_-]+)?$/i.test(path)) throw new Failure('INVALID_PATH');
+    const {body,key,loc}=args;
+    try{
+      return await fetcher(`${origin}/api/v1${path}`,{method,credentials:'omit',redirect:'error',
+        headers:{Origin:origin,Accept:'application/json',...(auth&&token?{Authorization:`Bearer ${token}`}:{}),
+          ...(body?{'Content-Type':'application/json'}:{}),...(key?{'Idempotency-Key':key}:{}),...(loc?{'X-Location-Id':loc}:{})},
+        ...(body?{body:JSON.stringify(body)}:{}),});
+    }catch{throw new Failure('NETWORK');}
+  };
+  const clear=async()=>{token=null;await store.deleteItemAsync(slot);};
+  const read=async <T>(path:string,method='GET',args:Payload={}):Promise<T>=>{
+    if(!token) throw new Failure('UNAUTHENTICATED');
+    const res=await send(path,method,args);
+    const result=await res.json().catch(()=>null) as {data?:T;error?:{code?:string}}|null;
+    if(!res.ok){
+      if(res.status===401){await clear();throw new Failure('UNAUTHENTICATED');}
+      throw new Failure(result?.error?.code??'UNAVAILABLE');
+    }
+    if(result?.data===undefined) throw new Failure('UNAVAILABLE');
+    return result.data;
+  };
+  return {
+    read,
+    async restore(){
+      const saved=await store.getItemAsync(slot);
+      if(!signed(saved)) return null;
+      token=saved;
+      return read<Identity>('/me');
+    },
+    async login(username:string,password:string){
+      const res=await send('/auth/sign-in/username','POST',{body:{username,password}},false);
+      if(!res.ok) throw new Failure(res.status===429?'RATE_LIMIT':res.status>=500?'UNAVAILABLE':'BAD_LOGIN');
+      const session=res.headers.get('set-auth-token');
+      if(!session || !signed(session)) throw new Failure('UNAVAILABLE');
+      token=session;
+      try{
+        const me=await read<Identity>('/me');
+        if(!me.roles.length) throw new Failure('FORBIDDEN');
+        await store.setItemAsync(slot,session);
+        return me;
+      }catch(e){
+        try{if(token) await send('/auth/sign-out','POST');}catch{/* local clear takes priority */}
+        await clear();
+        throw e;
+      }
+    },
+    async logout(){
+      try{return !token || (await send('/auth/sign-out','POST')).ok;}
+      catch{return false;}
+      finally{await clear();}
+    },
+  };
+}
+export type Client=ReturnType<typeof createClient>;

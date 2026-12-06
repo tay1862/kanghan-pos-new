@@ -20,7 +20,7 @@ const getReceipt = (c:Command) => statement(c.db,
   'SELECT request_hash,result_json FROM command_receipts WHERE location_id=? AND actor_id=? AND command_id=?',...scope(c)).first<Receipt>();
 
 export type EventPlan = {
-  action:string; eventType:string; entity:string; version:number; body:Record<string,unknown>; before?:Record<string,unknown>; reason?:string;
+  action:string; eventType:string; entity:string; version:number; body:Record<string,unknown>; before?:Record<string,unknown>; reason?:string; payload?:Record<string,unknown>;
 };
 
 export function record(c:Command, hash:string, e:EventPlan, resultSql='?', resultArgs:SqlValue[]=[JSON.stringify(e.body)]) {
@@ -30,7 +30,7 @@ export function record(c:Command, hash:string, e:EventPlan, resultSql='?', resul
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       crypto.randomUUID(),c.location,c.actor,e.action,e.entity,c.requestId,c.key,c.time,e.before ? JSON.stringify(e.before) : null,JSON.stringify(e.body),e.reason??null),
     statement(c.db,`INSERT INTO outbox_events(id,location_id,event_type,entity_id,entity_version,correlation_id,payload_json,created_at)
-      VALUES(?,?,?,?,?,?,?,?)`,crypto.randomUUID(),c.location,e.eventType,e.entity,e.version,c.key,JSON.stringify(e.body),c.time),
+      VALUES(?,?,?,?,?,?,?,?)`,crypto.randomUUID(),c.location,e.eventType,e.entity,e.version,c.key,JSON.stringify(e.payload??e.body),c.time),
   ];
 }
 export async function execute(c:Command, roles:readonly ('OWNER'|'STAFF'|'PRODUCTION')[], input:unknown,

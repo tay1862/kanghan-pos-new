@@ -10,6 +10,7 @@ import type {C,Env} from './http';
 import { cash,command,err,input,json,requireRole,uuid,ver } from './http';
 import { registerOrderRoutes } from './orders';
 import { registerMergeRoute } from './merge';
+import { registerStaffRoutes, usernameField } from './staff';
 
 const app = new Hono<Env>();
 const pos = z.string().trim().min(1).refine(s=>[...s].length<=80 && ! /\p{Cc}/u.test(s));
@@ -41,7 +42,33 @@ app.use('/api/v1/*',async(c,next)=>{
   await next();
 });
 app.use('/api/v1/*',bodyLimit({maxSize:65536,onError:c=>c.json({error:{code:'BODY_TOO_LARGE'}},413)}));
-app.post("/api/v1/auth/sign-in/username",authHandler);
+app.post('/api/v1/auth/sign-in/username',async c=>{
+  const auth=authFor(c.env);
+  if(!auth || !c.env.DB) throw new ApiError('DEPENDENCY_UNAVAILABLE',503);
+  const origin=new URL(c.env.BETTER_AUTH_URL as string).origin;
+  if(c.req.header('origin')!==origin) throw new ApiError('FORBIDDEN',403);
+  const body=await input(c,z.object({username:usernameField,password:z.string().min(1).max(128),rememberMe:z.boolean().optional()}).strict());
+  const db=c.env.DB;
+  const managed=()=>statement(db,`SELECT s.version,m.active FROM managed_staff s JOIN user u ON u.id=s.user_id
+    JOIN memberships m USING(location_id,user_id) WHERE u.username=?`,body.username).first<{version:number;active:number}>();
+  const before=await managed();
+  const headers=new Headers(c.req.raw.headers);
+  headers.delete('Content-Length');
+  headers.set('Content-Type','application/json');
+  const reply=await auth.handler(new Request(c.req.url,{method:'POST',headers,body:JSON.stringify(body)}));
+  if(!reply.ok) return reply;
+  const after=await managed();
+  if((before || after) && (!before || !after?.active || before.version!==after.version)){
+    // No credential or newly minted session is returned if account state changed during sign-in.
+    const data=await reply.json() as {token?:unknown};
+    if(typeof data.token==='string') await db.batch([statement(db,'DELETE FROM session WHERE token=?',data.token)]);
+    throw new ApiError('UNAUTHENTICATED',401);
+  }
+  const publicHeaders=new Headers(reply.headers);
+  publicHeaders.delete('Content-Length');
+  publicHeaders.set('Cache-Control','no-store');
+  return Response.json({success:true},{headers:publicHeaders});
+});
 function authHandler(c:C){
   const auth=authFor(c.env);
   if(!auth) throw new ApiError('DEPENDENCY_UNAVAILABLE',503);
@@ -71,8 +98,8 @@ app.use('/api/v1/*',async(c,next)=>{
 app.get('/api/v1/me',async c=>{
   const actor=c.get('actor');
   const db=c.get('db');
-  const roles=await statement(db,'SELECT location_id AS locationId,role FROM active_roles WHERE user_id=? ORDER BY location_id,role',actor).all();
-  const stations=await statement(db,`SELECT a.location_id AS locationId,a.station_id AS stationId
+  const roles=await statement(db,'SELECT r.location_id AS locationId,l.name AS locationName,r.role FROM active_roles r JOIN business_locations l ON l.id=r.location_id WHERE r.user_id=? ORDER BY r.location_id,r.role',actor).all();
+  const stations=await statement(db,`SELECT a.location_id AS locationId,a.station_id AS stationId,s.name AS stationName
     FROM station_assignments a JOIN stations s ON s.id=a.station_id AND s.location_id=a.location_id
     WHERE a.user_id=? AND s.active=1 AND EXISTS(SELECT 1 FROM active_roles r
       WHERE r.user_id=a.user_id AND r.location_id=a.location_id AND r.role='PRODUCTION') ORDER BY a.location_id,a.station_id`,actor).all();
@@ -155,6 +182,7 @@ app.post('/api/v1/tickets',async c=>{
   });
   return json(c,result,201);
 });
+registerStaffRoutes(app);
 registerOrderRoutes(app);
 registerMergeRoute(app);
 app.post('/api/v1/tickets/:id/:action',async c=>{

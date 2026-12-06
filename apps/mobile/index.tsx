@@ -3,6 +3,8 @@ import { registerRootComponent } from 'expo';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 
+import { liveEnabled, SessionScreen } from './session';
+
 const strings = {
   lo: { preview:'ຕົວຢ່າງ UI · ບໍ່ມີການຂາຍຈິງ', role:'ເບິ່ງຕາມໜ້າທີ່', OWNER:'ເຈົ້າຂອງ', STAFF:'ພະນັກງານ', PRODUCTION:'ຈຸດຜະລິດ', home:'ໜ້າຫຼັກ', owner:'ຮັບເງິນ · ລາຍງານ', staff:'ບິນເປີດ · ອໍເດີ', kitchen:'ຄົວ · ບານ້ຳ · ຄາເຟ່' },
   th: { preview:'ตัวอย่าง UI · ไม่มีการขายจริง', role:'มุมมองตามหน้าที่', OWNER:'เจ้าของ', STAFF:'พนักงาน', PRODUCTION:'จุดผลิต', home:'หน้าหลัก', owner:'รับเงิน · รายงาน', staff:'บิลเปิด · ออเดอร์', kitchen:'ครัว · บาร์น้ำ · คาเฟ่' },
@@ -19,6 +21,7 @@ function Preview() {
   const panel = dark ? '#202020' : '#fff';
   const background = dark ? '#111' : '#f2f2f2';
   const t = strings[locale];
+  if(liveEnabled) return <SessionScreen locale={locale} setLocale={selectLocale}/>;
   const tab = role === 'OWNER' ? t.owner : role === 'STAFF' ? t.staff : t.kitchen;
   return (
     <ScrollView style={{backgroundColor:background}} contentContainerStyle={styles.page}>

@@ -22,8 +22,8 @@ try {
     assert.equal(statements.current,'');
     await db.batch(statements.done.map(x=>db.prepare(x)));
   }
-  const send=(path,{method='GET',cookie,key,body,loc='restaurant',origin='http://localhost'}={})=>mf.dispatchFetch('http://localhost'+path,{
-    method,headers:{origin,'X-Location-Id':loc,'CF-Connecting-IP':'192.0.2.1',...(cookie?{cookie}:{}),...(key?{'Idempotency-Key':key}:{}),
+  const send=(path,{method='GET',cookie,bearer,key,body,loc='restaurant',origin='http://localhost'}={})=>mf.dispatchFetch('http://localhost'+path,{
+    method,headers:{origin,'X-Location-Id':loc,'CF-Connecting-IP':'192.0.2.1',...(cookie?{cookie}:{}),...(bearer?{authorization:`Bearer ${bearer}`}:{}),...(key?{'Idempotency-Key':key}:{}),
       ...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})
   });
   const check=async(res,status,code)=>{
@@ -162,6 +162,83 @@ try {
   assert.equal(combined.portions.length,7);
   assert.equal((await db.prepare('SELECT original_ticket_id FROM order_batches WHERE id=?').bind(o1.batchId).first()).original_ticket_id,a.id);
   console.log('PASS: same-day unpaid merge, stale conflict and replay; amounts, production IDs and original origin preserved');
+  const newUsername='worker'+randomUUID().slice(0,8);
+  const newPassword=randomUUID()+randomUUID();
+  const nextPassword=randomUUID()+randomUUID();
+  const assignment={roles:['STAFF','PRODUCTION'],stationIds:['kitchen']};
+  const newStaff={username:' '+newUsername.toUpperCase()+' ',name:'ທົດລອງ QA',password:newPassword,assignments:assignment};
+  await check(await post('/staff',staff,newStaff),403,'FORBIDDEN');
+  await check(await post('/staff',owner,{...newStaff,password:'password12345'}),400,'INVALID_INPUT');
+  await check(await post('/staff',owner,{...newStaff,assignments:{roles:['OWNER'],stationIds:[]}}),400,'INVALID_INPUT');
+  await check(await post('/staff',owner,{...newStaff,assignments:{...assignment,stationIds:['missing']}}),409,'STAFF_CONFLICT');
+  await db.prepare("CREATE TRIGGER qa_abort_staff BEFORE INSERT ON outbox_events WHEN new.event_type='staff.provisioned' BEGIN SELECT RAISE(ABORT,'qa_injected'); END").run();
+  await check(await post('/staff',owner,newStaff),503,'DEPENDENCY_UNAVAILABLE');
+  await db.prepare('DROP TRIGGER qa_abort_staff').run();
+  assert.equal(await db.prepare('SELECT id FROM user WHERE username=?').bind(newUsername).first(),null);
+  const provisionKey=randomUUID();
+  const managed=await check(await post('/staff',owner,newStaff,provisionKey),201);
+  assert.deepEqual(await check(await post('/staff',owner,newStaff,provisionKey),201),managed);
+  assert.ok(!('password' in managed) && !('email' in managed));
+  assert.equal(managed.username,newUsername);
+  await check(await post('/staff',owner,newStaff),409,'STAFF_CONFLICT');
+  const savedAccount=await db.prepare("SELECT password FROM account WHERE user_id=? AND provider_id='credential'").bind(managed.id).first();
+  assert.ok(savedAccount.password.length>50 && savedAccount.password!==newPassword);
+  const mobileLogin=await post('/auth/sign-in/username',undefined,{username:' '+newUsername.toUpperCase()+' ',password:newPassword});
+  assert.equal(mobileLogin.status,200);
+  assert.deepEqual(await mobileLogin.json(),{success:true});
+  const bearer=mobileLogin.headers.get('set-auth-token');
+  assert.ok(bearer?.includes('.'));
+  const managedCookie=mobileLogin.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+  assert.equal((await check(await send('/api/v1/me',{bearer}),200)).userId,managed.id);
+  await check(await send('/api/v1/me',{bearer:bearer.split('.')[0]}),401,'UNAUTHENTICATED');
+  assert.ok((await check(await send('/api/v1/tickets/'+destination.id,{bearer}),200)).portions.length>0);
+  const staffList=await check(await send('/api/v1/staff',{cookie:owner}),200);
+  assert.deepEqual(staffList.staff,[managed]);
+  const me=await check(await send('/api/v1/me',{cookie:managedCookie}),200);
+  assert.deepEqual(me.roles.map(r=>r.role),managed.roles);
+  assert.equal(me.stations[0].stationId,'kitchen');
+  await check(await send('/api/v1/staff',{cookie:managedCookie}),403,'FORBIDDEN');
+  await check(await send('/api/v1/stations/bar/tasks',{cookie:managedCookie}),403,'FORBIDDEN');
+  const resetPath='/staff/'+managed.id+'/reset-password';
+  await check(await post(resetPath,owner,{expectedVersion:1,password:nextPassword},randomUUID(),{loc:'other'}),403,'FORBIDDEN');
+  await check(await post('/staff/'+identities[0].id+'/reset-password',owner,{expectedVersion:1,password:nextPassword}),404,'NOT_FOUND');
+  const resetKey=randomUUID();
+  const reset=await check(await post(resetPath,owner,{expectedVersion:1,password:nextPassword},resetKey),200);
+  assert.deepEqual(await check(await post(resetPath,owner,{expectedVersion:1,password:nextPassword},resetKey),200),reset);
+  assert.equal(reset.version,2);
+  await check(await send('/api/v1/me',{cookie:managedCookie}),401,'UNAUTHENTICATED');
+  await check(await send('/api/v1/me',{bearer}),401,'UNAUTHENTICATED');
+  const oldLogin=await post('/auth/sign-in/username',undefined,{username:newUsername,password:newPassword});
+  assert.equal(oldLogin.status,401);
+  const nextLogin=await post('/auth/sign-in/username',undefined,{username:newUsername,password:nextPassword});
+  assert.equal(nextLogin.status,200);
+  const nextBearer=nextLogin.headers.get('set-auth-token');
+  assert.ok(nextBearer);
+  await check(await post('/auth/sign-out',undefined,{},randomUUID(),{bearer:nextBearer}).then(async x=>{
+    assert.equal(x.status,200);
+    return send('/api/v1/me',{bearer:nextBearer});
+  }),401,'UNAUTHENTICATED');
+  const nextCookie=await login({username:newUsername,password:nextPassword});
+  const update={active:false,assignments:assignment};
+  const patchStaff=b=>send('/api/v1/staff/'+managed.id,{method:'PATCH',cookie:owner,body:b,key:randomUUID()});
+  await check(await patchStaff({...update,expectedVersion:1}),409,'STAFF_CONFLICT');
+  const inactive=await check(await patchStaff({...update,expectedVersion:2}),200);
+  assert.equal(inactive.active,false);
+  await check(await send('/api/v1/me',{cookie:nextCookie}),401,'UNAUTHENTICATED');
+  const blocked=await post('/auth/sign-in/username',undefined,{username:newUsername,password:nextPassword});
+  assert.equal(blocked.status,401);
+  assert.equal(blocked.headers.getSetCookie().length,0);
+  const enabled=await check(await patchStaff({expectedVersion:3,active:true,assignments:{roles:['STAFF'],stationIds:[]}}),200);
+  assert.equal(enabled.active,true);
+  const reenabled=await login({username:newUsername,password:nextPassword});
+  const changed=await check(await send('/api/v1/me',{cookie:reenabled}),200);
+  assert.deepEqual(changed.roles.map(x=>x.role),['STAFF']);
+  assert.deepEqual(changed.stations,[]);
+  const rows=await db.prepare("SELECT before_json,after_json FROM audit_logs WHERE entity_id=? ORDER BY created_at").bind(managed.id).all();
+  assert.equal(rows.results.length,4);
+  const output=JSON.stringify(rows);
+  assert.ok(!output.includes(newPassword) && !output.includes(nextPassword) && !output.includes(savedAccount.password));
+  console.log('PASS: Owner staff provisioning/rollback, normalized sign-in, station scoping, reset/revocation, stale version and safe audit');
   await db.prepare("UPDATE memberships SET active=0 WHERE user_id=? AND location_id='restaurant'").bind(identities[1].id).run();
   await check(await send('/api/v1/tickets',{cookie:staff}),403,'FORBIDDEN');
   assert.ok((await post('/auth/sign-out',owner,{})).ok);

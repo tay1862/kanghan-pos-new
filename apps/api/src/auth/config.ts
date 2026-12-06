@@ -1,6 +1,6 @@
 import { betterAuth } from 'better-auth/minimal';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { username } from 'better-auth/plugins';
+import { bearer, username } from 'better-auth/plugins';
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from './schema';
 
@@ -31,7 +31,7 @@ export function authFor(env: Bindings) {
     secret: env.BETTER_AUTH_SECRET,
     database: drizzleAdapter(database,{provider:'sqlite',schema}),
     emailAndPassword: {enabled:true,disableSignUp:true,minPasswordLength:12,maxPasswordLength:128},
-    plugins: [username()],
+    plugins: [username(), bearer({requireSignature:true})],
     session: { cookieCache:{enabled:false} },
     advanced: {useSecureCookies:baseURL.protocol === 'https:'},
     logger: {disabled:true},

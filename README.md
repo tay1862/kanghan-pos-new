@@ -1,6 +1,6 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo role and language preview, a Hono development API with username sessions, tickets, order submission and station queues, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo preview and an authenticated read-only mobile shell, a Hono development API with username sessions, scoped staff management, tickets, order submission and station queues, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Development
 
@@ -24,3 +24,11 @@ The integration probe bundles the actual API plus a separate loopback-only fixtu
 The local API supports Owner opening day with floating cash, free-label LAK tickets, duplicate warning and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent order append, one active allocation per portion, and station-scoped start/ready/bulk with pending cancellation. Item subtotal is not a final payable amount; tax, discount, payment, receipt and daily close are not implemented. Outbox records are durable locally but no notifications are sent.
 
 Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Do not deploy or use for shop orders until the remaining release gates are met.
+
+## Mobile and staff development
+
+Without configuration, the Expo app opens a static preview. Compile a development build for a trusted synthetic HTTPS API by setting `EXPO_PUBLIC_KANGHAN_API_ORIGIN` to a bare origin, with no path or query. It is public build configuration, not a secret. The API endpoint must not redirect. The app reads locations and roles from the server, uses native SecureStore for the signed session, and can display open tickets, details, products and assigned production queues. No native device install or restaurant acceptance has been performed; the mobile screens are currently read-only.
+
+Staff administration is scoped to the selected location and requires an Owner session. A managed account is tied to its provisioning location, can hold Staff and Production roles, and cannot obtain Owner privileges through these routes. Managed accounts use non-deliverable internal identifiers; the app does not send email. Passwords are hashed by the pinned Better Auth password implementation, and auth and control records are committed together through D1. The local probe verifies sign-in, station scope, reset and deactivation revocation, and rollback. Production Owner bootstrap, recovery and MFA are separate release requirements.
+
+Provision and reset requests are idempotent. Passwords are never included in command receipts, fingerprints, audit logs or outbox. Retrying a credential command with the same key returns the first committed outcome without applying a different password; always use a new command key and current version for a deliberate reset.
