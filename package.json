@@ -1,0 +1,18 @@
+{
+  "name": "kanghan-pos",
+  "private": true,
+  "packageManager": "bun@1.4.5",
+  "workspaces": ["apps/*","packages/*"],
+  "scripts": {
+    "lint": "biome lint apps/api/src apps/mobile/index.tsx packages",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test apps packages",
+    "check": "bun run lint && bun run typecheck && bun run test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/bun": "1.4.5",
+    "@types/react": "19.2.14",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,1 @@
+{"name":"@kanghan/mobile","version":"0.0.0","private":true,"main":"index.tsx","scripts":{"check:deps":"expo install --check","export:smoke":"expo export --platform android --platform ios --output-dir dist"},"dependencies":{"@kanghan/contracts":"workspace:*","expo":"58.1.1","expo-dev-client":"58.0.22","react":"19.3.0","react-native":"0.88.1"}}
