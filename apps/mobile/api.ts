@@ -25,7 +25,7 @@ type Storage={
   deleteItemAsync(key:string):Promise<void>;
 };
 type Payload={body?:object;loc?:string;key?:string;userId?:string};
-const signed=(session:string|null)=>session!==null && session.length<512 && /^[a-z0-9_%+-]+\.[a-z0-9_%+-]+$/i.test(session);
+const signed=(session:string|null)=>session!==null && session.length<512 && /^[-a-z0-9_%+/=]+\.[-a-z0-9_%+/=]+$/i.test(session);
 export function createClient(origin:string,store:Storage,fetcher=fetch){
   if(apiOrigin(origin)!==origin) throw new Failure('INVALID_ORIGIN');
   const slot=`kanghan.session.${Array.from(origin,x=>x.charCodeAt(0).toString(16).padStart(2,'0')).join('')}`;

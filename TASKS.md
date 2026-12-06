@@ -23,7 +23,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T17 | In progress | HTTPS username login, signed session and SecureStore integration with an actual API-backed role shell; transport unit tests and JS exports pass. Native install and on-device session behavior not verified. |
 | T18–T19 | In progress | Mobile ticket creation/duplicate warning, move, bill request, single-page order draft/review and submit, and per-unit KDS Start/Ready wired to the local API contract. Complete catalog, search, merge/void, bulk, availability, and native device E2E pending. |
 | T20–T21 | Not started | Notifications/realtime and finance UI. |
-| T22–T23 | In progress | Scoped SQLite single pending-command slot and recovery via server receipt or exact same key; unit tests reopening a real SQLite file passed. Full outbox, draft cache, backoff and native relaunch/device fault tests pending. |
+| T22–T23 | In progress | Scoped SQLite single pending-command slot and recovery via server receipt or exact same key; Unit tests and a bridge between the mobile transport, a reopened SQLite file and the real local D1 passed. After a response was dropped, the original receipt recovered the ticket with no second POST. Full outbox, draft cache, backoff and native relaunch/device fault tests pending. |
 | T24 | Not started | Full Owner administration UI. |
 | T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
 | T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |

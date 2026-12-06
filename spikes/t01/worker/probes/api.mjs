@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readdir,readFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp,readdir,readFile,rm } from 'node:fs/promises';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 const app = new URL('../../../../apps/api/',import.meta.url);
+const {createClient,command,runCommand,openQueue}=await import(new URL('dist/mobile-contract/mobile-contract.js',app).href);
 const mf=new Miniflare(await convertV4MiniflareOptions({
   modules:true,script:await readFile(new URL('dist/local/local-test-worker.js',app),'utf8'),
   compatibilityDate:'2026-12-06',compatibilityFlags:['nodejs_compat'],
@@ -239,6 +241,67 @@ try {
   const output=JSON.stringify(rows);
   assert.ok(!output.includes(newPassword) && !output.includes(nextPassword) && !output.includes(savedAccount.password));
   console.log('PASS: Owner staff provisioning/rollback, normalized sign-in, station scoping, reset/revocation, stale version and safe audit');
+  // Start the second synthetic scenario with a clean rate-limit window; no production config is changed.
+  await db.prepare('DELETE FROM rate_limit').run();
+  const shellOrigin='https://qa.example.test';
+  const slot=new Map();
+  const storage={
+    getItemAsync:async key=>slot.get(key)??null,
+    setItemAsync:async (key,value)=>{slot.set(key,value);},
+    deleteItemAsync:async key=>{slot.delete(key);},
+  };
+  let lost=false;
+  let kioskPosts=0;
+  const mobileFetch=async (url,options)=>{
+    const target=new URL(url);
+    assert.equal(target.origin,shellOrigin);
+    const headers=new Headers(options.headers);
+    // Bridge the production transport into the isolated loopback fixture; not a native TLS test.
+    headers.set('origin','http://localhost');
+    headers.set('CF-Connecting-IP','192.0.2.50');
+    const res=await mf.dispatchFetch('http://localhost'+target.pathname+target.search,{...options,headers});
+    if(target.pathname==='/api/v1/tickets' && options.method==='POST'){
+      kioskPosts++;
+      if(!lost){assert.ok(res.ok);lost=true;throw new Error('Synthetic loss after D1 committed');}
+    }
+    return res;
+  };
+  const mobile=createClient(shellOrigin,storage,mobileFetch);
+  const identity=await mobile.login(identities[1].username,identities[1].password);
+  const scope={userId:identity.userId,locationId:'restaurant'};
+  const localDir=await mkdtemp('/tmp/kanghan-mobile-recovery-');
+  const diskPath=localDir+'/commands.sqlite';
+  let sqlite=new DatabaseSync(diskPath);
+  const bridge=()=>openQueue({
+    execAsync:async sql=>sqlite.exec(sql),
+    runAsync:async (sql,...args)=>{const row=sqlite.prepare(sql).run(...args);return {changes:Number(row.changes)};},
+    getFirstAsync:async (sql,...args)=>sqlite.prepare(sql).get(...args)??null,
+  },shellOrigin);
+  try{
+    const queue=await bridge();
+    const request=command('/tickets',scope,randomUUID(),{clientTicketId:randomUUID(),position:'ໂຕະ ທົດສອບ'});
+    assert.equal(await queue.prepare(request),true);
+    assert.deepEqual(await runCommand(mobile,scope,request,'submit'),{state:'uncertain'});
+    sqlite.close();
+    sqlite=new DatabaseSync(diskPath);
+    const relaunched=createClient(shellOrigin,storage,mobileFetch);
+    assert.equal((await relaunched.restore()).userId,scope.userId);
+    const recoveredQueue=await bridge();
+    assert.equal(await recoveredQueue.read({...scope,userId:'another-user'}),null);
+    const pending=await recoveredQueue.read(scope);
+    assert.deepEqual(pending,request);
+    const recovered=await runCommand(relaunched,scope,pending,'recover');
+    assert.equal(recovered.state,'committed');
+    assert.equal(recovered.data.id,request.body.clientTicketId);
+    assert.equal(kioskPosts,1);
+    assert.equal(await recoveredQueue.confirm(pending),true);
+    assert.equal(await recoveredQueue.read(scope),null);
+    assert.equal((await db.prepare('SELECT count(*) n FROM tickets WHERE id=?').bind(request.body.clientTicketId).first()).n,1);
+    console.log('PASS: mobile transport + persistent SQLite slot recover a lost ticket response from real D1, no second POST');
+  }finally{
+    sqlite.close();
+    await rm(localDir,{recursive:true,force:true});
+  }
   await db.prepare("UPDATE memberships SET active=0 WHERE user_id=? AND location_id='restaurant'").bind(identities[1].id).run();
   await check(await send('/api/v1/tickets',{cookie:staff}),403,'FORBIDDEN');
   assert.ok((await post('/auth/sign-out',owner,{})).ok);
