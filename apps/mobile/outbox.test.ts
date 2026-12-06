@@ -175,3 +175,34 @@ test('legacy and durable queues cannot both admit pending work for the same sign
     expect(await legacy.prepare(old)).toBe(true);
   }finally{db.close();}
 });
+
+test('operator queue shows scoped orders and unlocks only known reviewable failures',async()=>{
+  const db=new Database(':memory:');
+  try{
+    const legacy=await openQueue(bridge(db),url);
+    const outbox=await openOutbox(bridge(db),url);
+    const ticket=key(100);
+    const product={id:'rice',name:'Rice',priceLak:15000,available:1};
+    await legacy.writeDraft(scope,ticket,[{product,quantity:1,note:''}]);
+    const draft=await legacy.readDraftSnapshot(scope,ticket);
+    if(!draft)throw new Error('Missing draft');
+    const order=command(`/tickets/${ticket}/orders`,scope,key(1),{items:[{productId:'rice',quantity:1,note:''}]});
+    expect(await outbox.enqueue(order,0,undefined,draft.revision)).toBe(true);
+    expect(await outbox.enqueue({...order,key:key(2)},0,undefined,draft.revision)).toBe(false);
+    expect(await outbox.pendingOrders({...scope,userId:'other'})).toEqual([]);
+    expect(await outbox.pendingOrders(scope)).toMatchObject([{key:order.key,ticket,state:'QUEUED'}]);
+    const first=await outbox.claim(scope,0,key(10));
+    if(!first)throw new Error('Missing claim');
+    expect(await outbox.discardKnownOrderConflict(scope,order.key)).toBe(false);
+    expect(await outbox.finish(first,{state:'blocked',code:'PRICE_CHANGED'},0,0)).toBe(true);
+    expect(await outbox.discardKnownOrderConflict(scope,order.key)).toBe(true);
+    expect(await outbox.pendingOrders(scope)).toEqual([]);
+    expect(await legacy.readDraft(scope,ticket)).toEqual(draft.lines);
+    const next={...order,key:key(2)};
+    expect(await outbox.enqueue(next,1,undefined,draft.revision)).toBe(true);
+    const second=await outbox.claim(scope,1,key(11));
+    if(!second)throw new Error('Missing claim');
+    expect(await outbox.finish(second,{state:'blocked',code:'IDEMPOTENCY_MISMATCH'},1,0)).toBe(true);
+    expect(await outbox.discardKnownOrderConflict(scope,next.key)).toBe(false);
+  }finally{db.close();}
+});

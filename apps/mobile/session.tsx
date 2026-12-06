@@ -7,6 +7,9 @@ import type { Catalog,Client,Detail,Identity,Ticket,Unit } from './api';
 import { nativeQueue } from './native-queue';
 import { useCommand } from './use-command';
 import { useLocationUpdates } from './sync';
+import { useOrderOutbox } from './use-order-outbox';
+import { canReviewOrder } from './outbox';
+import type { PendingOrder } from './outbox';
 import type { DraftLine } from './local';
 import type { Outcome,Scope } from './command';
 
@@ -61,6 +64,7 @@ type Page={kind:'availability';value:{catalogVersion:number;products:Availabilit
   {kind:'production';rows:Unit[];next:string|null}|{kind:'detail';value:Detail};
 type Local=ReturnType<typeof nativeQueue>;
 type Submit=(route:string,body:Record<string,unknown>)=>Promise<Outcome<unknown>|undefined>;
+type Enqueue=(ticket:string,body:Record<string,unknown>)=>Promise<boolean>;
 const localLabels={
   lo:{stale:'ອອບລາຍ: ຂໍ້ມູນທີ່ເຄີຍໂຫຼດ',draft:'ອໍເດີຮ່າງ · ຍັງບໍ່ສົ່ງ',verify:'ໂຫຼດເມນູລ່າສຸດ ແລ້ວກວດລາຄາແລະລາຍການກ່ອນສົ່ງ',unsaved:'ຍັງບັນທຶກຮ່າງບໍ່ໄດ້',save:'ບັນທຶກຮ່າງຄືນ'},
   th:{stale:'ออฟไลน์: ข้อมูลจากการโหลดครั้งก่อน',draft:'ออเดอร์ร่าง · ยังไม่ส่ง',verify:'โหลดเมนูล่าสุดแล้วตรวจราคาและรายการก่อนส่ง',unsaved:'ยังบันทึกร่างไม่ได้',save:'บันทึกร่างอีกครั้ง'},
@@ -202,6 +206,17 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
   const [showInbox,setShowInbox]=useState(false);
   const [position,setPosition]=useState('');
   const [generation,setGeneration]=useState(0);
+  const [acknowledged,setAcknowledged]=useState<{ticket:string;seq:number;versions:Record<string,number>}>();
+  const [confirmConflict,setConfirmConflict]=useState<string>();
+  const onOrderAcknowledged=useCallback((route:string)=>{
+    const ticket=/^\/tickets\/([^/]+)\/orders$/.exec(route)?.[1];
+    if(ticket)setAcknowledged(old=>{
+      const seq=(old?.seq??0)+1;
+      return {ticket,seq,versions:{...old?.versions,[ticket]:seq}};
+    });
+  },[]);
+  const orders=useOrderOutbox(api,queue,userId,loc,onOrderAcknowledged,onExpired);
+
   const [duplicatePosition,setDuplicatePosition]=useState<string>();
   const t=labels[locale],o=operations[locale],e=extra[locale];
   const submit=async (route?:string,body?:Record<string,unknown>)=>{
@@ -211,7 +226,9 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     if(out?.state==='quarantined' && out.code==='UNAUTHENTICATED')onExpired();
     return out;
   };
-  const canMutate=tx.loaded&&!tx.busy&&!tx.job;
+  const orderEnabled=orders.ready&&!orders.failed&&tx.loaded&&!tx.busy&&!tx.job;
+  const canMutate=orderEnabled&&!orders.pending.length;
+  const queueText=outboxLabels[locale];
   const code=tx.result?.state==='blocked'?tx.result.code:undefined;
   const duplicate=code==='DUPLICATE_POSITION' && duplicatePosition===position.trim();
   const message=tx.job?o.recovery:tx.result?.state==='committed'?o.committed:duplicate?o.duplicate:
@@ -232,11 +249,31 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
     {updates.updated && <Text accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>{e.sync}</Text>}
     {message && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>{message}</Text>}
     {tx.job && <Action title={o.recover} style={style} disabled={!tx.loaded||tx.busy} press={()=>void submit()}/>}
+    {acknowledged && <Text accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>#{acknowledged.ticket.slice(0,8)} · {queueText.ack}</Text>}
+    {orders.failed && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{queueText.error}</Text>}
+    {orders.pending.map(row=><View key={row.key} style={s.section}>
+      <Text accessibilityLiveRegion="polite" style={[s.copy,{color:style.ink}]}>
+        #{row.ticket.slice(0,8)} · {queueText[row.state]}
+      </Text>
+      {row.state==='CONFLICT' && canReviewOrder(row.error) &&
+        <Action title={confirmConflict===row.key?queueText.confirm:queueText.review}
+          style={style} press={()=>{if(confirmConflict!==row.key){setConfirmConflict(row.key);return;}
+            void orders.discardConflict(row.key).then(ok=>{if(ok){setConfirmConflict(undefined);setGeneration(n=>n+1);}});}}/>}
+    </View>)}
+    {(orders.pending.length>0||orders.failed) &&
+      <Action title={queueText.check} style={style} press={()=>void orders.pump()}/>}
+
     {(pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
-      locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge} open={queue} userId={userId}/>}
+      locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge} open={queue} userId={userId}
+      orderEnabled={orderEnabled} pendingOrders={orders.pending} enqueueOrder={orders.enqueue} acknowledged={acknowledged}/>}
     </View>
   </View>;
 }
+const outboxLabels={
+  lo:{ack:'ລະບົບຮັບອໍເດີແລ້ວ',error:'ອ່ານຄິວອໍເດີບໍ່ໄດ້',QUEUED:'ລໍສົ່ງ · ລະບົບຍັງບໍ່ຢືນຢັນ',SENDING:'ກຳລັງສົ່ງ · ລໍຢືນຢັນ',CONFLICT:'ສົ່ງບໍ່ໄດ້ · ກວດບິນ ຫຼືເມນູໃໝ່',FAILED:'ຍັງບໍ່ຮູ້ວ່າຄົວໄດ້ຮັບບໍ່ · ແຈ້ງເຈົ້າຂອງ ແລະຢ່າສົ່ງຊ້ຳ',PAUSED:'ຢຸດສົ່ງ · ກວດສິດບັນຊີ',review:'ເປີດຮ່າງໃຫ້ກວດຄືນ',confirm:'ຢືນຢັນ: ເກັບຮ່າງໄວ້ ແຕ່ບໍ່ສົ່ງລາຍການເກົ່າອີກ',check:'ກວດຄິວອໍເດີ',queueOffline:'ເກັບໄວ້ສົ່ງເມື່ອເນັດກັບມາ',reject:'ເຂົ້າຄິວບໍ່ໄດ້ · ຮ່າງຍັງຢູ່'},
+  th:{ack:'ระบบรับออเดอร์แล้ว',error:'อ่านคิวออเดอร์ไม่ได้',QUEUED:'รอส่ง · ระบบยังไม่ยืนยัน',SENDING:'กำลังส่ง · รอยืนยัน',CONFLICT:'ส่งไม่ได้ · ตรวจบิลหรือเมนูอีกครั้ง',FAILED:'ยังไม่ทราบว่าครัวได้รับหรือไม่ · แจ้งเจ้าของและอย่าส่งซ้ำ',PAUSED:'หยุดส่ง · ตรวจสิทธิ์บัญชี',review:'เปิดร่างให้ตรวจใหม่',confirm:'ยืนยัน: เก็บร่างไว้ แต่ไม่ส่งรายการเดิมอีก',check:'ตรวจคิวออเดอร์',queueOffline:'เก็บไว้ส่งเมื่อเน็ตกลับมา',reject:'เข้าคิวไม่ได้ · ยังเก็บร่างไว้'},
+  en:{ack:'Server accepted the order',error:'Could not read the order queue',QUEUED:'Queued · not confirmed by the server',SENDING:'Sending · waiting for confirmation',CONFLICT:'Rejected · review the ticket or catalog',FAILED:'Delivery unknown · contact the owner and do not resend',PAUSED:'Paused · check account access',review:'Unlock draft for review',confirm:'Confirm: keep the draft and stop retrying the rejected order',check:'Check order queue',queueOffline:'Queue until connected',reject:'Could not queue the order · draft kept'},
+};
 const inboxLabels={
   lo:{title:'ແຈ້ງເຕືອນ',unread:'ຍັງບໍ່ອ່ານ',read:'ອ່ານແລ້ວ',mark:'ໝາຍວ່າອ່ານແລ້ວ',order:'ອໍເດີໃໝ່'},
   th:{title:'การแจ้งเตือน',unread:'ยังไม่ได้อ่าน',read:'อ่านแล้ว',mark:'ทำเครื่องหมายว่าอ่านแล้ว',order:'ออเดอร์ใหม่'},
@@ -295,9 +332,10 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
     </>}
   </View>;
 }
-function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId}:{
+function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId,orderEnabled,pendingOrders,enqueueOrder,acknowledged}:{
   api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void;
   canMutate:boolean;position:string;onRefresh:()=>void;submit:Submit;open:Local;userId:string;
+  orderEnabled:boolean;pendingOrders:PendingOrder[];enqueueOrder:Enqueue;acknowledged?:{versions:Record<string,number>};
 }){
   const t=labels[locale],o=operations[locale],e=extra[locale];
   const [ticket,setTicket]=useState<string>();
@@ -349,6 +387,8 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
     selectUnit(old=>old.some(u=>u.id===x.id)?old.filter(u=>u.id!==x.id):
       old.length<25 && (!old.length||(old[0].status===x.status&&old[0].ticketId===x.ticketId))?[...old,x]:old);
   }
+  const confirmedRevision=ticket?acknowledged?.versions[ticket]??0:0;
+  useEffect(()=>{if(confirmedRevision)refresh(n=>n+1);},[confirmedRevision]);
   const bulkAction=selection[0]?.status==='PENDING'?'START':'READY';
   return <View style={[s.panel,{backgroundColor:style.panel}]}>
     <View style={s.row}>
@@ -411,8 +451,8 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
         {state.value.status==='OPEN' && <Action title={o.request} press={()=>void submit(`/tickets/${state.value.id}/request-bill`,{expectedVersion:state.value.version})}
           style={style} disabled={!canMutate}/>}
       </View>}
-      {['OPEN','BILL_REQUESTED'].includes(state.value.status) && <OrderDraft ticket={state.value.id} api={api} loc={loc}
-        locale={locale} style={style} enabled={allowMutation} online={canMutate} submit={submit} open={open} userId={userId} onExpired={onExpired}/>}
+      {['OPEN','BILL_REQUESTED'].includes(state.value.status) && <OrderDraft key={`${state.value.id}:${confirmedRevision}`} ticket={state.value.id} api={api} loc={loc}
+        locale={locale} style={style} enabled={orderEnabled&&!pendingOrders.some(x=>x.ticket===state.value.id)} online={savedAt===undefined} enqueue={enqueueOrder} open={open} userId={userId} onExpired={onExpired}/>}
       {['OPEN','BILL_REQUESTED'].includes(state.value.status) &&
         <Action title={e.merge} style={style} press={()=>setMerge(!merge)} selected={merge} disabled={!canMutate}/>}
       {merge && <MergePicker api={api} loc={loc} source={state.value} locale={locale} style={style} canMutate={canMutate} submit={submit}/>}
@@ -474,9 +514,9 @@ function MergePicker({api,loc,source,locale,style,canMutate,submit}:{
   </View>;
 }
 type CatalogPage=Catalog&{nextCursor:string|null};
-function OrderDraft({ticket,api,loc,locale,style,enabled,online,submit,open,userId,onExpired}:{
+function OrderDraft({ticket,api,loc,locale,style,enabled,online,enqueue,open,userId,onExpired}:{
   ticket:string;api:Client;loc:string;locale:Language;style:Layout;enabled:boolean;online:boolean;
-  submit:Submit;open:Local;userId:string;onExpired:()=>void;
+  enqueue:Enqueue;open:Local;userId:string;onExpired:()=>void;
 }){
   const o=operations[locale],t=labels[locale],e=extra[locale],l=localLabels[locale];
   const [catalog,setCatalog]=useState<CatalogPage>();
@@ -492,6 +532,8 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,submit,open,user
   const [search,setSearch]=useState('');
   const [review,setReview]=useState(false);
   const [showDraft,setShowDraft]=useState(true);
+  const [submitting,setSubmitting]=useState(false);
+  const [submitted,setSubmitted]=useState<boolean>();
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState<unknown>();
   const scope={userId,locationId:loc};
@@ -528,7 +570,7 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,submit,open,user
       const next=result.value,same=catalog?.catalogVersion===next.catalogVersion;
       setSavedAt(result.savedAt);
       setCatalog(append&&same&&catalog?{...next,products:[...new Map([...catalog.products,...next.products].map(p=>[p.id,p])).values()]}:next);
-      setFresh(old=>result.savedAt!==undefined?new Map():new Map([...(same?old:[]),...next.products.map(p=>[p.id,p] as const)]));
+      setFresh(old=>new Map([...(same?old:[]),...next.products.map(p=>[p.id,p] as const)]));
       setSearch(value);
       setShowDraft(false);
     }catch(err){
@@ -545,13 +587,14 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,submit,open,user
     persist(item?lines.flatMap(x=>x===item?(quantity>0?[{...x,quantity}]:[]):[x]):[...lines,{product,quantity,note:''}]);
   }
   const products=review||showDraft?selected.map(x=>x.product):catalog?.products??[];
-  const editable=enabled&&loaded&&!loading;
-  const allowed=editable&&online&&!saving&&!saveFailed&&qty>0
+  const editable=enabled&&loaded&&!loading&&!submitting;
+  const allowed=editable&&!saving&&!saveFailed&&qty>0
     &&selected.every(x=>fresh.get(x.product.id)?.available===1)&&Number.isSafeInteger(subtotal);
   return <View style={s.section}>
     <Action title={catalog?t.refresh:o.addOrder} style={style} press={()=>void load()} disabled={!editable}/>
     {loading && <ActivityIndicator color={style.brand} accessibilityLabel={t.wait}/>}
     {error!==undefined && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{explain(error,t)}</Text>}
+    {submitted===false && <Text accessibilityRole="alert" style={[s.copy,{color:style.ink}]}>{outboxLabels[locale].reject}</Text>}
     {savedAt!==undefined && <Text style={[s.copy,{color:style.ink}]}>{l.stale} · {new Date(savedAt).toLocaleString(formats[locale])}</Text>}
     {qty>0 && <Action title={`${l.draft} (${qty})`} style={style} selected={showDraft} press={()=>{setReview(false);setShowDraft(!showDraft);}}/>}
     {qty>0 && !allowed && <Text style={[s.copy,{color:style.ink}]}>{l.verify}</Text>}
@@ -583,9 +626,11 @@ function OrderDraft({ticket,api,loc,locale,style,enabled,online,submit,open,user
     {catalog && !review && <Action title={o.review} style={style} press={()=>setReview(true)} disabled={!allowed}/>}
     {catalog && review && <View style={s.row}>
       <Action title={t.back} style={style} press={()=>setReview(false)} disabled={!enabled}/>
-      <Action title={o.send} style={style} disabled={!allowed} press={()=>void submit(`/tickets/${ticket}/orders`,{
-        catalogVersion:catalog.catalogVersion,items:selected.map(({product,quantity,note})=>({productId:product.id,quantity,note})),
-      }).then(out=>{if(out?.state==='blocked'){setReview(false);setFresh(new Map());}})}/>
+      <Action title={online&&savedAt===undefined?o.send:outboxLabels[locale].queueOffline} style={style} disabled={!allowed} press={()=>{setSubmitting(true);setSubmitted(undefined);
+        void enqueue(ticket,{
+          catalogVersion:catalog.catalogVersion,items:selected.map(({product,quantity,note})=>({productId:product.id,quantity,note})),
+        }).then(ok=>{setSubmitted(ok);setReview(false);setFresh(new Map());}).finally(()=>setSubmitting(false));
+      }}/>
     </View>}
   </View>;
 }

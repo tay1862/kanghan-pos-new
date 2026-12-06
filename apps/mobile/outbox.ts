@@ -53,6 +53,11 @@ BEGIN SELECT RAISE(IGNORE); END;
 
 type Row={command_key:string;path:string;body_json:string;attempts:number;lease:string};
 type Claim={job:Command;attempt:number;lease:string};
+export type PendingOrder={key:string;ticket:string;state:'QUEUED'|'SENDING'|'CONFLICT'|'FAILED'|'PAUSED';error:string|null};
+export const reviewableOrderCodes=['PRICE_CHANGED','PRODUCT_UNAVAILABLE','ROUTE_UNAVAILABLE','TICKET_MERGED','TICKET_CONFLICT','DAY_CLOSED','NOT_FOUND'] as const;
+export function canReviewOrder(code:string|null){
+  return reviewableOrderCodes.some(x=>x===code);
+}
 
 function laneOf(job:Command){
   if(job.route==='/tickets'){
@@ -110,15 +115,33 @@ export async function openOutbox(sql:QueueSql,origin:string){
           AND (?='' OR EXISTS (SELECT 1 FROM local_outbox_v1 WHERE ${scopeSql} AND command_key=? AND lane=?))
           AND (?='' OR EXISTS (
             SELECT 1 FROM local_draft_revision_v1 WHERE ${scopeSql} AND ticket_id=? AND revision=?))
+          AND (?='' OR NOT EXISTS (
+            SELECT 1 FROM local_outbox_v1 WHERE ${scopeSql} AND draft_ticket=? AND state<>'ACKED'))
         ON CONFLICT(api_origin,user_id,location_id,command_key) DO NOTHING`,
         ...scope,job.key,lane,dependsOn??'',job.route,body,draftTicket,draftRevision??'',now,now,
-        ...scope,MAX_PENDING,dependsOn??'',...scope,dependsOn??'',lane,draftRevision??'',...scope,draftTicket,draftRevision??'');
+        ...scope,MAX_PENDING,dependsOn??'',...scope,dependsOn??'',lane,draftRevision??'',...scope,draftTicket,draftRevision??'',draftTicket,...scope,draftTicket);
       if(inserted.changes===1)return true;
       const existing=await sql.getFirstAsync<{path:string;body_json:string;depends_on:string;draft_revision:string|null}>(`SELECT path,body_json,depends_on,draft_revision
         FROM local_outbox_v1 WHERE ${scopeSql} AND command_key=?`,...scope,job.key);
       if(!existing)return false;
       if(existing.path!==job.route||existing.body_json!==body||existing.depends_on!==(dependsOn??'')||(existing.draft_revision??'')!==(draftRevision??''))throw new Error('Queued key payload mismatch');
       return true;
+    },
+    async pendingOrders(scope:Scope):Promise<PendingOrder[]>{
+      const result=await sql.getFirstAsync<{payload:string}>(`SELECT json_group_array(
+        json_object('key',command_key,'ticket',draft_ticket,'state',state,'error',error_code)) payload
+        FROM (SELECT command_key,draft_ticket,state,error_code FROM local_outbox_v1
+          WHERE ${scopeSql} AND draft_ticket IS NOT NULL AND state<>'ACKED' ORDER BY seq LIMIT 128)`,...args(scope));
+      return result?JSON.parse(result.payload) as PendingOrder[]:[];
+    },
+    async discardKnownOrderConflict(scope:Scope,key:string){
+      // Only a definitive, reviewable rejection can release its lane. An unknown outcome keeps its original key.
+      const deleted=await sql.runAsync(`DELETE FROM local_outbox_v1 AS q
+        WHERE ${scopeSql} AND command_key=? AND draft_ticket IS NOT NULL AND state='CONFLICT'
+          AND error_code IN (${reviewableOrderCodes.map(()=>'?').join(',')})
+          AND NOT EXISTS (SELECT 1 FROM local_outbox_v1 p WHERE ${sameScope} AND p.depends_on=q.command_key)`,
+        ...args(scope),key,...reviewableOrderCodes);
+      return deleted.changes===1;
     },
     async claim(scope:Scope,now:number,lease:string):Promise<Claim|null>{
       if(!uuid.test(lease)||!Number.isSafeInteger(now)||now<0)throw new Error('Invalid outbox lease');
@@ -158,13 +181,17 @@ export async function openOutbox(sql:QueueSql,origin:string){
 
 export async function drainOne(
   store:Awaited<ReturnType<typeof openOutbox>>, api:Pick<Client,'read'>, scope:Scope,
-  options:{now:()=>number;lease:()=>string;jitter:()=>number},
+  options:{now:()=>number;lease:()=>string;jitter:()=>number;maySend?:()=>boolean},
 ){
   const claim=await store.claim(scope,options.now(),options.lease());
   if(!claim)return null;
+  if(options.maySend&&!options.maySend()){
+    await store.finish(claim,{state:'uncertain'},options.now(),options.jitter());
+    return null;
+  }
   // Retrying an uncertain dispatch always checks its original receipt first.
   const outcome=await runCommand(api,scope,claim.job,claim.attempt===1?'submit':'recover');
   const recorded=await store.finish(claim,outcome,options.now(),options.jitter());
   // A worker with an expired lease must not acknowledge or present its result.
-  return recorded?{key:claim.job.key,outcome}:null;
+  return recorded?{key:claim.job.key,route:claim.job.route,outcome}:null;
 }

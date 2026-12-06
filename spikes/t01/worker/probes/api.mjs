@@ -513,6 +513,20 @@ try {
     assert.deepEqual(await (await bridge()).readDraft(scope,nextTicket),laterDraft);
     assert.equal(await drainOne(outboxAfterRestart,relaunched,scope,clock),null);
     console.log('PASS: multi-command SQLite outbox enforces create-before-order; D1 receipt-first retry completes after SQLite reopen with no duplicate POST and preserves a newer draft');
+    const later=await (await bridge()).readDraftSnapshot(scope,nextTicket);
+    assert.ok(later);
+    const staleOrder=command(`/tickets/${nextTicket}/orders`,scope,randomUUID(),{
+      catalogVersion:catalog.catalogVersion+1,items:[{productId:product.id,quantity:1,note:laterDraft[0].note}],
+    });
+    assert.equal(await outboxAfterRestart.enqueue(staleOrder,tick,undefined,later.revision),true);
+    const rejected=await drainOne(outboxAfterRestart,relaunched,scope,clock);
+    assert.deepEqual(rejected.outcome,{state:'blocked',code:'PRICE_CHANGED'});
+    assert.equal((await outboxAfterRestart.pendingOrders(scope))[0].state,'CONFLICT');
+    assert.equal(await drainOne(outboxAfterRestart,relaunched,scope,clock),null);
+    assert.equal(await outboxAfterRestart.discardKnownOrderConflict(scope,staleOrder.key),true);
+    assert.deepEqual(await (await bridge()).readDraft(scope,nextTicket),laterDraft);
+    console.log('PASS: D1 stale catalog rejection enters operator review; no blind retry and no lost draft');
+
 
 
   }finally{
