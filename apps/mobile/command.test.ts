@@ -104,3 +104,15 @@ test('receipt branding draft is online only and cannot admit tax or scope fields
   expect(await runCommand(api,scope,settings,'submit')).toEqual({state:'committed',data:{version:2}});
   expect(methods).toEqual(['GET','PATCH']);
 });
+
+test('manual station reroute cannot bypass a review after a lost or missing receipt',async()=>{
+  const path='/production/units/00000000-0000-4000-8000-000000000002/reroute';
+  const safe={targetStation:'bar',expectedVersion:2,reason:'QA support'};
+  expect(()=>command(path,scope,key,{...safe,ignoreStation:true})).toThrow('INVALID_INPUT');
+  const work=command(path,scope,key,safe);
+  const methods:string[]=[];
+  const api=fake((_path,method)=>{methods.push(method??'GET');if(method==='GET')throw new Failure('NOT_FOUND');return {stationId:'bar'};});
+  expect(await runCommand(api,scope,work,'recover')).toEqual({state:'blocked',code:'REFRESH_REQUIRED'});
+  expect(await runCommand(api,scope,work,'submit')).toEqual({state:'committed',data:{stationId:'bar'}});
+  expect(methods).toEqual(['GET','POST']);
+});

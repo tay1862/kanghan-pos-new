@@ -181,6 +181,62 @@ export function registerOrderRoutes(app:Hono<Env>){
       JOIN tickets t ON t.location_id=b.location_id AND t.id=b.ticket_id
       JOIN business_days d ON d.location_id=t.location_id AND d.id=t.business_day_id
       WHERE i.location_id=u.location_id AND i.id=u.item_id AND d.status='OPEN')`;
+  const eligibleReroute=`SELECT s.id,s.name FROM order_items i JOIN products p ON p.location_id=i.location_id AND p.id=i.product_id
+    JOIN categories cat ON cat.location_id=p.location_id AND cat.id=p.category_id
+    JOIN stations s ON s.location_id=p.location_id AND s.active=1
+    WHERE i.location_id=u.location_id AND i.id=u.item_id AND s.id<>u.station_id
+    AND (s.id=COALESCE(p.primary_station_id,cat.default_station_id)
+      OR EXISTS (SELECT 1 FROM routing_rules r WHERE r.location_id=p.location_id AND r.product_id=p.id AND r.station_id=s.id))`;
+  app.get('/api/v1/production/units/:id/reroute-options',async c=>{
+    requireRole(c,'OWNER');
+    const id=c.req.param('id');
+    if(!uuid.safeParse(id).success)throw new ApiError('NOT_FOUND',404);
+    const row=await statement(c.get('db'),`SELECT u.id,u.version,u.station_id AS stationId,u.status,
+      (${validWorkDay}) AS dayOpen,
+      (SELECT json_group_array(json_object('id',x.id,'name',x.name)) FROM (${eligibleReroute} ORDER BY s.name,s.id) x) AS options
+      FROM production_units u WHERE u.location_id=? AND u.id=? AND EXISTS (
+        SELECT 1 FROM active_roles r JOIN session ss ON ss.user_id=r.user_id
+        WHERE r.location_id=u.location_id AND r.user_id=? AND r.role='OWNER' AND ss.id=? AND ss.expires_at>?)`,
+      c.get('location'),id,c.get('actor'),c.get('session'),Date.now()).first<{id:string;version:number;stationId:string;status:string;dayOpen:number;options:string}>();
+    if(!row)throw new ApiError('NOT_FOUND',404);
+    return json(c,{id:row.id,version:row.version,stationId:row.stationId,
+      stations:row.status==='PENDING'&&row.dayOpen?JSON.parse(row.options) as unknown[]:[]});
+  });
+  app.post('/api/v1/production/units/:id/reroute',async c=>{
+    requireRole(c,'OWNER');
+    const id=c.req.param('id');
+    if(!uuid.safeParse(id).success)throw new ApiError('NOT_FOUND',404);
+    const b=await input(c,z.object({targetStation:z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
+      reason:z.string().trim().min(1).max(250),expectedVersion:ver.max(Number.MAX_SAFE_INTEGER-1)}).strict());
+    const cmd=command(c);
+    const match=`SELECT 1 FROM production_units u WHERE u.location_id=? AND u.id=? AND u.station_id=? AND u.version=? AND u.status='PENDING'
+      AND ${validWorkDay} AND EXISTS (${eligibleReroute} AND s.id=?)`;
+    const result=await execute(cmd,['OWNER'],['production.reroute',id,b],async hash=>{
+      const before=await inspect(cmd.db,cmd.location,id);
+      if(!before)throw new ApiError('NOT_FOUND',404);
+      const version=b.expectedVersion+1;
+      const body={id,stationId:b.targetStation,fromStationId:before.station_id,status:'PENDING',version};
+      return [
+        guard(cmd,`EXISTS(${match})`,cmd.location,id,before.station_id,b.expectedVersion,b.targetStation),
+        statement(cmd.db,'UPDATE production_units SET station_id=?,version=? WHERE location_id=? AND id=?',b.targetStation,version,cmd.location,id),
+        statement(cmd.db,`INSERT INTO production_events(location_id,unit_id,version,actor_id,prior_status,next_status,created_at,reason,from_station_id,to_station_id)
+          VALUES (?,?,?,?,'PENDING','PENDING',?,?,?,?)`,cmd.location,id,version,cmd.actor,cmd.time,b.reason,before.station_id,b.targetStation),
+        ...record(cmd,hash,{action:'production.reroute',eventType:'production.rerouted',entity:id,version,body,
+          before:{stationId:before.station_id,status:before.status,version:before.version},reason:b.reason,
+          payload:{id,fromStationId:before.station_id,toStationId:b.targetStation,version}}),
+      ];
+    },async()=>{
+      const latest=await inspect(cmd.db,cmd.location,id);
+      if(!latest||latest.version!==b.expectedVersion||latest.status!=='PENDING')return new ApiError('STATE_CONFLICT',409);
+      const work=await statement(cmd.db,`SELECT (${validWorkDay}) AS allowed FROM production_units u WHERE u.location_id=? AND u.id=?`,cmd.location,id)
+        .first<{allowed:number}>();
+      if(!work?.allowed)return new ApiError('DAY_CLOSED',409);
+      if(!await statement(cmd.db,match,cmd.location,id,latest.station_id,b.expectedVersion,b.targetStation).first())
+        return new ApiError('ROUTE_UNAVAILABLE',409);
+      return new ApiError('DEPENDENCY_UNAVAILABLE',503);
+    });
+    return json(c,result);
+  });
   app.post('/api/v1/production/units/:id/:action',async c=>{
     requireRole(c,...production);
     const id=c.req.param('id');

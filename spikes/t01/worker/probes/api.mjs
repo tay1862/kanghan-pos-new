@@ -922,6 +922,63 @@ try {
   assert.equal((await db.prepare('SELECT count(*) n FROM order_items WHERE product_id=?').bind(fish.id).first()).n,3);
   console.log('PASS: catalog routes three ways, version/audit keeps history, explicit ordered fallback, archive blocks ordering without deleting sales');
 
+  await db.batch([
+    db.prepare("DELETE FROM user_roles WHERE location_id='restaurant' AND user_id=? AND role='STAFF'").bind(managed.id),
+    db.prepare("INSERT INTO user_roles(location_id,user_id,role) VALUES('restaurant',?,'PRODUCTION')").bind(managed.id),
+    db.prepare("INSERT INTO station_assignments(location_id,user_id,station_id) VALUES('restaurant',?,'bar')").bind(managed.id),
+  ]);
+  await db.batch([
+    db.prepare("DELETE FROM routing_rules WHERE location_id='restaurant' AND product_id='rice'"),
+    db.prepare("UPDATE stations SET active=1 WHERE location_id='restaurant' AND id IN ('bar','kitchen')"),
+  ]);
+  const rerouteTicket=await check(await post('/tickets',owner,{clientTicketId:randomUUID(),position:'QA move pending'}),201);
+  const rerouteOrder=await check(await post(`/tickets/${rerouteTicket.id}/orders`,owner,
+    {catalogVersion:await versionOf(),items:[{productId:'rice',quantity:2}]}),201);
+  const [rerouteUnit,raceUnit]=rerouteOrder.items[0].unitIds;
+  const reroutePath=id=>`/production/units/${id}/reroute`;
+  const options=(id,cookie=owner)=>send('/api/v1'+reroutePath(id)+'-options',{cookie});
+  const transfer={targetStation:'bar',expectedVersion:1,reason:'QA work temporarily moved'};
+  const priorBilling=(await check(await send('/api/v1/tickets/'+rerouteTicket.id,{cookie:owner}),200)).itemSubtotalLak;
+  await check(await options(rerouteUnit,staff),403,'FORBIDDEN');
+  await check(await post(reroutePath(rerouteUnit),kds,transfer),403,'FORBIDDEN');
+  await check(await post(reroutePath(rerouteUnit),owner,transfer,randomUUID(),{loc:'other'}),403,'FORBIDDEN');
+  assert.deepEqual((await check(await options(rerouteUnit),200)).stations,[]);
+  await check(await post(reroutePath(rerouteUnit),owner,transfer),409,'ROUTE_UNAVAILABLE');
+  await db.prepare("INSERT INTO routing_rules(location_id,product_id,station_id,priority) VALUES('restaurant','rice','bar',1)").run();
+  assert.deepEqual((await check(await options(rerouteUnit),200)).stations.map(x=>x.id),['bar']);
+  await check(await post(reroutePath(rerouteUnit),owner,{...transfer,reason:' '}),400,'INVALID_INPUT');
+  const noticeBefore=await db.prepare("SELECT MAX(sequence) AS n FROM outbox_events WHERE location_id='restaurant'").first();
+  const laborKey=randomUUID();
+  await db.prepare("CREATE TRIGGER qa_abort_reroute BEFORE INSERT ON outbox_events WHEN new.event_type='production.rerouted' BEGIN SELECT RAISE(ABORT,'qa_injected'); END").run();
+  await check(await post(reroutePath(rerouteUnit),owner,transfer,laborKey),503,'DEPENDENCY_UNAVAILABLE');
+  await db.prepare('DROP TRIGGER qa_abort_reroute').run();
+  assert.equal((await check(await options(rerouteUnit),200)).stationId,'kitchen');
+  const [moveA,moveB]=await Promise.all([post(reroutePath(rerouteUnit),owner,transfer,laborKey),post(reroutePath(rerouteUnit),owner,transfer,laborKey)]
+    .map(async response=>check(await response,200)));
+  assert.deepEqual(moveA,moveB);
+  assert.deepEqual(moveA,{id:rerouteUnit,stationId:'bar',fromStationId:'kitchen',status:'PENDING',version:2});
+  const left=await check(await send('/api/v1/stations/kitchen/tasks',{cookie:kds}),200);
+  const arrived=await check(await send('/api/v1/stations/bar/tasks',{cookie:reenabled}),200);
+  assert.ok(!left.units.some(x=>x.id===rerouteUnit) && arrived.units.some(x=>x.id===rerouteUnit));
+  assert.equal((await check(await send('/api/v1/tickets/'+rerouteTicket.id,{cookie:owner}),200)).itemSubtotalLak,priorBilling);
+  assert.equal((await db.prepare('SELECT station_snapshot FROM order_items WHERE id=?').bind(rerouteOrder.items[0].id).first()).station_snapshot,'kitchen');
+  const event=await db.prepare("SELECT id FROM outbox_events WHERE correlation_id=? AND event_type='production.rerouted'").bind(laborKey).first();
+  for(const cookie of [owner,kds,reenabled]){
+    assert.ok((await check(await send('/api/v1/notifications',{cookie}),200)).notifications.some(n=>n.id===event.id));
+    const frame=await check(await send('/api/v1/sync/events?after='+noticeBefore.n,{cookie}),200);
+    assert.ok(frame.events.some(e=>e.eventId===event.id&&e.type==='production.rerouted'));
+  }
+  assert.ok(!(await check(await send('/api/v1/sync/events?after='+noticeBefore.n,{cookie:staff}),200)).events.some(e=>e.eventId===event.id));
+  const originalEvent=await db.prepare("SELECT id,sequence FROM outbox_events WHERE entity_id=? AND event_type='order.submitted'")
+    .bind(rerouteOrder.batchId).first();
+  assert.ok((await check(await send('/api/v1/notifications',{cookie:kds}),200)).notifications.some(n=>n.id===originalEvent.id));
+  const barHistory=await check(await send('/api/v1/sync/events?after='+(originalEvent.sequence-1),{cookie:reenabled}),200);
+  assert.ok(!barHistory.events.some(e=>e.eventId===originalEvent.id));
+  const resultRace=await Promise.all([post(reroutePath(raceUnit),owner,transfer),post(`/production/units/${raceUnit}/start`,kds,{expectedVersion:1})]);
+  const statuses=resultRace.map(x=>x.status).sort();
+  assert.ok(statuses[0]===200&&[403,409].includes(statuses[1]),statuses.join(','));
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM production_events WHERE unit_id=?').bind(raceUnit).first()).n,1);
+  console.log('PASS: pending-only reroute, guard against Start race, configured active location route, atomic rollback, both stations notified, no new charge or changed original destination');
   await db.prepare("UPDATE memberships SET active=0 WHERE user_id=? AND location_id='restaurant'").bind(identities[1].id).run();
   await check(await send('/api/v1/tickets',{cookie:staff}),403,'FORBIDDEN');
   await check(await send('/api/v1/sync/events',{cookie:staff}),403,'FORBIDDEN');

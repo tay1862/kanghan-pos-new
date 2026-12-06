@@ -8,6 +8,7 @@ import { useCommand } from './use-command';
 import { OwnerCatalog,ownerCatalogTitle } from './owner-catalog';
 import { OwnerStaff,ownerStaffTitle } from './owner-staff';
 import { OwnerSettings,ownerSettingsTitle } from './owner-settings';
+import { OwnerReroute,rerouteAction,rerouteNotice } from './owner-reroute';
 import { useLocationUpdates } from './sync';
 import { useOrderOutbox } from './use-order-outbox';
 import { canReviewOrder } from './outbox';
@@ -194,17 +195,17 @@ function Workspace({api,me,locale,style,onExpired}:{api:Client;me:Identity;local
     </View>
     {pane==='production' && <View style={s.row}>{stations.map(x=><Action key={x.stationId} title={x.stationName}
       press={()=>setStation(x.stationId)} style={style} selected={station===x.stationId}/>)}</View>}
-    {openQueue && <OperationPanels key={JSON.stringify([me.userId,loc])} api={api} userId={me.userId} loc={loc} pane={pane}
+    {openQueue && <OperationPanels key={JSON.stringify([me.userId,loc])} owner={roles.includes('OWNER')} api={api} userId={me.userId} loc={loc} pane={pane}
       station={station} locale={locale} style={style} onExpired={onExpired}/>}
   </View>;
 }
 
-function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired}:{api:Client;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
+function OperationPanels({api,userId,loc,pane,station,locale,style,onExpired,owner}:{api:Client;owner:boolean;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   if(!openQueue)return null;
-  return <ConnectedPanel api={api} queue={openQueue} userId={userId} loc={loc} pane={pane} station={station} locale={locale} style={style} onExpired={onExpired}/>;
+  return <ConnectedPanel api={api} owner={owner} queue={openQueue} userId={userId} loc={loc} pane={pane} station={station} locale={locale} style={style} onExpired={onExpired}/>;
 }
 
-function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired}:{api:Client;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
+function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpired,owner}:{api:Client;owner:boolean;queue:ReturnType<typeof nativeQueue>;userId:string;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void}){
   const tx=useCommand(api,queue,userId,loc);
   const openStaffReceipts=useCallback(async()=>(await queue()).staffReceipts,[queue]);
   const updates=useLocationUpdates(api,queue,userId,loc,onExpired);
@@ -344,7 +345,7 @@ function ConnectedPanel({api,queue,userId,loc,pane,station,locale,style,onExpire
         <OwnerCatalog key={generation} api={api} loc={loc} userId={userId} locale={locale} theme={style} enabled={canMutate}
           submit={submit} onExpired={onExpired}/>}
     </>}
-    {pane!=='ownerCatalog'&&!draftTicket && (pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} loc={loc} pane={pane} station={station}
+    {pane!=='ownerCatalog'&&!draftTicket && (pane!=='production'||station) && <Panels key={JSON.stringify([pane,station,generation])} api={api} owner={owner} loc={loc} pane={pane} station={station}
       locale={locale} style={style} onExpired={onExpired} canMutate={canMutate} position={position} submit={submit} onRefresh={updates.acknowledge} open={queue} userId={userId}
       orderEnabled={orderEnabled} pendingOrders={orders.pending} enqueueOrder={orders.enqueue} acknowledged={acknowledged}
       pendingUnits={orders.units} enqueueUnit={orders.enqueueUnit} unitRevision={unitRevision}/>}
@@ -371,7 +372,7 @@ const inboxLabels={
   th:{title:'การแจ้งเตือน',unread:'ยังไม่ได้อ่าน',read:'อ่านแล้ว',mark:'ทำเครื่องหมายว่าอ่านแล้ว',order:'ออเดอร์ใหม่'},
   en:{title:'Notifications',unread:'Unread',read:'Read',mark:'Mark as read',order:'New production order'},
 };
-type Notice={id:string;type:'production.ready'|'ticket.bill_requested'|'order.submitted';occurredAt:string;readAt:string|null};
+type Notice={id:string;type:'production.ready'|'ticket.bill_requested'|'order.submitted'|'production.rerouted';occurredAt:string;readAt:string|null};
 type InboxPage={notifications:Notice[];unreadCount:number;nextCursor:number|null};
 function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
   api:Client;userId:string;loc:string;locale:Language;style:Layout;revision:number;onExpired:()=>void;
@@ -416,7 +417,7 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
       <Text accessibilityLiveRegion="polite" style={{color:style.ink}}>{n.unread}: {page.unreadCount}</Text>
       {page.notifications.length===0 && <Text style={{color:style.ink}}>{t.empty}</Text>}
       {page.notifications.map(item=><View key={item.id} style={s.section}>
-        <Text style={[s.copy,{color:style.ink}]}>{item.type==='production.ready'?o.ready:item.type==='ticket.bill_requested'?o.request:n.order} · {item.readAt?n.read:n.unread}</Text>
+        <Text style={[s.copy,{color:style.ink}]}>{item.type==='production.ready'?o.ready:item.type==='ticket.bill_requested'?o.request:item.type==='production.rerouted'?rerouteNotice(locale):n.order} · {item.readAt?n.read:n.unread}</Text>
         <Text style={{color:style.ink}}>{new Date(item.occurredAt).toLocaleString(locale)}</Text>
         {!item.readAt && <Action title={n.mark} style={style} disabled={Boolean(marking)} press={()=>void mark(item.id)}/>}
       </View>)}
@@ -424,11 +425,11 @@ function Inbox({api,userId,loc,locale,style,revision,onExpired}:{
     </>}
   </View>;
 }
-function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId,orderEnabled,pendingOrders,enqueueOrder,acknowledged,pendingUnits,enqueueUnit,unitRevision}:{
+function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMutation,position,submit,onRefresh,open,userId,orderEnabled,pendingOrders,enqueueOrder,acknowledged,pendingUnits,enqueueUnit,unitRevision,owner}:{
   api:Client;loc:string;pane:Pane;station:string;locale:Language;style:Layout;onExpired:()=>void;
   canMutate:boolean;position:string;onRefresh:()=>void;submit:Submit;open:Local;userId:string;
   orderEnabled:boolean;pendingOrders:PendingOrder[];enqueueOrder:Enqueue;acknowledged?:{versions:Record<string,number>};
-  pendingUnits:PendingUnit[];enqueueUnit:EnqueueUnit;unitRevision:number;
+  pendingUnits:PendingUnit[];enqueueUnit:EnqueueUnit;unitRevision:number;owner:boolean;
 }){
   const t=labels[locale],o=operations[locale],e=extra[locale];
   const [ticket,setTicket]=useState<string>();
@@ -443,6 +444,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
   const [search,setSearch]=useState('');
   const [filter,setFilter]=useState<string>();
   const [selection,selectUnit]=useState<Unit[]>([]);
+  const [rerouting,setRerouting]=useState<string>();
   const [unitSubmissionError,setUnitSubmissionError]=useState(false);
   const [merge,setMerge]=useState(false);
   const [voiding,setVoiding]=useState<string>();
@@ -477,7 +479,7 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
     }).finally(()=>{if(active)setPending(false);});
     return ()=>{active=false;};
   },[api,loc,pane,station,ticket,reload,cursor,search,filter,onExpired,open,userId]);
-  function change(next:()=>void){setPending(true);stage(undefined);setError(undefined);selectUnit([]);setProduct(undefined);setReason('');next();}
+  function change(next:()=>void){setPending(true);stage(undefined);setError(undefined);selectUnit([]);setProduct(undefined);setReason('');setRerouting(undefined);next();}
   function choose(x:Unit){
     selectUnit(old=>old.some(u=>u.id===x.id)?old.filter(u=>u.id!==x.id):
       old.length<25 && (!old.length||(old[0].status===x.status&&old[0].ticketId===x.ticketId))?[...old,x]:old);
@@ -522,6 +524,10 @@ function Panels({api,loc,pane,station,locale,style,onExpired,canMutate:allowMuta
           press={()=>{setUnitSubmissionError(false);
             void enqueueUnit(x.id,x.status==='PENDING'?'start':'ready',x.version).then(ok=>{if(!ok)setUnitSubmissionError(true);});
           }} style={style} disabled={!orderEnabled||pending||error!==undefined||pendingUnits.some(u=>u.id===x.id)}/>
+        {owner&&x.status==='PENDING'&&<Action title={rerouteAction(locale)} selected={rerouting===x.id} style={style} disabled={!canMutate}
+          press={()=>setRerouting(rerouting===x.id?undefined:x.id)}/>}
+        {owner&&x.status==='PENDING'&&rerouting===x.id&&<OwnerReroute key={`${x.id}:${x.version}`} api={api} unit={x} station={station}
+          loc={loc} userId={userId} locale={locale} theme={style} enabled={canMutate} submit={submit} onExpired={onExpired}/>}
         {pendingUnits.some(u=>u.id===x.id) && <Text accessibilityLiveRegion="polite" style={{color:style.ink}}>{productionQueueLabels[locale].provisional}</Text>}
         <Action title={e.pick} press={()=>choose(x)} selected={selection.some(u=>u.id===x.id)} style={style}
           disabled={!canMutate || (!!selection.length && (selection[0].status!==x.status||selection[0].ticketId!==x.ticketId))}/>

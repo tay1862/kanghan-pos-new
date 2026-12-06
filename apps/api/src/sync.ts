@@ -17,12 +17,19 @@ const scoped=`scoped AS (
   WHERE r.location_id=?1 AND r.user_id=?2 AND s.id=?3 AND s.expires_at>?4
 )`;
 const watermark=`(SELECT COALESCE(MAX(sequence),0) FROM outbox_events WHERE location_id=?1)`;
+const rerouteVisible=(event:string)=>`EXISTS(SELECT 1 FROM scoped WHERE role='OWNER')
+    OR (EXISTS(SELECT 1 FROM scoped WHERE role='PRODUCTION') AND EXISTS (
+      SELECT 1 FROM production_events p JOIN station_assignments a ON a.location_id=p.location_id
+        AND a.station_id IN (p.from_station_id,p.to_station_id) AND a.user_id=?2
+      WHERE p.location_id=?1 AND p.unit_id=${event}.entity_id AND p.version=${event}.entity_version
+    ))`;
 const inbox=`inbox AS (
   SELECT n.event_id,e.sequence,e.event_type,e.entity_id,e.created_at,n.read_at
   FROM notifications n JOIN outbox_events e ON e.location_id=n.location_id AND e.id=n.event_id
   WHERE n.location_id=?1 AND n.recipient_id=?2 AND EXISTS(SELECT 1 FROM scoped)
    AND (e.event_type='production.ready'
       OR (e.event_type='ticket.bill_requested' AND EXISTS(SELECT 1 FROM scoped WHERE role='OWNER'))
+      OR (e.event_type='production.rerouted' AND (${rerouteVisible('e')}))
       OR (e.event_type='order.submitted' AND EXISTS(SELECT 1 FROM scoped WHERE role='PRODUCTION')
         AND EXISTS(SELECT 1 FROM order_items i JOIN production_units u ON u.location_id=i.location_id AND u.item_id=i.id
           JOIN station_assignments a ON a.location_id=u.location_id AND a.station_id=u.station_id AND a.user_id=?2
@@ -106,13 +113,13 @@ export function registerSyncRoutes(app:Hono<Env>){
           e.entity_version AS entityVersion,e.created_at AS occurredAt,e.correlation_id AS correlationId,
           CASE
             WHEN e.event_type IN ('production.ready','product.availability.changed','catalog.changed') THEN 1
+            WHEN e.event_type='production.rerouted' THEN (${rerouteVisible('e')})
             WHEN e.event_type='ticket.bill_requested' THEN EXISTS(SELECT 1 FROM scoped WHERE role='OWNER')
             WHEN e.event_type IN ('ticket.created','ticket.moved','ticket.merged','order.item_voided')
               THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))
             WHEN e.event_type='order.submitted' THEN EXISTS(SELECT 1 FROM scoped WHERE role IN ('OWNER','STAFF'))
               OR EXISTS(SELECT 1 FROM scoped r JOIN order_items i ON i.location_id=?1 AND i.batch_id=e.entity_id
-                JOIN production_units u ON u.location_id=i.location_id AND u.item_id=i.id
-                JOIN station_assignments a ON a.location_id=u.location_id AND a.station_id=u.station_id AND a.user_id=?2
+                JOIN station_assignments a ON a.location_id=i.location_id AND a.station_id=i.station_snapshot AND a.user_id=?2
                 WHERE r.role='PRODUCTION')
             ELSE 0
           END AS visible
