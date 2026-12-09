@@ -7,7 +7,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T00 | Ready for review | Requirements and repository baseline documented privately. |
 | T01 | Ready for review | Expo 58.1.2 pinned. Frozen install, dependency checks, Hermes exports, native project generation, and local Worker username and D1 checks passed. Signed installation and store distribution remain pending. |
 | T02 | Blocked | Offline 512- and 576-dot Lao/Thai receipts and raster round-trip verified. M804 transport and Android/iPhone print runs need the device. |
-| T03 | Ready for review | D1 emulator checked concurrent commands, replay, conflict and rollback; not hosted D1. |
+| T03 | Ready for review | Local D1 verified zero-row behavior, CHECK preconditions, concurrent production and payment, original receipt replay and complete rollback. Hosted validation remains pending. |
 | T04 | Blocked | Local reconnect/dedup spike passed. Shop Wi-Fi and native push not tested. |
 | T05 | In progress | Frozen Bun workspace, lint, typecheck, units, bundle and local integration. Remote CI result not claimed. |
 | T06 | In progress | Localized mobile preview; all 25 screens and physical accessibility acceptance incomplete. |

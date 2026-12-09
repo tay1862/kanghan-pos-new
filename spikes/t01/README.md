@@ -20,6 +20,8 @@ node probes/t04.mjs
 
 They use the local Miniflare runtime only. Their outputs are not proof of hosted D1, real staff logins, network coverage, native push delivery, or financial readiness.
 
+The T03 probe measures a zero-row UPDATE directly and checks the same CHECK precondition pattern used by the API. Its synthetic ledger exercises competing changes to a production unit, partial payment, replay of the original receipt after settlement, and rollback after a late batch error. Run `bun run --cwd apps/api check:local-api` from the repository root to verify the existing API command path separately.
+
 The test-only auth probe additionally exercises a disposable user in local D1. Do not expose this fixture as an auth endpoint:
 
 ```sh
