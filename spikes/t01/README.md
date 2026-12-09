@@ -1,8 +1,10 @@
 # T01 compatibility fixtures
 These are disposable probes, not deployable apps or production infrastructure.
 
-Requirements: Node 24.22.3 and Bun 1.4.5 (or compatible versions verified later).
-- Mobile: in `mobile/`, run `bun install --frozen-lockfile`, `bun run check` and `bun run export:smoke`. The outputs are JS/Hermes bundles, not signed native binaries.
+Use Node 24.22.3 and Bun 1.4.5 to reproduce the checks.
+
+- Mobile: in `mobile/`, run `bun install --frozen-lockfile`, `bun run check` and `bun run export:smoke`. The fixture pins Expo 58.1.2, Expo Dev Client 58.0.22, React 19.3.0 and React Native 0.88.1. Metro exports Hermes bundles for iOS and Android.
+- Native project generation: in a disposable copy of `mobile/`, run `bunx --no-install expo prebuild --platform android --no-install --skip-dependency-update react,react-native` or use `--platform ios`. Android compilation requires the Android SDK and toolchain. iOS compilation and signing require macOS and Xcode or a configured macOS build runner.
 - Worker: in `worker/`, run `bun install --frozen-lockfile`, `bun test`, and `bunx --no-install wrangler deploy --dry-run --outdir dist`. The last command builds without publishing.
 - Optional loopback check on a machine that allows local Workers: `bun run dev --port 8789 --ip 127.0.0.1`. GET `/health` and `/compat`. The latter checks a local D1 SELECT and username plugin initialization, not login or financial transactions. Do not use this Wrangler config without `--dry-run` for deployment, provision its placeholder database ID, or store real credentials in this fixture.
 

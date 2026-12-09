@@ -5,7 +5,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | Task | State | Evidence and gap |
 | --- | --- | --- |
 | T00 | Ready for review | Requirements and repository baseline documented privately. |
-| T01 | Blocked for release | JS exports, Worker dry-run and local username compatibility verified; signed install/distribution not verified. |
+| T01 | Ready for review | Expo 58.1.2 pinned. Frozen install, dependency checks, Hermes exports, native project generation, and local Worker username and D1 checks passed. Signed installation and store distribution remain pending. |
 | T02 | Blocked | Physical DPDA M804 + representative Android/iPhone unavailable for paper, cut and recovery tests. |
 | T03 | Ready for review | D1 emulator checked concurrent commands, replay, conflict and rollback; not hosted D1. |
 | T04 | Blocked | Local reconnect/dedup spike passed. Shop Wi-Fi and native push not tested. |
