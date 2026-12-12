@@ -8,7 +8,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T01 | Ready for review | Expo 58.1.2 pinned. Frozen install, dependency checks, Hermes exports, native project generation, and local Worker username and D1 checks passed. Signed installation and store distribution remain pending. |
 | T02 | Blocked | Offline 512- and 576-dot Lao/Thai receipts and raster round-trip verified. M804 transport and Android/iPhone print runs need the device. |
 | T03 | Ready for review | Local D1 verified zero-row behavior, CHECK preconditions, concurrent production and payment, original receipt replay and complete rollback. Hosted validation remains pending. |
-| T04 | Blocked | Local reconnect/dedup spike passed. Shop Wi-Fi and native push not tested. |
+| T04 | Blocked | Loopback WSS delivery, forced reconnect, cursor replay and dedup verified. Station Wi-Fi/cellular coverage and native push await field tests. |
 | T05 | In progress | Frozen Bun workspace, lint, typecheck, units, bundle and local integration. Remote CI result not claimed. |
 | T06 | In progress | Localized mobile preview; all 25 screens and physical accessibility acceptance incomplete. |
 | T07 | In progress | Actual Worker username sessions, public signup disabled, location/role guards, active membership lookup and logout verified locally; Owner provisioning/reset/recovery not production-ready. |

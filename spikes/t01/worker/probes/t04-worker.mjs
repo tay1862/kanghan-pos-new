@@ -1,29 +1,74 @@
-const events = Object.freeze([
-  { cursor: 1, id: 'event-1', location: 'demo-shop', type: 'ORDER_ACCEPTED' },
-  { cursor: 2, id: 'event-2', location: 'demo-shop', type: 'READY' },
-  { cursor: 3, id: 'event-3', location: 'demo-resort', type: 'READY' },
-  { cursor: 4, id: 'event-4', location: 'demo-shop', type: 'READY' },
-]);
+import { DurableObject } from 'cloudflare:workers';
 
-// Fixed public synthetic fixtures only. Not the production socket or auth.
-export default {
+// The local fixture keeps WebSockets owned by one Durable Object across requests.
+export class T04SocketFixture extends DurableObject {
+  events = [];
+  sockets = new Set();
+  cursor = 0;
+
+  view(after) {
+    return {
+      cursor: this.cursor,
+      items: this.events.filter((item) => item.location === 'demo-shop' && item.cursor > after),
+    };
+  }
+
   fetch(request) {
+    const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/snapshot') {
+      return Response.json(this.view(0));
+    }
+
+    if (request.method === 'POST') {
+      if (url.pathname === '/fixture/disconnect') {
+        for (const socket of this.sockets) socket.close(4001, 'Fixture interruption');
+        this.sockets.clear();
+        return Response.json({ cursor: this.cursor });
+      }
+      if (url.pathname === '/fixture/shop' || url.pathname === '/fixture/resort') {
+        const location = url.pathname === '/fixture/shop' ? 'demo-shop' : 'demo-resort';
+        this.cursor += 1;
+        const event = { cursor: this.cursor, id: `event-${this.cursor}`, location, type: 'READY' };
+        this.events.push(event);
+
+        if (location === 'demo-shop') {
+          const data = JSON.stringify({ cursor: this.cursor, items: [event] });
+          for (const socket of this.sockets) {
+            if (socket.readyState === WebSocket.OPEN) socket.send(data);
+          }
+        }
+        return Response.json(event, { status: 201 });
+      }
+    }
+
+    if (request.method !== 'GET' || url.pathname !== '/realtime') {
+      return new Response('Fixture route not found', { status: 404 });
+    }
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('WebSocket required', { status: 426 });
     }
+
+    const value = url.searchParams.get('after');
+    const after = Number(value);
+    if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(after) || after > this.cursor) {
+      return new Response('Invalid cursor', { status: 400 });
+    }
+
     const pair = new WebSocketPair();
-    pair[1].accept();
-    pair[1].addEventListener('message', (event) => {
-      let message;
-      try { message = JSON.parse(event.data); }
-      catch { pair[1].close(1008, 'Invalid event request'); return; }
-      if (!message || !Number.isSafeInteger(message.after) || message.after < 0 || !Number.isSafeInteger(message.upTo)) {
-        pair[1].close(1008, 'Invalid cursor');
-        return;
-      }
-      pair[1].send(JSON.stringify(events.filter(item =>
-        item.location === 'demo-shop' && item.cursor > message.after && item.cursor <= message.upTo)));
-    });
+    const socket = pair[1];
+    socket.accept();
+    this.sockets.add(socket);
+    const forget = () => this.sockets.delete(socket);
+    socket.addEventListener('close', forget, { once: true });
+    socket.addEventListener('error', forget, { once: true });
+    socket.send(JSON.stringify(this.view(after)));
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+}
+
+export default {
+  fetch(request, env) {
+    const id = env.WSS_FIXTURE.idFromName('t04-loopback');
+    return env.WSS_FIXTURE.get(id).fetch(request);
   },
 };

@@ -22,6 +22,8 @@ They use the local Miniflare runtime only. Their outputs are not proof of hosted
 
 The T03 probe measures a zero-row UPDATE directly and checks the same CHECK precondition pattern used by the API. Its synthetic ledger exercises competing changes to a production unit, partial payment, replay of the original receipt after settlement, and rollback after a late batch error. Run `bun run --cwd apps/api check:local-api` from the repository root to verify the existing API command path separately.
 
+The T04 probe uses OpenSSL to create a temporary certificate trusted by the Node process and measures HTTPS publication to WSS receipt on loopback. A local Durable Object holds synthetic events and subscriptions across requests. The probe reports p50, p95 and max for 40 connected deliveries and 10 forced reconnects. Assertions cover the gap between snapshot and subscription, cursor replay, duplicate event IDs and filtering another location from snapshot and replay. Timing starts immediately before the HTTPS publish or reconnect request and ends when the WSS frame arrives.
+
 The test-only auth probe additionally exercises a disposable user in local D1. Do not expose this fixture as an auth endpoint:
 
 ```sh
