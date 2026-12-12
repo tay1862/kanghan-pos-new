@@ -12,16 +12,21 @@ jobs:
       WRANGLER_SEND_METRICS: "false"
       EXPO_NO_TELEMETRY: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: "24"
-      - uses: oven-sh/setup-bun@v2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run --cwd apps/api check:bundle
+      - run: bun run --cwd apps/api check:environments
       - run: bun run --cwd apps/api check:local-api
       - run: bun run --cwd apps/mobile check:deps
+        env:
+          EXPO_OFFLINE: "1"
       - run: bun run --cwd apps/mobile export:smoke

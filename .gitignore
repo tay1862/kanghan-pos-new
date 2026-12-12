@@ -9,4 +9,11 @@ android/
 .env.*
 !.env.example
 .dev.vars
+.dev.vars.*
+credentials.json
+*.pem
+*.p8
+*.p12
+*.jks
+*.keystore
 *.log

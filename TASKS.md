@@ -9,7 +9,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T02 | Blocked | Offline 512- and 576-dot Lao/Thai receipts and raster round-trip verified. M804 transport and Android/iPhone print runs need the device. |
 | T03 | Ready for review | Local D1 verified zero-row behavior, CHECK preconditions, concurrent production and payment, original receipt replay and complete rollback. Hosted validation remains pending. |
 | T04 | Blocked | Loopback WSS delivery, forced reconnect, cursor replay and dedup verified. Station Wi-Fi/cellular coverage and native push await field tests. |
-| T05 | In progress | Frozen Bun workspace, lint, typecheck, units, bundle and local integration. Remote CI result not claimed. |
+| T05 | In progress | Frozen Bun workspace and read-only CI workflow. Development and staging Worker bundles, D1 migrations and database isolation verified locally. Hosted CI for this branch is pending. |
 | T06 | In progress | Localized mobile preview; all 25 screens and physical accessibility acceptance incomplete. |
 | T07 | In progress | Actual Worker username sessions, public signup disabled, location/role guards, active membership lookup and logout verified locally; Owner provisioning/reset/recovery not production-ready. |
 | T08 | In progress | Auth/core/order migrations applied to disposable D1. Command receipt, audit and outbox atomic; injected failure rolled back. Hosted migrations and recovery not tested. |

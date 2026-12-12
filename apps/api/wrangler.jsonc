@@ -1,10 +1,45 @@
 {
+  "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "kanghan-api-dev-unbound",
   "main": "src/app.ts",
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  "preview_urls": false,
   "env": {
-    "staging": {"name":"kanghan-api-staging-unbound","workers_dev":false}
+    "development": {
+      "name": "kanghan-api-development-local",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": { "BETTER_AUTH_URL": "http://localhost:8787" },
+      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "kanghan-development-local",
+          // Reserved ID for the local D1 emulator.
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations",
+          "remote": false
+        }
+      ]
+    },
+    "staging": {
+      "name": "kanghan-api-staging",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": { "BETTER_AUTH_URL": "" },
+      "secrets": { "required": ["BETTER_AUTH_SECRET"] },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "kanghan-staging",
+          // Replace this reserved ID only when provisioning approved staging.
+          "database_id": "00000000-0000-4000-8000-000000000002",
+          "migrations_dir": "migrations",
+          "remote": false
+        }
+      ]
+    }
   }
 }

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "check:bundle": "wrangler deploy --dry-run --env= --outdir dist",
+    "check:environments": "bash tests/check-environments.sh",
     "check:local-api": "bash tests/run-local.sh"
   },
   "dependencies": {
