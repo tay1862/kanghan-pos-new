@@ -92,7 +92,7 @@ export async function execute(
   if (prior) return replay(prior);
   try {
     const plan = await buildPlan(hash);
-    // Existing production and merge handlers already include record() in their statement lists.
+    // Existing production handlers already include record() in their statement lists.
     const writes = Array.isArray(plan) ? plan : [
       ...plan.writes, ...record(c, hash, plan.event, plan.result?.sql, plan.result?.args),
     ];

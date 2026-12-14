@@ -1,6 +1,6 @@
 import {
-  billRequested, createTicketInput, openedDay, openDayInput, orderSubmitted, requestBillInput, submitOrderInput,
-  ticketCreated, ticketDetail, ticketList, ticketQuery,
+  billRequested, createTicketInput, mergeTicketsInput, moveTicketInput, openedDay, openDayInput, orderSubmitted,
+  requestBillInput, submitOrderInput, ticketCreated, ticketDetail, ticketList, ticketMoved, ticketQuery, ticketsMerged,
 } from '@kanghan/contracts';
 import { z } from 'zod';
 
@@ -10,6 +10,7 @@ const ticket = {
   guestName: 'ກຸ່ມ A', note: '', status: 'OPEN', version: 1, businessDayId: day.id, createdAt: '2026-12-14T04:30:00.000Z',
 };
 const card = { ...ticket, itemSubtotalLak: 0, samePositionCount: 1, portionCount: 0, readyCount: 0 };
+const target = { ticketId: '50000000-0000-4000-8000-000000000005', ticketNo: 43 };
 const requestId = '50000000-0000-4000-8000-000000000003';
 const location = { name: 'X-Location-Id', in: 'header', required: true, schema: { type: 'string', maxLength: 80 }, example: 'restaurant' };
 const ticketId = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' }, example: ticket.id };
@@ -106,8 +107,42 @@ const api = {
         parameters: [location, ticketId],
         responses: {
           ...common, 404: reference('NotFound'),
-          200: success('Portions ordered by batch time, batch, item and ordinal.', ticketDetail,
-            { ...card, mergedInto: null, portions: [] }),
+          200: success('Portions retain their original ticket. Move history is in commit order. A merged source links to the final destination.', ticketDetail,
+            { ...card, status: 'MERGED', version: 3, mergedInto: target.ticketId, mergeTarget: { ...target, position: 'ສາລາ 7' },
+              moveHistory: [{ from: 'ສວນ 5', to: card.position, actorId: 'staff-a', movedAt: '2026-12-14T04:45:00.000Z' }], portions: [] }),
+        },
+      },
+    },
+    '/tickets/{id}/move': {
+      post: {
+        operationId: 'moveTicket', summary: 'Owner or Staff changes the position of one active ticket',
+        description: 'Use the exact current version. A duplicate position requires explicit confirmation with confirmDuplicate and a new key. Groups remain separate. A pending bill request is preserved.',
+        parameters: [...mutationHeaders, ticketId],
+        requestBody: body(moveTicketInput, { expectedVersion: 1, position: 'ສາລາ 7' }),
+        responses: {
+          ...writeErrors, 404: reference('NotFound'),
+          200: success('Position and history committed.', ticketMoved,
+            { id: ticket.id, position: 'ສາລາ 7', status: 'OPEN', version: 2 }),
+          409: failure('DUPLICATE_POSITION, TICKET_CONFLICT, TICKET_LOCKED, BILL_PROTECTED, DAY_CLOSED, TICKET_MERGED or IDEMPOTENCY_MISMATCH.',
+            'DUPLICATE_POSITION', target),
+          422: failure('The trimmed position is already assigned to this ticket.', 'POSITION_UNCHANGED'),
+        },
+      },
+    },
+    '/tickets/merge': {
+      post: {
+        operationId: 'mergeTickets', summary: 'Owner or Staff combines two eligible groups into the selected target',
+        description: 'Submit both current versions in the same location and open day. Checkout, paid and split history block the operation. The target keeps its position and returns to OPEN. A merged ticket must be reviewed at the returned destination before a new command.',
+        parameters: mutationHeaders,
+        requestBody: body(mergeTicketsInput, { sourceId: ticket.id, targetId: target.ticketId, sourceVersion: 3, targetVersion: 2 }),
+        responses: {
+          ...writeErrors, 404: reference('NotFound'),
+          200: success('Merged ticket IDs, new versions, active portions and item subtotal in LAK.', ticketsMerged,
+            { sourceId: ticket.id, targetId: target.ticketId, sourceVersion: 4, targetVersion: 3, targetTicketNo: target.ticketNo,
+              portionCount: 3, itemSubtotalLak: 145000 }),
+          409: failure('TICKET_CONFLICT, TICKET_LOCKED, BILL_PROTECTED, ALLOCATION_CONFLICT, DAY_CLOSED, TICKET_MERGED or IDEMPOTENCY_MISMATCH.',
+            'TICKET_MERGED', target),
+          422: failure('The combined subtotal exceeds the safe integer LAK limit.', 'INVALID_TOTAL'),
         },
       },
     },

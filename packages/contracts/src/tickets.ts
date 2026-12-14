@@ -21,6 +21,25 @@ export const createTicketInput = z.strictObject({
   businessDayId: identifier.optional(),
 });
 export const requestBillInput = z.strictObject({ expectedVersion: version });
+// Keep the existing field order for commands saved before confirmDuplicate was available.
+export const moveTicketInput = requestBillInput.extend({
+  position: ticketPosition,
+  confirmDuplicate: z.boolean().optional(),
+});
+export const mergeTicketsInput = z.strictObject({
+  sourceId: z.uuid(), targetId: z.uuid(), sourceVersion: version, targetVersion: version,
+}).refine(data => data.sourceId !== data.targetId, { message: 'Choose two distinct tickets.' });
+export type MergeTicketsInput = z.infer<typeof mergeTicketsInput>;
+
+export const ticketMoved = z.strictObject({
+  id: z.uuid(), position: ticketPosition, status: z.enum(['OPEN', 'BILL_REQUESTED']), version,
+});
+export const ticketsMerged = z.strictObject({
+  sourceId: z.uuid(), targetId: z.uuid(), targetVersion: version,
+  // Receipts issued before T12 contain only the three fields above.
+  sourceVersion: version.optional(), targetTicketNo: version.optional(),
+  itemSubtotalLak: wholeKip.optional(), portionCount: z.number().int().nonnegative().optional(),
+});
 export const ticketQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   after: z.coerce.number().int().nonnegative().default(0),
@@ -57,7 +76,12 @@ export const ticketList = z.object({
 });
 export const ticketDetail = summary.extend({
   mergedInto: identifier.nullable(),
+  mergeTarget: z.object({ ticketId: identifier, ticketNo: version, position: ticketPosition }).optional(),
+  moveHistory: z.array(z.object({
+    from: ticketPosition, to: ticketPosition, actorId: identifier, movedAt: z.iso.datetime(),
+  })).optional(),
   portions: z.array(z.object({
+    originalTicketId: identifier,
     batchId: identifier, submittedAt: z.iso.datetime(), itemId: identifier, productId: identifier,
     name: z.string(), names: z.record(z.string(), z.string()), quantity: z.number().int().positive(),
     categoryId: identifier.nullable(), categoryName: z.string().nullable(), unitPriceLak: wholeKip, note: z.string(),

@@ -60,7 +60,7 @@ Repeat a mutation with the original UUID idempotency key and same normalized bod
 
 ## Ticket and order API
 
-Generate the six OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses the shared [ticket](packages/contracts/src/tickets.ts) and [order](packages/contracts/src/orders.ts) schemas.
+Generate the eight OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses the shared [ticket](packages/contracts/src/tickets.ts) and [order](packages/contracts/src/orders.ts) schemas.
 
 After the Owner opens a business day, load `GET /api/v1/tickets`. Save the open day ID with a new ticket draft and send it as `businessDayId`. Use a stable `clientTicketId` UUID. A duplicate position returns the first matching ticket ID and number. Open that ticket or confirm a separate group with `confirmDuplicate` and a new command key.
 
@@ -83,3 +83,19 @@ Independent appends may share the same observed `expectedVersion`. It is optiona
 HTTP 201 returns the batch subtotal in LAK, committed ticket version, station IDs and portion IDs. A product or route failure returns HTTP 422 with the zero-based `error.details.itemIndex`. Keep the entire draft for review. On `PRICE_CHANGED`, reload the menu and confirm the revised draft with a fresh key. For a lost response, look up the original command or retry with its original key and body first.
 
 The [order probe](spikes/t01/worker/probes/orders.mjs) checks simultaneous submissions, exact replay and rollback after silent omissions and thrown errors. To check the upgrade from T05, build the local fixture Worker in a separate checkout of `dd66152` with `bun run --cwd apps/api check:local-api`. Run the same check on this branch, then pass the absolute path of the old `apps/api/dist/local/local-test-worker.js` to `node spikes/t01/worker/probes/orders-upgrade.mjs`. The probe creates a temporary local D1 shared by the two Worker versions.
+
+## Moving and merging tickets
+
+Owner and Staff can move or merge eligible tickets within the selected location and open business day. Send the current versions and a fresh UUID command key. On an uncertain result, look up or repeat the original command before changing the draft.
+
+| Endpoint under `/api/v1` | Request | Effect |
+|---|---|---|
+| `POST /tickets/:id/move` | `expectedVersion`, `position`, optional `confirmDuplicate` | Changes the position and appends a history entry. The ticket number, pending bill request and production IDs stay intact. |
+| `POST /tickets/merge` | `sourceId`, `targetId`, `sourceVersion`, `targetVersion` | Moves batches and active allocations into the selected target. The source becomes MERGED. The target keeps its position and returns to OPEN. |
+| `GET /tickets/:id` | Ticket ID | Includes `moveHistory` when present, the original ticket ID of each portion, and the final `mergedInto` and `mergeTarget` for a merged source. |
+
+If a position is occupied, `DUPLICATE_POSITION` identifies the existing group. Confirm a separate group with `confirmDuplicate: true` and a new key. If a source was merged, `TICKET_MERGED` identifies the destination. Retrieve it and review the intended action with the user. The server never forwards a write automatically.
+
+Migration `0011` protects the move history, merge edges and original order ownership. The Worker checks the current CHECKOUT state and rejects a ticket with multiple bills or any bill outside OPEN. The [transfer probe](spikes/t01/worker/probes/transfers.mjs) uses a PAID bill and a SUPERSEDED parent alongside an open bill to exercise those restrictions. T15 and T16 must integrate financial locks, split history and payment records when those workflows exist.
+
+To test the migration, build the local fixture Worker in a clean checkout of `c486925` (T11) using `bun run --cwd apps/api check:local-api`. Build the current branch the same way and pass the absolute path of the T11 fixture bundle to `node spikes/t01/worker/probes/transfers-upgrade.mjs`. Both Workers use a private synthetic D1.

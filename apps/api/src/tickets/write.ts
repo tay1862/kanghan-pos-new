@@ -1,8 +1,10 @@
-import { createTicketInput, openDayInput, requestBillInput, ticketPosition } from '@kanghan/contracts';
+import { createTicketInput, moveTicketInput, openDayInput, requestBillInput } from '@kanghan/contracts';
 import type { Hono } from 'hono';
 import { ApiError, type Command, execute, guard, statement } from '../commands';
 import { type Env, command, input, json, requireRole, uuid } from '../http';
 import { activeStatus, ticketRoles } from './read';
+import { mergedTicketError } from './redirect';
+import { readTransferState, transferConflict, transferGuard } from './transfer';
 
 export function businessDate(epoch: number, timezone: string) {
   const parts = new Intl.DateTimeFormat('en', {
@@ -80,36 +82,83 @@ export function registerTicketWrites(app: Hono<Env>) {
     return json(c, result, 201);
   });
 
-  app.post('/api/v1/tickets/:id/:action', async c => {
+  app.post('/api/v1/tickets/:id/move', async c => {
     requireRole(c, ...ticketRoles);
     const id = c.req.param('id');
-    const action = c.req.param('action');
-    if (!uuid.safeParse(id).success || (action !== 'move' && action !== 'request-bill')) throw new ApiError('NOT_FOUND', 404);
-    const data = action === 'move' ? await input(c, requestBillInput.extend({ position: ticketPosition })) : await input(c, requestBillInput);
+    if (!uuid.safeParse(id).success) throw new ApiError('NOT_FOUND', 404);
+    const data = await input(c, moveTicketInput);
+    const { position, expectedVersion, confirmDuplicate } = data;
     const cmd = command(c);
     const { db, location } = cmd;
-    const result = await execute(cmd, ticketRoles, [action, id, data], async () => {
+    const duplicate = `${samePosition} AND id<>?`;
+    const result = await execute(cmd, ticketRoles, ['move', id, data], async () => {
+      const old = await readTransferState(cmd, id);
+      if (!old) throw new ApiError('NOT_FOUND', 404);
+      const conflict = await transferConflict(cmd, old, expectedVersion);
+      if (conflict) throw conflict;
+      if (position === old.position) throw new ApiError('POSITION_UNCHANGED', 422);
+      const version = expectedVersion + 1;
+      const historyId = crypto.randomUUID();
+      return {
+        writes: [
+          transferGuard(cmd, old),
+          guard(cmd, `?=1 OR NOT EXISTS(${duplicate})`, Number(Boolean(confirmDuplicate)), location, old.business_day_id, position, id),
+          statement(db, 'UPDATE tickets SET position=?,version=? WHERE location_id=? AND id=?', position, version, location, id),
+          guard(cmd, 'changes()=1'),
+          statement(db, `INSERT INTO ticket_location_history(id,location_id,ticket_id,actor_id,old_position,new_position,created_at)
+            VALUES(?,?,?,?,?,?,?)`, historyId, location, id, cmd.actor, old.position, position, cmd.time),
+          guard(cmd, 'changes()=1'),
+        ],
+        event: {
+          action: 'ticket.move', eventType: 'ticket.moved', entity: id, version,
+          body: { id, position, status: old.status, version },
+          before: { position: old.position, status: old.status, version: old.version },
+        },
+      };
+    }, async () => {
+      const row = await readTransferState(cmd, id);
+      if (!row) return new ApiError('NOT_FOUND', 404);
+      const conflict = await transferConflict(cmd, row, expectedVersion);
+      if (conflict) return conflict;
+      if (!confirmDuplicate) {
+        const existing = await statement(db, `${duplicate} ORDER BY ticket_no LIMIT 1`, location, row.business_day_id, position, id)
+          .first<{ ticketId: string; ticketNo: number }>();
+        if (existing) return new ApiError('DUPLICATE_POSITION', 409, existing);
+      }
+      return new ApiError('DEPENDENCY_UNAVAILABLE', 503);
+    });
+    return json(c, result);
+  });
+
+  app.post('/api/v1/tickets/:id/request-bill', async c => {
+    requireRole(c, ...ticketRoles);
+    const id = c.req.param('id');
+    if (!uuid.safeParse(id).success) throw new ApiError('NOT_FOUND', 404);
+    const data = await input(c, requestBillInput);
+    const cmd = command(c);
+    const { db, location } = cmd;
+    const result = await execute(cmd, ticketRoles, ['request-bill', id, data], async () => {
       const old = await statement(db, 'SELECT version,status,position FROM tickets WHERE location_id=? AND id=?', location, id)
         .first<{ version: number; position: string; status: string }>();
       if (!old) throw new ApiError('NOT_FOUND', 404);
-      const move = action === 'move';
-      const position = 'position' in data && typeof data.position === 'string' ? data.position : old.position;
-      const status = move ? old.status : 'BILL_REQUESTED';
+      if (old.status === 'MERGED') throw await mergedTicketError(cmd, id);
       const version = data.expectedVersion + 1;
       if (!Number.isSafeInteger(version)) throw new ApiError('TICKET_CONFLICT', 409);
       return {
         writes: [
           guard(cmd, `EXISTS(SELECT 1 FROM tickets t JOIN business_days d ON d.location_id=t.location_id AND d.id=t.business_day_id
-            WHERE t.location_id=? AND t.id=? AND t.version=? AND (t.status='OPEN' OR (?=1 AND t.status='BILL_REQUESTED'))
-              AND d.status='OPEN')`, location, id, data.expectedVersion, Number(move)),
-          statement(db, 'UPDATE tickets SET position=?,status=?,version=? WHERE location_id=? AND id=?', position, status, version, location, id),
-          ...(move ? [statement(db, 'INSERT INTO ticket_location_history VALUES(?,?,?,?,?,?,?)',
-            crypto.randomUUID(), location, id, cmd.actor, old.position, position, cmd.time)] : []),
+            WHERE t.location_id=? AND t.id=? AND t.version=? AND t.status='OPEN' AND d.status='OPEN')`,
+            location, id, data.expectedVersion),
+          statement(db, "UPDATE tickets SET status='BILL_REQUESTED',version=? WHERE location_id=? AND id=?", version, location, id),
+          guard(cmd, 'changes()=1'),
         ],
-        event: { action: `ticket.${action}`, eventType: move ? 'ticket.moved' : 'ticket.bill_requested', entity: id, version,
-          body: { id, position, status, version }, before: old },
+        event: { action: 'ticket.request-bill', eventType: 'ticket.bill_requested', entity: id, version,
+          body: { id, position: old.position, status: 'BILL_REQUESTED', version }, before: old },
       };
-    }, async () => new ApiError('TICKET_CONFLICT', 409));
+    }, async () => {
+      const row = await readTransferState(cmd, id);
+      return row?.status === 'MERGED' ? mergedTicketError(cmd, id) : new ApiError('TICKET_CONFLICT', 409);
+    });
     return json(c, result);
   });
 }

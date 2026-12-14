@@ -2,6 +2,7 @@ import { ticketQuery } from '@kanghan/contracts';
 import type { Hono } from 'hono';
 import { ApiError, statement } from '../commands';
 import { type Env, json, requireRole, uuid } from '../http';
+import { type MergeTarget, destination } from './redirect';
 
 export const ticketRoles = ['OWNER', 'STAFF'] as const;
 export const activeStatus = "('OPEN','BILL_REQUESTED','CHECKOUT')";
@@ -48,21 +49,25 @@ export function registerTicketReads(app: Hono<Env>) {
     if (!id.success) throw new ApiError('NOT_FOUND', 404);
     const location = c.get('location');
     const db = c.get('db');
-    const [ticket, portions] = await db.batch([
-      statement(db, `SELECT ${fields},(SELECT target_id FROM ticket_merges m
-        WHERE m.location_id=t.location_id AND m.source_id=t.id) AS mergedInto
-        FROM tickets t WHERE t.location_id=? AND t.id=?`, location, id.data),
-      statement(db, `SELECT b.id AS batchId,b.created_at AS submittedAt,i.id AS itemId,i.product_id AS productId,
+    const [ticket, portions, target, moves] = await db.batch([
+      statement(db, `SELECT ${fields} FROM tickets t WHERE t.location_id=? AND t.id=?`, location, id.data),
+      statement(db, `SELECT b.id AS batchId,b.original_ticket_id AS originalTicketId,b.created_at AS submittedAt,
+        i.id AS itemId,i.product_id AS productId,
         i.name_snapshot AS name,h.names_json AS namesJson,i.qty AS quantity,h.category_id AS categoryId,
         h.category_name AS categoryName,i.unit_price_lak AS unitPriceLak,i.note,
         u.id AS unitId,u.ordinal,u.station_id AS stationId,i.station_snapshot AS destinationStationId,
         i.station_name_snapshot AS destinationStationName,u.status,u.version
         ${units} LEFT JOIN order_item_catalog h ON h.location_id=i.location_id AND h.item_id=i.id
         WHERE b.location_id=? AND b.ticket_id=? ORDER BY b.created_at,b.id,i.id,u.ordinal`, location, id.data),
-    ]) as [{ results: object[] }, { results: { namesJson: string | null }[] }];
+      destination(db, location, id.data),
+      statement(db, `SELECT old_position AS "from",new_position AS "to",actor_id AS actorId,created_at AS movedAt
+        FROM ticket_location_history WHERE location_id=? AND ticket_id=? ORDER BY rowid`, location, id.data),
+    ]) as [{ results: object[] }, { results: { namesJson: string | null }[] }, { results: MergeTarget[] }, { results: object[] }];
     if (!ticket.results.length) throw new ApiError('NOT_FOUND', 404);
     return json(c, {
-      ...ticket.results[0], portions: portions.results.map(({ namesJson, ...row }) => ({ ...row, names: JSON.parse(namesJson ?? '{}') })),
+      ...ticket.results[0], mergedInto: target.results[0]?.ticketId ?? null, mergeTarget: target.results[0],
+      moveHistory: moves.results.length ? moves.results : undefined,
+      portions: portions.results.map(({ namesJson, ...row }) => ({ ...row, names: JSON.parse(namesJson ?? '{}') })),
     });
   });
 }

@@ -7,3 +7,4 @@ cd ../../spikes/t01/worker
 bun install --frozen-lockfile
 node probes/api.mjs
 node probes/orders.mjs
+node probes/transfers.mjs
