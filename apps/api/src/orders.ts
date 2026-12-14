@@ -4,110 +4,15 @@ import type { Db } from './auth/config';
 import { ApiError,execute,guard,record,statement } from './commands';
 import type { Env } from './http';
 import { command,input,json,requireRole,uuid,ver } from './http';
-type Product={id:string;name:string;price_lak:number;available:number;primary_station_id:string|null;default_station_id:string|null};
-type Route={id:string;name:string;active:number;priority:number};
 type Unit={id:string;station_id:string;status:string;version:number};
-const orders=z.object({
-  catalogVersion:ver,
-  items:z.array(z.object({productId:z.string().min(1).max(80),quantity:z.number().int().min(1).max(30),
-    note:z.string().trim().max(250).default('')}).strict()).min(1).max(12),
-}).strict().refine(b=>b.items.reduce((total,item)=>total+item.quantity,0)<=30);
-const currentCatalog=(db:Db,loc:string)=>statement(db,'SELECT catalog_version FROM business_locations WHERE id=?',loc).first<{catalog_version:number}>();
 const editable=['OWNER','STAFF'] as const;
 const production=['OWNER','PRODUCTION'] as const;
 const assigned=(db:Db,loc:string,actor:string,station:string)=>statement(db,`SELECT 1 AS ok FROM station_assignments
   WHERE location_id=? AND user_id=? AND station_id=?`,loc,actor,station).first<{ok:number}>();
-const ticketInfo=(db:Db,loc:string,id:string)=>statement(db,`SELECT t.status,d.status AS day_status FROM tickets t
-  JOIN business_days d ON d.id=t.business_day_id AND d.location_id=t.location_id
-  WHERE t.location_id=? AND t.id=?`,loc,id).first<{status:string;day_status:string}>();
 const inspect=(db:Db,loc:string,unit:string)=>statement(db,`SELECT id,station_id,status,version FROM production_units
   WHERE location_id=? AND id=?`,loc,unit).first<Unit>();
 
 export function registerOrderRoutes(app:Hono<Env>){
-  app.get('/api/v1/products',async c=>{
-    requireRole(c,...editable);
-    const db=c.get('db');
-    const loc=c.get('location');
-    const after=c.req.query('after')??'';
-    if(after.length>80) throw new ApiError('INVALID_INPUT',400);
-    // Version and product page come from the same SQL snapshot.
-    const row=await statement(db,`SELECT catalog_version AS version, (SELECT json_group_array(json_object('id',id,'name',name,'priceLak',price_lak,'available',available))
-      FROM (SELECT id,name,price_lak,available FROM products WHERE location_id=l.id AND id>? ORDER BY id LIMIT 101)) AS page
-      FROM business_locations l WHERE id=?`,after,loc).first<{version:number;page:string}>();
-    if(!row) throw new ApiError('FORBIDDEN',403);
-    const products=JSON.parse(row.page) as {id:string}[];
-    return json(c,{catalogVersion:row.version,products:products.slice(0,100),nextCursor:products.length>100 ? products[99].id : null});
-  });
-  app.post('/api/v1/tickets/:id/orders',async c=>{
-    requireRole(c,...editable);
-    const id=c.req.param('id');
-    if(!uuid.safeParse(id).success) throw new ApiError('NOT_FOUND',404);
-    const b=await input(c,orders);
-    const cmd=command(c);
-    const result=await execute(cmd,editable,['order.submit',id,b],async hash=>{
-      const t=await ticketInfo(cmd.db,cmd.location,id);
-      if(!t) throw new ApiError('NOT_FOUND',404);
-      if(t.day_status!=='OPEN') throw new ApiError('DAY_CLOSED',409);
-      if(t.status==='MERGED') throw new ApiError('TICKET_MERGED',409);
-      if(!['OPEN','BILL_REQUESTED'].includes(t.status)) throw new ApiError('TICKET_CONFLICT',409);
-      if((await currentCatalog(cmd.db,cmd.location))?.catalog_version!==b.catalogVersion) throw new ApiError('PRICE_CHANGED',409);
-      const requested=[...new Set(b.items.map(x=>x.productId))];
-      const [products,stations,rules]=await Promise.all([
-        statement(cmd.db,`SELECT p.id,p.name,p.price_lak,p.available,p.primary_station_id,c.default_station_id
-        FROM products p JOIN categories c ON p.location_id=c.location_id AND p.category_id=c.id
-        WHERE p.location_id=? AND p.id IN (SELECT value FROM json_each(?))`,cmd.location,JSON.stringify(requested)).all<Product>(),
-        statement(cmd.db,'SELECT id,name,active FROM stations WHERE location_id=?',cmd.location).all<Route>(),
-        statement(cmd.db,`SELECT product_id,station_id FROM routing_rules WHERE location_id=?
-          AND product_id IN (SELECT value FROM json_each(?)) ORDER BY priority`,cmd.location,JSON.stringify(requested)).all<{product_id:string;station_id:string}>(),
-      ]);
-      const plan=b.items.map(i=>{
-        const product=products.results.find(p=>p.id===i.productId);
-        if(!product?.available) throw new ApiError('PRODUCT_UNAVAILABLE',422);
-        const primary=product.primary_station_id??product.default_station_id;
-        if(!primary) throw new ApiError('ROUTE_UNAVAILABLE',422);
-        const targets=[primary,...rules.results.filter(r=>r.product_id===i.productId).map(r=>r.station_id)];
-        const station=targets.map(target=>stations.results.find(s=>s.id===target)).find(s=>s?.active===1);
-        if(!station) throw new ApiError('ROUTE_UNAVAILABLE',422);
-        return {...i,id:crypto.randomUUID(),product,station,unitIds:Array.from({length:i.quantity},()=>crypto.randomUUID())};
-      });
-      const totalLak=plan.reduce((total,i)=>total+i.product.price_lak*i.quantity,0);
-      if(!Number.isSafeInteger(totalLak)) throw new ApiError('INVALID_TOTAL',422);
-      const batchId=crypto.randomUUID();
-      const billId=crypto.randomUUID();
-      const units=plan.flatMap(item=>item.unitIds.map((u,idx)=>({id:u,item:item.id,station:item.station.id,ordinal:idx+1,price:item.product.price_lak})));
-      const items=plan.map(i=>({id:i.id,quantity:i.quantity,stationId:i.station.id,unitIds:i.unitIds}));
-      const snapshot=plan.map(i=>({id:i.id,product:i.product.id,name:i.product.name,quantity:i.quantity,price:i.product.price_lak,note:i.note,station:i.station.id,stationName:i.station.name}));
-      const body={ticketId:id,batchId,totalLak,items};
-      return [
-        guard(cmd,`EXISTS(SELECT 1 FROM tickets t JOIN business_days d ON d.location_id=t.location_id AND d.id=t.business_day_id
-          JOIN business_locations l ON l.id=t.location_id WHERE t.location_id=? AND t.id=?
-          AND t.status IN ('OPEN','BILL_REQUESTED') AND d.status='OPEN' AND l.catalog_version=?)`,cmd.location,id,b.catalogVersion),
-        statement(cmd.db,"UPDATE tickets SET version=version+1,status='OPEN' WHERE location_id=? AND id=?",cmd.location,id),
-        statement(cmd.db,'INSERT INTO order_batches VALUES (?,?,?,?,?,?,?)',cmd.location,batchId,id,id,cmd.actor,cmd.key,cmd.time),
-        statement(cmd.db,`INSERT INTO order_items
-          SELECT ?,value->>'id',?,value->>'product',value->>'name',value->>'quantity',value->>'price',
-          value->>'note',value->>'station',value->>'stationName' FROM json_each(?)`,cmd.location,batchId,JSON.stringify(snapshot)),
-        statement(cmd.db,`INSERT INTO production_units(location_id,id,item_id,station_id,ordinal)
-          SELECT ?,value->>'id',value->>'item',value->>'station',value->>'ordinal' FROM json_each(?)`,cmd.location,JSON.stringify(units)),
-        statement(cmd.db,`INSERT OR IGNORE INTO bills(location_id,id,ticket_id) VALUES(?,?,?)`,cmd.location,billId,id),
-        guard(cmd,`(SELECT COALESCE(SUM(a.base_lak),0) FROM bill_allocations a JOIN bills b
-          ON b.location_id=a.location_id AND b.id=a.bill_id WHERE b.location_id=? AND b.ticket_id=? AND a.active=1)<=?`,
-          cmd.location,id,Number.MAX_SAFE_INTEGER-totalLak),
-        statement(cmd.db,`INSERT INTO bill_allocations(location_id,bill_id,unit_id,base_lak)
-          SELECT ?, (SELECT id FROM bills WHERE location_id=? AND ticket_id=? AND status='OPEN'),value->>'id',value->>'price'
-          FROM json_each(?)`,cmd.location,cmd.location,id,JSON.stringify(units)),
-        ...record(cmd,hash,{action:'order.submit',eventType:'order.submitted',entity:batchId,version:1,
-          body:{ticketId:id,batchId}},`(SELECT json_set(?,'$.ticketVersion',version) FROM tickets WHERE location_id=? AND id=?)`,
-          [JSON.stringify(body),cmd.location,id]),
-      ];
-    },async()=>{
-      if((await currentCatalog(cmd.db,cmd.location))?.catalog_version!==b.catalogVersion) return new ApiError('PRICE_CHANGED',409);
-      const t=await ticketInfo(cmd.db,cmd.location,id);
-      if(t?.day_status==='CLOSED') return new ApiError('DAY_CLOSED',409);
-      return new ApiError('TICKET_CONFLICT',409);
-    });
-    return json(c,result,201);
-  });
   app.get('/api/v1/stations/:id/tasks',async c=>{
     requireRole(c,...production);
     const db=c.get('db');

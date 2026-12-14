@@ -2,6 +2,10 @@
 
 A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo role and language preview, a Hono development API with username sessions, tickets, order submission and station queues, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
+## Scope of this recovery branch
+
+This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. The mobile preview and authentication baseline come from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
+
 ## Development
 
 Use Node 24.22.3 from [.node-version](.node-version) and Bun 1.4.5. Shared lint and TypeScript rules live at the workspace root.
@@ -53,3 +57,29 @@ The integration probe bundles the actual API plus a separate loopback-only fixtu
 The local API supports Owner opening day with floating cash, free-label LAK tickets, duplicate warning and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent order append, one active allocation per portion, and station-scoped start/ready/bulk with pending cancellation. Item subtotal is not a final payable amount; tax, discount, payment, receipt and daily close are not implemented. Outbox records are durable locally but no notifications are sent.
 
 Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Do not deploy or use for shop orders until the remaining release gates are met.
+
+## Ticket and order API
+
+Generate the six OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses the shared [ticket](packages/contracts/src/tickets.ts) and [order](packages/contracts/src/orders.ts) schemas.
+
+After the Owner opens a business day, load `GET /api/v1/tickets`. Save the open day ID with a new ticket draft and send it as `businessDayId`. Use a stable `clientTicketId` UUID. A duplicate position returns the first matching ticket ID and number. Open that ticket or confirm a separate group with `confirmDuplicate` and a new command key.
+
+Use the current `catalogVersion` from `GET /api/v1/products`. Send only new lines to `POST /api/v1/tickets/:id/orders`, with a UUID `Idempotency-Key` and `X-Location-Id`. The request accepts 1–12 lines and up to 30 portions in total. Keep separate notes on separate lines.
+
+```json
+{
+  "catalogVersion": 12,
+  "expectedVersion": 1,
+  "items": [
+    { "productId": "fish", "quantity": 1, "note": "ບໍ່ເຜັດ" },
+    { "productId": "beer", "quantity": 2 },
+    { "productId": "coffee", "quantity": 1, "note": "ຫວານໜ້ອຍ" }
+  ]
+}
+```
+
+Independent appends may share the same observed `expectedVersion`. It is optional for older clients. A future version is rejected. Each write rechecks the session, role, ticket status, open day and catalog version at commit. The server picks the product's primary station or the category default. If the station is inactive it tries explicit product fallbacks in priority order. A new order clears a pending bill request.
+
+HTTP 201 returns the batch subtotal in LAK, committed ticket version, station IDs and portion IDs. A product or route failure returns HTTP 422 with the zero-based `error.details.itemIndex`. Keep the entire draft for review. On `PRICE_CHANGED`, reload the menu and confirm the revised draft with a fresh key. For a lost response, look up the original command or retry with its original key and body first.
+
+The [order probe](spikes/t01/worker/probes/orders.mjs) checks simultaneous submissions, exact replay and rollback after silent omissions and thrown errors. To check the upgrade from T05, build the local fixture Worker in a separate checkout of `dd66152` with `bun run --cwd apps/api check:local-api`. Run the same check on this branch, then pass the absolute path of the old `apps/api/dist/local/local-test-worker.js` to `node spikes/t01/worker/probes/orders-upgrade.mjs`. The probe creates a temporary local D1 shared by the two Worker versions.

@@ -12,7 +12,9 @@ export const cash=z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const ver=z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const uuid=z.uuid();
 export function json(c:C,data:unknown,status:200|201=200){return c.json({data,requestId:c.get('requestId')},status);}
-export function err(c:C,e:ApiError){return c.json({error:{code:e.code},requestId:c.get('requestId')},e.status);}
+export function err(c: C, e: ApiError) {
+  return c.json({ error: { code: e.code, details: e.details }, requestId: c.get('requestId') }, e.status);
+}
 export async function input<T>(c:C,schema:z.ZodType<T>){
   const body=await c.req.json().catch(()=>undefined);
   const parsed=schema.safeParse(body);

@@ -79,7 +79,7 @@ try {
   await db.batch([
     db.prepare("INSERT INTO stations(location_id,id,code,name) VALUES('restaurant','kitchen','K','Kitchen'),('restaurant','bar','B','Bar')"),
     db.prepare("INSERT INTO station_assignments VALUES('restaurant','kitchen',?)").bind(identities[2].id),
-    db.prepare("INSERT INTO categories VALUES('restaurant','food','Food','kitchen'),('restaurant','drinks','Drinks','bar')"),
+    db.prepare("INSERT INTO categories(location_id,id,name,default_station_id) VALUES('restaurant','food','Food','kitchen'),('restaurant','drinks','Drinks','bar')"),
     db.prepare("INSERT INTO products(location_id,id,category_id,name,price_lak) VALUES('restaurant','rice','food','ເຂົ້າຜັດ',25000),('restaurant','water','drinks','ນ້ຳ',5000)"),
   ]);
   const catalog=await check(await send('/api/v1/products',{cookie:staff}),200);

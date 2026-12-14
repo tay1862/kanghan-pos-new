@@ -2,6 +2,8 @@
 
 Statuses describe evidence, not owner acceptance. The original requirements, decisions, task reports and test sheets remain outside the public repo.
 
+This recovery branch starts at T05. Earlier local work on T06–T10 could not be checked out. Their rows describe the baseline on this branch. T11 includes the supporting backend changes needed to test local submission. Full integration with the original T09 and T10 commits remains unverified.
+
 | Task | State | Evidence and gap |
 | --- | --- | --- |
 | T00 | Ready for review | Requirements and repository baseline documented privately. |
@@ -15,7 +17,7 @@ Statuses describe evidence, not owner acceptance. The original requirements, dec
 | T08 | In progress | Auth/core/order migrations applied to disposable D1. Command receipt, audit and outbox atomic; injected failure rolled back. Hosted migrations and recovery not tested. |
 | T09 | In progress | Catalog reads, server price, availability and explicit station fallback in local order API. Admin CRUD and station availability edits incomplete. |
 | T10 | In progress | Owner opens day; ticket list, detail, concurrent numbers, free-text duplicate confirmation and bill request verified. Bill request persists without delivery. |
-| T11 | In progress | Concurrent order append, snapshots, per-portion allocation, stale catalog, invalid order, replay and rollback verified locally. Finance/tax flow is not implemented. |
+| T11 | Ready for review (local recovery) | U02/U03/U04 API cases, scoped receipts, concurrent Staff appends, order snapshots, per-portion allocation, rollback and a populated upgrade from T05 passed on local D1. Hosted and physical UAT remain pending. |
 | T12 | In progress | Move and same-day unpaid merge, stale-version conflict, source redirect and amount conservation verified locally. Financial lock/payment integration still pending. |
 | T13 | In progress | Scoped queue, Start/Ready, bulk validation, pending void, race and preserved history verified locally. Owner override/reroute incomplete. |
 | T14 | In progress | Durable outbox records; notification dispatch, inbox, provider and mobile realtime not integrated. |
