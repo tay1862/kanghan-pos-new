@@ -1,5 +1,7 @@
 import {
   billRequested, createTicketInput, mergeTicketsInput, moveTicketInput, openedDay, openDayInput, orderSubmitted,
+  bulkTransitioned, bulkTransitionInput, ownerVoidInput, reroutedUnit, rerouteInput, routeOptions, stationQuery, stationQueue,
+  transitionedUnit, transitionInput, unitHistory, voidedUnits, voidInput,
   requestBillInput, submitOrderInput, ticketCreated, ticketDetail, ticketList, ticketMoved, ticketQuery, ticketsMerged,
 } from '@kanghan/contracts';
 import { z } from 'zod';
@@ -49,7 +51,7 @@ const responses = {
   InvalidInput: failure('Check the input, location header and mutation key.', 'INVALID_INPUT'),
   Unauthenticated: failure('Sign in to continue.', 'UNAUTHENTICATED'),
   Forbidden: failure('Role, membership or origin denied.', 'FORBIDDEN'),
-  NotFound: failure('The ticket is unavailable in the selected location.', 'NOT_FOUND'),
+  NotFound: failure('The requested resource is unavailable in the selected location.', 'NOT_FOUND'),
   Unavailable: failure('A dependency is unavailable. Check the command receipt before retrying.', 'DEPENDENCY_UNAVAILABLE'),
   TooLarge: {
     description: 'The request body exceeds 65,536 bytes.',
@@ -62,9 +64,120 @@ const common = {
   403: reference('Forbidden'), 503: reference('Unavailable'),
 };
 const writeErrors = { ...common, 413: reference('TooLarge') };
+const portion = { id: '53000000-0000-4000-8000-000000000001', stationId: 'kitchen', status: 'PENDING', version: 1 };
+const selected = { id: portion.id, expectedVersion: 1 };
+const item = '52000000-0000-4000-8000-000000000001';
+const unitId = { ...ticketId, example: portion.id };
+const itemId = { ...ticketId, example: item };
+const unitRead = [location, unitId];
+const unitWrite = [...mutationHeaders, unitId];
+const productionRead = { ...common, 404: reference('NotFound') };
+const productionErrors = {
+  ...writeErrors, 404: reference('NotFound'),
+  409: failure('STATE_CONFLICT, DAY_CLOSED, ROUTE_UNAVAILABLE or IDEMPOTENCY_MISMATCH.', 'STATE_CONFLICT'),
+};
+const voidErrors = {
+  ...productionErrors,
+  409: failure('STATE_CONFLICT, DAY_CLOSED, TICKET_LOCKED, TICKET_CONFLICT, BILL_PROTECTED, ALLOCATION_CONFLICT or IDEMPOTENCY_MISMATCH.',
+    'TICKET_CONFLICT'),
+};
+const preparing = { ...portion, status: 'PREPARING', version: 2 };
+const voidResult = {
+  ticketId: ticket.id, itemId: item, ticketVersion: 3, voidedLak: 95000, itemSubtotalLak: 85000,
+  units: [{ ...portion, status: 'CANCELLED', version: 2 }],
+};
+const productionPaths = {
+  '/stations/{id}/tasks': {
+    get: {
+      operationId: 'stationQueue', summary: 'Read an assigned station queue or its completion history',
+      description: 'Open-day pending and preparing portions are oldest first. Choose READY or CANCELLED for newest first history and optional window. Search position or ticket number. Use the returned cursor with the same query.',
+      parameters: [location, { name: 'id', in: 'path', required: true, schema: { type: 'string', maxLength: 80 }, example: 'kitchen' },
+        ...Object.entries(stationQuery.shape).map(([name, schema]) => ({
+          name, in: 'query', required: false, schema: z.toJSONSchema(schema),
+        }))],
+      responses: {
+        ...productionRead, 200: success('Station totals and filtered tasks without financial fields.', stationQueue, {
+          station: { id: 'kitchen', name: 'ຄົວ' }, counts: { pending: 1, preparing: 0 }, nextCursor: null, asOf: Date.parse(ticket.createdAt),
+          units: [{ id: portion.id, status: 'PENDING', ordinal: 1, version: 1, itemId: item, name: 'ປາ', note: 'ບໍ່ເຜັດ',
+            batchId: '51000000-0000-4000-8000-000000000001', ticketId: ticket.id, ticketNo: 42, position: ticket.position,
+            submittedAt: ticket.createdAt, startedAt: null, finishedAt: null }],
+        }),
+      },
+    },
+  },
+  '/production/units/{id}/start': {
+    post: {
+      operationId: 'startUnit', summary: 'Start one pending portion as Owner or assigned Production',
+      parameters: unitWrite, requestBody: body(transitionInput, { expectedVersion: 1 }),
+      responses: { ...productionErrors, 200: success('Preparation started.', transitionedUnit, preparing) },
+    },
+  },
+  '/production/units/{id}/ready': {
+    post: {
+      operationId: 'readyUnit', summary: 'Mark one preparing portion ready as Owner or assigned Production',
+      parameters: unitWrite, requestBody: body(transitionInput, { expectedVersion: 2 }),
+      responses: { ...productionErrors, 200: success('Portion ready.', transitionedUnit, { ...portion, status: 'READY', version: 3 }) },
+    },
+  },
+  '/production/units/bulk': {
+    post: {
+      operationId: 'transitionUnits', summary: 'Start or mark ready up to 25 authorized portions atomically',
+      parameters: mutationHeaders, requestBody: body(bulkTransitionInput, { action: 'START', units: [selected] }),
+      responses: { ...productionErrors, 200: success('Every selected portion changed.', bulkTransitioned, { units: [preparing] }) },
+    },
+  },
+  '/production/units/{id}/history': {
+    get: {
+      operationId: 'unitHistory', summary: 'Owner reads a portion and its immutable history in version order',
+      parameters: unitRead, responses: {
+        ...productionRead, 200: success('Actor and reason are private. Older events may lack station and kind.', unitHistory, {
+          unit: preparing, events: [{ version: 2, kind: 'START', actorId: 'cook-a', priorStatus: 'PENDING', nextStatus: 'PREPARING',
+            createdAt: '2026-12-14T04:32:00.000Z', fromStationId: 'kitchen', toStationId: 'kitchen', reason: null }],
+        }),
+      },
+    },
+  },
+  '/production/units/{id}/reroute-options': {
+    get: {
+      operationId: 'rerouteOptions', summary: 'Owner reads active configured alternatives for a pending portion',
+      parameters: unitRead, responses: {
+        ...productionRead, 200: success('The current station is excluded.', routeOptions, {
+          id: portion.id, stationId: 'kitchen', version: 1, stations: [{ id: 'bar', name: 'ບາ' }],
+        }),
+      },
+    },
+  },
+  '/production/units/{id}/reroute': {
+    post: {
+      operationId: 'rerouteUnit', summary: 'Owner routes a pending portion to another configured station',
+      parameters: unitWrite, requestBody: body(rerouteInput, { targetStation: 'bar', expectedVersion: 1, reason: 'ຍ້າຍໄປບາ' }),
+      responses: { ...productionErrors, 200: success('The same portion is still pending at its new station.', reroutedUnit,
+        { ...portion, fromStationId: 'kitchen', stationId: 'bar', version: 2 }) },
+    },
+  },
+  '/order-items/{id}/void': {
+    post: {
+      operationId: 'voidPending', summary: 'Staff or Owner cancels pending portions of one unpaid line',
+      parameters: [...mutationHeaders, itemId], requestBody: body(voidInput, { units: [selected], reason: 'ລູກຄ້າປ່ຽນເມນູ' }),
+      responses: { ...voidErrors, 200: success('The selected charges are inactive.', voidedUnits, voidResult) },
+    },
+  },
+  '/order-items/{id}/owner-void': {
+    post: {
+      operationId: 'ownerVoid', summary: 'Owner explicitly cancels preparing or ready portions of one unpaid line',
+      description: 'Confirm the current ticket ID, its version and the exact version of each portion. Checkout, paid or split history prevents this operation.',
+      parameters: [...mutationHeaders, itemId], requestBody: body(ownerVoidInput, {
+        ticketId: ticket.id, expectedTicketVersion: 2, units: [{ ...selected, expectedVersion: 2 }], reason: 'ລູກຄ້າຂໍຍົກເລີກ',
+      }),
+      responses: { ...voidErrors, 200: success('Late cancellation and adjusted subtotal in LAK.', voidedUnits, {
+        ...voidResult, units: [{ ...portion, status: 'CANCELLED', version: 3 }],
+      }) },
+    },
+  },
+};
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Tickets and orders', version: '1.0.0' },
+  info: { title: 'Kanghan POS · Tickets, orders and production', version: '1.1.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }],
   components: { securitySchemes: { session: {
@@ -72,6 +185,7 @@ const api = {
     description: 'Local username session. The HTTPS deployment uses the secure cookie prefix.',
   } }, responses },
   paths: {
+    ...productionPaths,
     '/business-days/open': {
       post: {
         operationId: 'openDay', summary: 'Owner opens a business day', parameters: mutationHeaders,

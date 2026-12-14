@@ -54,13 +54,13 @@ GitHub Actions runs validation jobs with read-only access. A production release 
 
 The integration probe bundles the actual API plus a separate loopback-only fixture entry point. It creates a disposable D1 database, applies every migration, generates test credentials at runtime and calls the API as Owner, Staff and Production. It never reaches a hosted Worker, external database, real accounts or payments. The default Worker profile has no database binding, public Worker URL or secrets.
 
-The local API supports Owner opening day with floating cash, free-label LAK tickets, duplicate warning and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent order append, one active allocation per portion, and station-scoped start/ready/bulk with pending cancellation. Item subtotal is not a final payable amount; tax, discount, payment, receipt and daily close are not implemented. Outbox records are durable locally but no notifications are sent.
+The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Item subtotals exclude tax and discounts. Payment, receipts and daily close are pending. Outbox events are stored locally. Notification delivery is pending.
 
 Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Do not deploy or use for shop orders until the remaining release gates are met.
 
 ## Ticket and order API
 
-Generate the eight OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses the shared [ticket](packages/contracts/src/tickets.ts) and [order](packages/contracts/src/orders.ts) schemas.
+Generate the 17 OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts) and [production](packages/contracts/src/production.ts) schemas.
 
 After the Owner opens a business day, load `GET /api/v1/tickets`. Save the open day ID with a new ticket draft and send it as `businessDayId`. Use a stable `clientTicketId` UUID. A duplicate position returns the first matching ticket ID and number. Open that ticket or confirm a separate group with `confirmDuplicate` and a new command key.
 
@@ -99,3 +99,26 @@ If a position is occupied, `DUPLICATE_POSITION` identifies the existing group. C
 Migration `0011` protects the move history, merge edges and original order ownership. The Worker checks the current CHECKOUT state and rejects a ticket with multiple bills or any bill outside OPEN. The [transfer probe](spikes/t01/worker/probes/transfers.mjs) uses a PAID bill and a SUPERSEDED parent alongside an open bill to exercise those restrictions. T15 and T16 must integrate financial locks, split history and payment records when those workflows exist.
 
 To test the migration, build the local fixture Worker in a clean checkout of `c486925` (T11) using `bun run --cwd apps/api check:local-api`. Build the current branch the same way and pass the absolute path of the T11 fixture bundle to `node spikes/t01/worker/probes/transfers-upgrade.mjs`. Both Workers use a private synthetic D1.
+
+## Station queues and production
+
+Use the same session, location and command headers as the ticket API. Paths below are relative to `/api/v1`. A unit is one portion of an order line. Each command uses the exact version of every selected portion.
+
+| Endpoint | Who | Effect |
+| --- | --- | --- |
+| `GET /stations/:id/tasks` | Owner or assigned Production | Returns active work oldest first with ticket position, portion, item note, timing and station counts. Choose `status=READY` or `status=CANCELLED` for newest first history. |
+| `POST /production/units/:id/start` or `/ready` | Owner or assigned Production | Send `expectedVersion`. A pending portion must enter PREPARING before READY. |
+| `POST /production/units/bulk` | Owner or assigned Production | Send `action` as START or READY and 1–25 distinct `units` with `id` and `expectedVersion`. Every portion must qualify. |
+| `POST /order-items/:id/void` | Staff or Owner | Send `units` from one pending line and a `reason`. A mixed selection containing a started portion fails together. |
+| `POST /order-items/:id/owner-void` | Owner | Review the latest ticket first. Send its `ticketId` and `expectedTicketVersion` with the selected PREPARING or READY units and a reason. |
+| `GET /production/units/:id/reroute-options` | Owner | Lists active configured alternatives for a pending portion, including when its original station is offline. |
+| `POST /production/units/:id/reroute` | Owner | Send `targetStation`, `expectedVersion` and `reason`. The portion keeps its identity, original order snapshot and charge. |
+| `GET /production/units/:id/history` | Owner | Returns the current portion and events in version order, including reasons, station changes and operator IDs. |
+
+Filter a queue with `search` for a position or ticket number, `limit` from 1 to 100 and the URL-encoded `nextCursor` as `after`. Keep the same filters between pages. Choose `window=24h` or `window=7d` for completed or cancelled history. Live counts cover the entire station. The queue omits prices, guest identities, operator IDs and cancellation reasons.
+
+Both cancellation paths require a single open bill on an active ticket and an open business day. A cancellation deactivates the selected charges and advances the ticket version. Checkout, protected bills or a balance mismatch block it. Production work may continue after billing while the business day remains open. An inactive station cannot start new work. The Owner can finish an already started portion there.
+
+Migration [0012](apps/api/migrations/0012_production_history.sql) retains earlier events. A missing historical station or event kind stays null. A new event checks the predecessor and applies a versioned change. The [Worker](apps/api/src/production/events.ts) verifies the resulting units, events and financial updates in the same D1 batch as the command receipt, audit and outbox. On a conflict, reload the ticket and queue before confirming a new command.
+
+The [production probe](spikes/t01/worker/probes/production.mjs) runs in `check:local-api`. To verify an upgrade, run that script on this branch and in a clean T12 checkout of `cd90583`, then run `node spikes/t01/worker/probes/production-upgrade.mjs /absolute/path/to/t12/apps/api/dist/local/local-test-worker.js` from this branch. The probe builds a disposable D1 from actual T12 orders and checks saved receipts after migration.

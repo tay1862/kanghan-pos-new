@@ -8,3 +8,4 @@ bun install --frozen-lockfile
 node probes/api.mjs
 node probes/orders.mjs
 node probes/transfers.mjs
+node probes/production.mjs

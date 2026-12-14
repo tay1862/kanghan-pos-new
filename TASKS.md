@@ -19,7 +19,7 @@ This recovery branch starts at T05. Earlier local work on T06–T10 could not be
 | T10 | In progress | Owner opens day; ticket list, detail, concurrent numbers, free-text duplicate confirmation and bill request verified. Bill request persists without delivery. |
 | T11 | Ready for review (local recovery) | U02/U03/U04 API cases, scoped receipts, concurrent Staff appends, order snapshots, per-portion allocation, rollback and a populated upgrade from T05 passed on local D1. Hosted and physical UAT remain pending. |
 | T12 | Ready for review (local recovery) | U07/U08 API cases verified on local D1. Moves retain history. Merges conserve amounts and jobs, resolve chained redirects and roll back on faults. Paid, split and checkout blocks used database fixtures. End-to-end finance and device UAT remain pending. |
-| T13 | In progress | Scoped queue, Start/Ready, bulk validation, pending void, race and preserved history verified locally. Owner override/reroute incomplete. |
+| T13 | Ready for review (local recovery) | Station queues, atomic Start/Ready, pending and Owner-only late cancellation, configured rerouting, immutable history, races, rollback and a populated T12 upgrade verified on local D1. Real payments, hosted validation and device UAT remain pending. |
 | T14 | In progress | Durable outbox records; notification dispatch, inbox, provider and mobile realtime not integrated. |
 | T15–T16 | Exploratory rules only | Whole-Kip split allocation, mixed tender, partial and refund cap unit tests. No checkout, payment or refund API or ledger.  |
 | T17–T24 | Not started | Integrated mobile sign-in, tickets, KDS, notifications, checkout, offline cache/queue and administration. |

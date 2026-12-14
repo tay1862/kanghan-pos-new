@@ -1,5 +1,19 @@
 import { expect, test } from 'bun:test';
-import { kitchenTransition, orderItemPlan, tablePosition } from './restaurant';
+import { kitchenTransition, nextPhase, orderItemPlan, tablePosition } from './restaurant';
+
+test('all production phase edges are explicit, including late Owner cancellation', () => {
+  const edges = new Map<string, ReturnType<typeof nextPhase>>([
+    ['PENDING START', 'PREPARING'], ['PENDING VOID', 'CANCELLED'], ['PENDING REROUTE', 'PENDING'],
+    ['PREPARING READY', 'READY'], ['PREPARING OWNER_VOID', 'CANCELLED'], ['READY OWNER_VOID', 'CANCELLED'],
+  ]);
+  for (const state of ['PENDING', 'PREPARING', 'READY', 'CANCELLED'] as const) {
+    for (const action of ['START', 'READY', 'VOID', 'OWNER_VOID', 'REROUTE'] as const) {
+      const expected = edges.get(`${state} ${action}`);
+      if (expected) expect(nextPhase(state, action)).toBe(expected);
+      else expect(() => nextPhase(state, action)).toThrow('state_conflict');
+    }
+  }
+});
 
 const stations = [
   { id:'kitchen', locationId:'restaurant', active:true },

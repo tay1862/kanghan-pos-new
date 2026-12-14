@@ -54,7 +54,7 @@ export type CommandPlan = {
   result?: { sql: string; args: readonly SqlValue[] };
 };
 
-export function record(c: Command, hash: string, event: CommandPlan['event'], resultSql='?',
+function record(c: Command, hash: string, event: CommandPlan['event'], resultSql='?',
   resultArgs: readonly SqlValue[] = [JSON.stringify(event.body)]) {
   const payload = JSON.stringify(event.body);
   const auditId = crypto.randomUUID();
@@ -80,7 +80,7 @@ export async function execute(
   c: Command,
   roles: readonly VenueRole[],
   input: unknown,
-  buildPlan: (hash: string) => Promise<CommandPlan | SqlStatement[]>,
+  buildPlan: () => Promise<CommandPlan>,
   conflict: () => Promise<ApiError>,
 ) {
   const hash = await commandHash(input);
@@ -91,9 +91,8 @@ export async function execute(
   const prior = await readReceipt(c);
   if (prior) return replay(prior);
   try {
-    const plan = await buildPlan(hash);
-    // Existing production handlers already include record() in their statement lists.
-    const writes = Array.isArray(plan) ? plan : [
+    const plan = await buildPlan();
+    const writes = [
       ...plan.writes, ...record(c, hash, plan.event, plan.result?.sql, plan.result?.args),
     ];
     const activeSession = guard(c, `EXISTS (SELECT 1 FROM session s JOIN active_roles r ON r.user_id=s.user_id
