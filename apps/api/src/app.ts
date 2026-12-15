@@ -2,6 +2,7 @@ import { healthResponse } from '@kanghan/contracts';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { authFor } from './auth/config';
+import { registerBilling } from './billing/routes';
 import { registerProductEdits } from './catalog/price';
 import { registerMenu } from './catalog/read';
 import { ApiError, readReceipt, statement } from './commands';
@@ -57,7 +58,7 @@ app.use('/api/v1/*',async(c,next)=>{
   await next();
   const location = c.get('location');
   if (c.env.REALTIME && location && c.res.ok && c.req.method !== 'GET'
-      && !c.req.path.startsWith('/api/v1/realtime/') && !c.req.path.startsWith('/api/v1/devices')) {
+      && !c.req.path.endsWith('/split/preview') && !c.req.path.startsWith('/api/v1/realtime/') && !c.req.path.startsWith('/api/v1/devices')) {
     // A socket hint is optional. A missed wake is recovered by the Durable Object alarm and HTTP replay.
     const wake = wakeRealtime(c.env.REALTIME, location).catch(() => {});
     try { c.executionCtx.waitUntil(wake); } catch { await wake; }
@@ -86,6 +87,7 @@ app.get('/api/v1/commands/:key',async c=>{
 registerMenu(app);
 registerProductEdits(app);
 registerTicketReads(app);
+registerBilling(app);
 app.post('/api/v1/tickets/:id/orders', submitOrder);
 registerTicketWrites(app);
 registerProduction(app);

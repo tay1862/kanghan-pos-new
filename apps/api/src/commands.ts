@@ -36,8 +36,12 @@ export function guard(c: Pick<Command, 'db'>, predicate: string, ...values: SqlV
 }
 
 export function readReceipt(c: CommandScope) {
-  return statement(c.db, `SELECT request_hash,result_json FROM command_receipts
-    WHERE location_id=? AND actor_id=? AND command_id=?`, ...scope(c)).first<Receipt>();
+  return statement(c.db, `SELECT request_hash,result_json FROM command_receipts cr
+    WHERE cr.location_id=? AND cr.actor_id=? AND cr.command_id=?
+    AND (NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.location_id=cr.location_id
+      AND a.actor_id=cr.actor_id AND a.command_id=cr.command_id AND a.action LIKE 'billing.%')
+      OR EXISTS(SELECT 1 FROM active_roles r WHERE r.location_id=cr.location_id
+        AND r.user_id=cr.actor_id AND r.role='OWNER'))`, ...scope(c)).first<Receipt>();
 }
 
 export type CommandPlan = {
@@ -102,6 +106,7 @@ export async function execute(
   } catch (error) {
     const winner = await readReceipt(c);
     if (winner) return replay(winner);
+    if (error instanceof Error && error.message.includes('protected_order_bill')) throw new ApiError('BILL_PROTECTED', 409);
     if (error instanceof Error && error.message.includes('notification_incomplete')) throw new ApiError('DEPENDENCY_UNAVAILABLE', 503);
     if (!(error instanceof ApiError) && error instanceof Error && /constraint/i.test(error.message)) throw await conflict();
     throw error;

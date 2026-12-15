@@ -13,3 +13,4 @@ node probes/production.mjs
 node probes/notifications.mjs
 node probes/realtime.mjs
 node probes/push.mjs
+node probes/billing.mjs

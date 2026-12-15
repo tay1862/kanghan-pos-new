@@ -1,4 +1,5 @@
 import {
+  billSummary, checkoutInput, splitInput, splitPreview,
   deviceInput, deviceRevoked, deviceSaved, inboxPage, inboxQuery, noticeDetail, noticeRead,
   replayFrame, replayQuery, socketGrant, syncSnapshot,
   billRequested, createTicketInput, mergeTicketsInput, moveTicketInput, openedDay, openDayInput, orderSubmitted,
@@ -270,9 +271,64 @@ const notificationPaths = {
     },
   },
 };
+const parentId = '56000000-0000-4000-8000-000000000001';
+const splitGroups = [[portion.id], ['53000000-0000-4000-8000-000000000002']];
+const partition = {expectedVersion:2,billId:parentId,groups:splitGroups};
+const totals = {ticketId:ticket.id,version:2,itemSubtotalLak:50000};
+const groupQuotes = splitGroups.map((unitIds,i)=>({position:i+1,unitIds,subtotalLak:25000}));
+const single = {...totals,status:'OPEN',parentBillId:null,bills:[
+  {billId:parentId,position:1,unitIds:splitGroups.flat(),subtotalLak:50000},
+]};
+const billingErrors = {
+  ...protectedRead,
+  409: failure('Stale version, protected or inconsistent bill, closed day, empty or ineligible ticket, or a reused key.', 'TICKET_CONFLICT'),
+};
+const billingWrite = {...billingErrors,413:reference('TooLarge')};
+const invalidSplit = failure('Assign every active portion to exactly one group.', 'INVALID_SPLIT');
+const billingPaths = {
+  '/tickets/{id}/bills': {
+    get: {
+      operationId: 'ticketBills', summary: 'Owner reads the current unpaid bills and portion IDs',
+      parameters: [location,ticketId], responses: {...billingErrors,200:success('Current bills',billSummary,single)},
+    },
+  },
+  '/tickets/{id}/checkout': {
+    post: {
+      operationId: 'lockCheckout', summary: 'Owner locks a single unpaid bill without collecting payment',
+      parameters: [...mutationHeaders,ticketId],requestBody:body(checkoutInput,{expectedVersion:2}),
+      responses: {...billingWrite,200:success('Locked',billSummary,{...single,version:3,status:'CHECKOUT'})},
+    },
+  },
+  '/tickets/{id}/split/preview': {
+    post: {
+      operationId: 'previewBillSplit', summary: 'Owner checks a complete portion partition without a write or reservation',
+      parameters: [...sessionHeaders,ticketId],requestBody:body(splitInput,partition),
+      responses: {...billingWrite,422:invalidSplit,200:success('Read-only quote',splitPreview,{...totals,billId:parentId,groups:groupQuotes})},
+    },
+  },
+  '/tickets/{id}/split': {
+    post: {
+      operationId: 'splitBill', summary: 'Owner locks the ticket and creates one child bill per group',
+      description: 'Use the original bill ID, current ticket version and a complete partition of active unit IDs. Supports an unsplit OPEN, BILL_REQUESTED or CHECKOUT ticket. Amounts come from the stored allocations.',
+      parameters: [...mutationHeaders,ticketId],requestBody:body(splitInput,partition),
+      responses: {...billingWrite,422:invalidSplit,200:success('Split in checkout',billSummary,{
+        ...totals,status:'CHECKOUT',version:3,parentBillId:parentId,
+        bills:groupQuotes.map((part,i)=>({...part,billId:`56000000-0000-4000-8000-00000000000${i+2}`}))
+      })},
+    },
+  },
+  '/tickets/{id}/reopen': {
+    post: {
+      operationId: 'reopenCheckout', summary: 'Owner reopens an unpaid checkout and reunites its active portions',
+      parameters: [...mutationHeaders,ticketId],requestBody:body(checkoutInput,{expectedVersion:3}),
+      responses: {...billingWrite,200:success('Unpaid root restored',billSummary,{...single,version:4})},
+    },
+  },
+};
+
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Orders, production and notifications', version: '1.2.0' },
+  info: { title: 'Kanghan POS · Orders, production, notifications and billing', version: '1.3.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }],
   components: { securitySchemes: { session: {
@@ -283,6 +339,7 @@ const api = {
     description: 'Offer kanghan.realtime.v1 and the one-use grant as separate subprotocols.',
   } }, responses },
   paths: {
+    ...billingPaths,
     ...notificationPaths,
     ...productionPaths,
     '/business-days/open': {

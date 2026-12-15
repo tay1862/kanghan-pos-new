@@ -15,7 +15,7 @@ export function destination(db: Db, location: string, id: string) {
     location, id, location, location);
 }
 
-export async function mergedTicketError(cmd: Command, id: string) {
+export async function mergedTicketError(cmd: Pick<Command, 'db' | 'location'>, id: string) {
   const target = await destination(cmd.db, cmd.location, id).first<MergeTarget>();
   return new ApiError('TICKET_MERGED', 409, target ? { ticketId: target.ticketId, ticketNo: target.ticketNo } : undefined);
 }

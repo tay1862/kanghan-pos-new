@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="lo">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    >
+    <title>Kanghan POS · ແຍກບິນ</title>
+    <style>
+      :root {
+        --green: #0b5245;
+        --ink: #1b312c;
+        --muted: #546860;
+        --line: #dce5df;
+        --paper: #fff;
+        --a: #086553;
+        --b: #a3451d;
+        --c: #4f5595;
+        --d: #913f62;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f4f6f3;
+        color: var(--ink);
+        font:
+          16px / 1.58 "Noto Sans Lao",
+          "Lao Sangam MN",
+          "Noto Sans Thai",
+          "DokChampa",
+          system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        border: 0;
+        background: none;
+        min-height: 44px;
+      }
+      button:disabled,
+      select:disabled {
+        cursor: default;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #418bce;
+        outline-offset: 3px;
+      }
+      button:not(:disabled):active {
+        transform: translateY(1px);
+      }
+      .wrap {
+        width: min(1072px, 94%);
+        margin: auto;
+      }
+      header {
+        background: #103e36;
+        color: white;
+      }
+      .flex,
+      .between {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      header .between {
+        min-height: 72px;
+      }
+      .brand {
+        font:
+          700 18px system-ui,
+          sans-serif;
+        letter-spacing: 0.04em;
+      }
+      .brand em {
+        color: #f8c67d;
+        font-style: normal;
+        font-weight: 500;
+      }
+      .brand svg {
+        width: 38px;
+        height: 38px;
+      }
+      .select {
+        display: flex;
+        align-items: center;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        position: relative;
+        min-width: 0;
+      }
+      select {
+        padding: 7px 33px 7px 14px;
+        appearance: none;
+        font-size: 16px;
+        max-width: 100%;
+        width: 100%;
+      }
+      .select:after {
+        content: "";
+        position: absolute;
+        right: 15px;
+        top: calc(50% - 5px);
+        width: 6px;
+        height: 6px;
+        border: solid currentColor;
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+        pointer-events: none;
+      }
+      select option {
+        color: var(--ink);
+        background: var(--paper);
+      }
+      header .select {
+        border-color: #ffffff47;
+      }
+      main {
+        padding: 34px 0;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(26px, 3.1vw, 34px);
+        line-height: 1.4;
+      }
+      h2 {
+        font-size: 19px;
+      }
+      .small {
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 14px;
+        border-radius: 8px;
+        background: #fff0d9;
+        color: #793f0e;
+        padding: 4px 10px;
+      }
+      .tag:before {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #ce7427;
+      }
+      .heading {
+        flex-wrap: wrap;
+        margin-bottom: 23px;
+        align-items: flex-end;
+        gap: 18px;
+      }
+      .heading .small {
+        margin-top: 6px;
+      }
+      .heading .select {
+        background: var(--paper);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+        gap: 24px;
+        align-items: start;
+      }
+      .panel {
+        background: var(--paper);
+        border-radius: 20px;
+        box-shadow: 0 7px 23px #15372e06;
+        border: 1px solid var(--line);
+      }
+      .order {
+        padding: 23px;
+      }
+      .control {
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      .stepper {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+      }
+      .stepper button {
+        font:
+          22px system-ui,
+          sans-serif;
+        width: 44px;
+        color: var(--green);
+      }
+      .stepper button:disabled {
+        color: #a7b5ac;
+      }
+      .stepper strong {
+        min-width: 28px;
+        text-align: center;
+      }
+      .tip {
+        padding-bottom: 15px;
+      }
+      .portion {
+        padding: 18px 0;
+        border-top: 1px solid var(--line);
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      .portion:last-child {
+        padding-bottom: 2px;
+      }
+      .food {
+        width: 54px;
+        height: 54px;
+        background: #faf3e7;
+        border-radius: 15px;
+        flex: none;
+      }
+      .lineName {
+        font-size: 16px;
+        display: block;
+      }
+      .seat {
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 400;
+        margin-left: 5px;
+      }
+      .picks {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .picks button {
+        width: 46px;
+        border-radius: 12px;
+        font-weight: 700;
+        line-height: 1;
+        color: var(--tone);
+        border: 1px solid var(--line);
+      }
+      .picks button[aria-pressed="true"],
+      .letter {
+        background: var(--tone);
+        color: #fff;
+        border-color: transparent;
+      }
+      .picks button:not(:disabled):hover {
+        box-shadow: 0 0 0 2px var(--tone);
+      }
+      [data-tone="A"] {
+        --tone: var(--a);
+      }
+      [data-tone="B"] {
+        --tone: var(--b);
+      }
+      [data-tone="C"] {
+        --tone: var(--c);
+      }
+      [data-tone="D"] {
+        --tone: var(--d);
+      }
+      .receipt {
+        overflow: hidden;
+      }
+      .ribbon {
+        background: #e4f1eb;
+        color: var(--green);
+        padding: 20px 22px;
+      }
+      .ribbon svg {
+        width: 24px;
+        height: 24px;
+      }
+      #summary,
+      .totals {
+        padding: 4px 22px;
+      }
+      .group {
+        padding: 16px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .group:last-child {
+        border: 0;
+      }
+      .letter {
+        display: inline-grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        font: 700 15px system-ui;
+        flex: none;
+      }
+      .group .small {
+        padding: 5px 0 0 40px;
+      }
+      .amount {
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .totals {
+        position: relative;
+        padding-top: 17px;
+        padding-bottom: 20px;
+        border-top: 1px dashed #b9c9c0;
+      }
+      .totals:after,
+      .totals:before {
+        position: absolute;
+        content: "";
+        width: 22px;
+        height: 22px;
+        top: -12px;
+        background: #f4f6f3;
+        border-radius: 50%;
+        border: 1px solid var(--line);
+      }
+      .totals:before {
+        left: -13px;
+      }
+      .totals:after {
+        right: -13px;
+      }
+      #total {
+        font: 700 23px system-ui;
+        letter-spacing: -0.02em;
+        color: var(--green);
+      }
+      #action {
+        background: var(--green);
+        color: #fff;
+        font-weight: 700;
+        border-radius: 13px;
+        width: 100%;
+        margin-top: 14px;
+        padding: 12px;
+      }
+      #action:not(:disabled):hover {
+        background: #063d34;
+      }
+      #action:disabled {
+        background: #e8eeea;
+        color: #65756b;
+      }
+      #status {
+        font-size: 14px;
+        color: var(--green);
+        margin-top: 12px;
+        text-align: center;
+      }
+      #status.warn,
+      .empty {
+        color: #9a391b;
+      }
+      footer {
+        padding: 22px 0 0;
+        text-align: center;
+      }
+      [hidden] {
+        display: none;
+      }
+      @media (max-width: 860px) {
+        .grid {
+          grid-template-columns: 1fr;
+          gap: 16px;
+        }
+        .wrap {
+          max-width: 660px;
+        }
+        .heading {
+          gap: 12px;
+        }
+        main {
+          padding-top: 23px;
+        }
+      }
+      @media (max-width: 535px) {
+        .wrap {
+          width: calc(100% - 28px);
+        }
+        header .between {
+          min-height: 62px;
+        }
+        .brand {
+          font-size: 15px;
+          gap: 7px;
+        }
+        .brand svg {
+          width: 30px;
+          height: 30px;
+        }
+        .order {
+          padding: 15px;
+        }
+        .food {
+          width: 42px;
+          height: 42px;
+          border-radius: 11px;
+        }
+        .lineName {
+          font-size: 15px;
+        }
+        .portion {
+          padding: 13px 0;
+          gap: 9px;
+        }
+        .picks button {
+          width: 44px;
+        }
+        .heading .select {
+          width: 100%;
+        }
+        .heading .flex {
+          flex-wrap: wrap;
+        }
+        .totals,
+        #summary,
+        .ribbon {
+          padding-inline: 16px;
+        }
+        .group .small {
+          padding-left: 0;
+        }
+        .picks.many {
+          width: 100%;
+        }
+        .picks.many button {
+          flex: 1;
+        }
+      }
+      @media (max-width: 359px) {
+        .picks {
+          width: 100%;
+        }
+        .picks button {
+          flex: 1;
+        }
+        .brand em {
+          display: none;
+        }
+        .heading .flex {
+          gap: 7px;
+        }
+        .control h2 {
+          font-size: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg
+      aria-hidden="true"
+      style="position: absolute; width: 0; height: 0;"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <symbol id="pinwheel" viewBox="0 0 40 40">
+        <path
+          id="leaf"
+          d="M19.3 19C9 20 5 12 7 3.5Q21 3 19.3 19"
+          fill="#f4bc66"
+        />
+        <use href="#leaf" transform="rotate(90 20 20)" />
+        <use href="#leaf" transform="rotate(180 20 20)" />
+        <use href="#leaf" transform="rotate(270 20 20)" />
+        <circle cx="20" cy="20" r="3" fill="#fff7dd" />
+      </symbol>
+      <symbol id="rice" viewBox="0 0 60 60">
+        <ellipse cx="30" cy="45" rx="20" ry="4" fill="#e6d8c5" />
+        <path
+          d="M35 25L50 8M40 27L54 13"
+          stroke="#915329"
+          stroke-width="2.5"
+          stroke-linecap="round"
+        />
+        <path
+          d="M11 29Q10 21 17 20Q20 14 27 16Q34 11 39 18Q48 17 49 29"
+          fill="#fffcf6"
+          stroke="#cda771"
+          stroke-width="1.5"
+        />
+        <path d="M10 28H50Q48 41 36 44V46H24V44Q12 41 10 28" fill="#146751" />
+        <path d="M12 32H48" stroke="#8ac8a2" stroke-width="2.5" />
+        <path
+          d="M17 24L21 22M32 20L36 23M28 23L27 20M42 22L40 25"
+          stroke="#dba354"
+          stroke-width="2.5"
+          stroke-linecap="round"
+        />
+        <path
+          d="M24 26Q21 15 14 15Q13 23 24 26M25 25Q24 16 30 14Q33 20 25 25"
+          fill="#68a139"
+        />
+      </symbol>
+      <symbol id="tea" viewBox="0 0 60 60">
+        <ellipse cx="30" cy="48" rx="15" ry="3" fill="#e6d8c5" />
+        <path
+          d="M30 25L37 8L45 6"
+          fill="none"
+          stroke="#397a5e"
+          stroke-width="3"
+          stroke-linecap="round"
+        />
+        <path
+          d="M15 17H45L40 48H20Z"
+          fill="#e39845"
+          stroke="#a44d21"
+          stroke-width="1.5"
+        />
+        <path d="M17 22H43L40 32H19Z" fill="#c05f24" />
+        <path d="M21 25L25 29M33 30L38 25" stroke="#ffe5a4" stroke-width="5" />
+        <rect
+          x="13"
+          y="15"
+          width="34"
+          height="6"
+          rx="3"
+          fill="#fff"
+          stroke="#a88b64"
+        />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap between">
+        <div class="brand flex">
+          <svg aria-hidden="true"><use href="#pinwheel" /></svg>
+          <span>KANGHAN <em>POS</em></span>
+        </div>
+        <label class="select">
+          <select id="language" aria-label="ພາສາ / ภาษา / Language">
+            <option value="lo">ລາວ</option>
+            <option value="th">ไทย</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading between">
+        <div>
+          <div class="flex">
+            <h1 id="title"></h1>
+            <span id="tag" class="tag"></span>
+          </div>
+          <p id="location" class="small"></p>
+        </div>
+        <label class="select"><select id="example"></select></label>
+      </div>
+      <div class="grid">
+        <section class="panel order">
+          <div class="between control">
+            <h2 id="portionTitle"></h2>
+            <div class="stepper">
+              <button type="button" id="minus">−</button>
+              <strong id="count"></strong>
+              <button type="button" id="plus">+</button>
+            </div>
+          </div>
+          <p class="small tip" id="tip"></p>
+          <div id="rows"></div>
+        </section>
+        <section class="receipt panel">
+          <div class="ribbon flex">
+            <svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2zM8 10h8M8 14h5"
+              />
+            </svg>
+            <h2 id="receiptTitle"></h2>
+          </div>
+          <div id="summary" aria-live="polite"></div>
+          <div class="totals">
+            <div class="between">
+              <span id="totalLabel"></span><strong id="total"></strong>
+            </div>
+            <button type="button" id="action"></button>
+            <div id="status" role="status"></div>
+          </div>
+        </section>
+      </div>
+      <footer class="small" id="footer"></footer>
+    </main>
+    <script>/* BUNDLE */</script>
+  </body>
+</html>

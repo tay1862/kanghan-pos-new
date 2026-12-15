@@ -1,6 +1,6 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo role and language preview, a Hono development API with username sessions, tickets, order submission and station queues, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo role and language preview, a Hono development API with username sessions, tickets, order submission, station queues, notifications and unpaid bill splitting, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
@@ -60,7 +60,7 @@ Repeat a mutation with the original UUID idempotency key and same normalized bod
 
 ## Ticket and order API
 
-Generate the 26 OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts), [production](packages/contracts/src/production.ts) and [notification](packages/contracts/src/notifications.ts) schemas.
+Generate the 31 OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts), [production](packages/contracts/src/production.ts), [notification](packages/contracts/src/notifications.ts) and [billing](packages/contracts/src/billing.ts) schemas.
 
 After the Owner opens a business day, load `GET /api/v1/tickets`. Save the open day ID with a new ticket draft and send it as `businessDayId`. Use a stable `clientTicketId` UUID. A duplicate position returns the first matching ticket ID and number. Open that ticket or confirm a separate group with `confirmDuplicate` and a new command key.
 
@@ -96,7 +96,7 @@ Owner and Staff can move or merge eligible tickets within the selected location 
 
 If a position is occupied, `DUPLICATE_POSITION` identifies the existing group. Confirm a separate group with `confirmDuplicate: true` and a new key. If a source was merged, `TICKET_MERGED` identifies the destination. Retrieve it and review the intended action with the user. The server never forwards a write automatically.
 
-Migration `0011` protects the move history, merge edges and original order ownership. The Worker checks the current CHECKOUT state and rejects a ticket with multiple bills or any bill outside OPEN. The [transfer probe](spikes/t01/worker/probes/transfers.mjs) uses a PAID bill and a SUPERSEDED parent alongside an open bill to exercise those restrictions. T15 and T16 must integrate financial locks, split history and payment records when those workflows exist.
+Migration `0011` protects the move history, merge edges and original order ownership. The Worker checks the current CHECKOUT state and rejects a ticket with multiple current bills or any current bill outside OPEN. The [transfer probe](spikes/t01/worker/probes/transfers.mjs) uses a PAID bill and a SUPERSEDED parent alongside an open bill to exercise those restrictions. Migration 0015 also handles a reopened checkout by excluding retired split children. Payment records remain pending in T16.
 
 To test the migration, build the local fixture Worker in a clean checkout of `c486925` (T11) using `bun run --cwd apps/api check:local-api`. Build the current branch the same way and pass the absolute path of the T11 fixture bundle to `node spikes/t01/worker/probes/transfers-upgrade.mjs`. Both Workers use a private synthetic D1.
 
@@ -154,3 +154,27 @@ The [scheduled handler](apps/api/src/worker.ts) stays inactive without `PUSH_SEN
 `check:local-api` runs [recipient and rollback checks](spikes/t01/worker/probes/notifications.mjs), [TLS loopback WebSockets](spikes/t01/worker/probes/realtime.mjs) and the [simulated provider](spikes/t01/worker/probes/push.mjs). The WSS probe uses OpenSSL to mint a temporary loopback certificate and pins it on the test client. It checks the revocation frame and close code independently of a two-second client limit for TLS teardown.
 
 To compare a populated T13 database, run `check:local-api` in a clean `2e1aa1f` checkout and on this branch. Run `node spikes/t01/worker/probes/notifications-upgrade.mjs /absolute/path/to/t13/apps/api/dist/local/local-test-worker.js` here. Migration 0013 preserves historical events without fabricating recipients. Migration 0014 adds one-use grants, protected device registrations and delivery jobs.
+
+## Unpaid checkout and portion splits
+
+An Owner at the current location can use the following [billing routes](apps/api/src/billing/routes.ts) under `/api/v1/tickets/:id`. Use the current session and `X-Location-Id`. POST requires the configured `Origin`. Supply a fresh UUID `Idempotency-Key` on each new write. Preserve that key and body on retries.
+
+| Method and suffix | Request | Effect |
+| --- | --- | --- |
+| `GET /bills` | None | Return the ticket version, unpaid bills, active portion IDs and item subtotals in LAK. |
+| `POST /checkout` | `expectedVersion` | Lock one unpaid bill for checkout. Kitchen work can continue. |
+| `POST /split/preview` | `expectedVersion`, `billId`, `groups` | Quote the groups with no write, reservation or command key. |
+| `POST /split` | Same as preview | Recheck the original bill and version, enter checkout and issue a child bill per group in one D1 batch. |
+| `POST /reopen` | `expectedVersion` | Return an unpaid checkout to OPEN, retire any children and restore the original active portions. |
+
+For four dishes, pass two arrays of two unit UUIDs in `groups` to assign two dishes to each bill. Use every active unit exactly once in 2–999 nonempty groups within the 65,536-byte request limit. An incomplete, repeated or foreign unit returns `422 INVALID_SPLIT`. A conflicting write returns 409. Reload the current bills and review a fresh preview before issuing a new command.
+
+A single root on an open day may split from OPEN, BILL_REQUESTED or CHECKOUT. Reopen to change an unpaid split. During checkout, adding, cancelling, moving and merging are blocked. [Migration 0015](apps/api/migrations/0015_bill_splits.sql) keeps the original bill and every split generation. The [command plan](apps/api/src/billing/plan.ts) checks the exact portion mapping and amounts before and after each write. Owner and Staff sync clients receive a refresh hint without the bill breakdown. A paid bill blocks reversal. Payment and refund records still need T16.
+
+The [calculator](packages/domain/src/split-snapshot.ts) groups stored portion amounts. Existing order data supplies the original base price, including zero. Current item subtotals exclude tax and discounts. Equal monetary shares, partial portions and nested splits are outside this workflow.
+
+### Reproduce the demo and checks
+
+Run `bun spikes/t15/build.ts /tmp/kanghan-t15.html` to build a standalone Lao, Thai and English sample. It uses the same calculator on four synthetic portions, supports two to four bills and keeps state in memory. It sends no orders or payments. With Python Playwright and Chromium available, run `python3 spikes/t15/check_demo.py /tmp/kanghan-t15.html /tmp/kanghan-t15-screens` to exercise the HTML in memory at seven widths.
+
+`check:local-api` runs the [billing probe](spikes/t01/worker/probes/billing.mjs). To verify migration from a populated T14 database, build the local fixture Worker with that command in a separate checkout of `5227123` and on this branch. Run `node spikes/t01/worker/probes/billing-upgrade.mjs /absolute/path/to/t14/apps/api/dist/local/local-test-worker.js` here.
