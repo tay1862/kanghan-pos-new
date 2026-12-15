@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "kanghan-api-dev-unbound",
-  "main": "src/app.ts",
+  "main": "src/worker.ts",
+  "migrations": [{ "tag": "realtime-v1", "new_sqlite_classes": ["LocationRealtime"] }],
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
@@ -9,6 +10,7 @@
   "env": {
     "development": {
       "name": "kanghan-api-development-local",
+      "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "LocationRealtime" }] },
       "workers_dev": false,
       "preview_urls": false,
       "vars": { "BETTER_AUTH_URL": "http://localhost:8787" },
@@ -26,6 +28,7 @@
     },
     "staging": {
       "name": "kanghan-api-staging",
+      "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "LocationRealtime" }] },
       "workers_dev": false,
       "preview_urls": false,
       "vars": { "BETTER_AUTH_URL": "" },

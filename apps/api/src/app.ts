@@ -7,6 +7,9 @@ import { registerMenu } from './catalog/read';
 import { ApiError, readReceipt, statement } from './commands';
 import { type C, type Env, err, json, uuid } from './http';
 import { registerMergeRoute } from './merge';
+import { registerPushDevices } from './notifications/push-devices';
+import { registerRealtimeGrant, registerRealtimeUpgrade, wakeRealtime } from './notifications/realtime';
+import { registerSyncRoutes } from './notifications/sync';
 import { registerProduction } from './production/routes';
 import { submitOrder } from './submit-order';
 import { registerTicketReads } from './tickets/read';
@@ -35,6 +38,7 @@ function authHandler(c:C){
 app.post('/api/v1/auth/sign-out',authHandler);
 app.all('/api/v1/auth/*',c=>err(c,new ApiError('NOT_FOUND',404)));
 
+registerRealtimeUpgrade(app);
 app.use('/api/v1/*',async(c,next)=>{
   const auth=authFor(c.env);
   if(!auth || !c.env.DB) throw new ApiError('DEPENDENCY_UNAVAILABLE',503);
@@ -51,7 +55,17 @@ app.use('/api/v1/*',async(c,next)=>{
     c.set('location',id); c.set('timezone',rows.results[0].timezone); c.set('roles',rows.results.map(r=>r.role));
   }
   await next();
+  const location = c.get('location');
+  if (c.env.REALTIME && location && c.res.ok && c.req.method !== 'GET'
+      && !c.req.path.startsWith('/api/v1/realtime/') && !c.req.path.startsWith('/api/v1/devices')) {
+    // A socket hint is optional. A missed wake is recovered by the Durable Object alarm and HTTP replay.
+    const wake = wakeRealtime(c.env.REALTIME, location).catch(() => {});
+    try { c.executionCtx.waitUntil(wake); } catch { await wake; }
+  }
 });
+registerSyncRoutes(app);
+registerRealtimeGrant(app);
+registerPushDevices(app);
 app.get('/api/v1/me',async c=>{
   const actor=c.get('actor');
   const db=c.get('db');

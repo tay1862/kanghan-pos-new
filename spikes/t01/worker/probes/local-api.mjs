@@ -5,7 +5,7 @@ import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 
 const app = new URL('../../../../apps/api/', import.meta.url);
 
-export async function localApi({ bundle = new URL('dist/local/local-test-worker.js', app), state } = {}) {
+export async function localApi({ bundle = new URL('dist/local/local-test-worker.js', app), state, realtime, tls, pushKey } = {}) {
   const migrations = (await readdir(new URL('migrations/', app))).filter(name => name.endsWith('.sql')).sort();
   const mf = new Miniflare(await convertV4MiniflareOptions({
     modules: true,
@@ -13,8 +13,11 @@ export async function localApi({ bundle = new URL('dist/local/local-test-worker.
     compatibilityDate: '2026-12-06',
     compatibilityFlags: ['nodejs_compat'],
     d1Databases: { DB: 'kanghan-synthetic-api' },
+    ...(realtime ? { durableObjects: { REALTIME: 'LocationRealtime' } } : {}),
+    ...(tls ? { host: '127.0.0.1', port: 0, https: true, httpsKey: tls.key, httpsCert: tls.cert } : {}),
     ...(state ? { resourcePersistencePath: state } : {}),
-    bindings: { BETTER_AUTH_SECRET: randomUUID() + randomUUID(), BETTER_AUTH_URL: 'http://localhost' },
+    bindings: { BETTER_AUTH_SECRET: randomUUID() + randomUUID(), BETTER_AUTH_URL: 'http://localhost',
+      ...(pushKey ? { PUSH_TOKEN_KEY: pushKey } : {}) },
   }));
   const db = await mf.getD1Database('DB');
 
@@ -62,5 +65,6 @@ export async function localApi({ bundle = new URL('dist/local/local-test-worker.
 
   const post = (path, cookie, body, key = randomUUID(), extra = {}) =>
     send('/api/v1' + path, { method: 'POST', cookie, body, key, ...extra });
-  return { db, migrations, applyMigration, send, check, login, post, dispose: () => mf.dispose() };
+  return { db, migrations, applyMigration, send, check, login, post, dispose: () => mf.dispose(),
+    endpoint: await mf.ready, dispatch: (url, init) => mf.dispatchFetch(url, init) };
 }

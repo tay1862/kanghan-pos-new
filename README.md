@@ -54,13 +54,13 @@ GitHub Actions runs validation jobs with read-only access. A production release 
 
 The integration probe bundles the actual API plus a separate loopback-only fixture entry point. It creates a disposable D1 database, applies every migration, generates test credentials at runtime and calls the API as Owner, Staff and Production. It never reaches a hosted Worker, external database, real accounts or payments. The default Worker profile has no database binding, public Worker URL or secrets.
 
-The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Item subtotals exclude tax and discounts. Payment, receipts and daily close are pending. Outbox events are stored locally. Notification delivery is pending.
+The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Item subtotals exclude tax and discounts. Payment, receipts and daily close are pending. Local tests exercise per-account inboxes, WSS refresh, HTTP replay and simulated push delivery.
 
 Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Do not deploy or use for shop orders until the remaining release gates are met.
 
 ## Ticket and order API
 
-Generate the 17 OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts) and [production](packages/contracts/src/production.ts) schemas.
+Generate the 26 OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts), [production](packages/contracts/src/production.ts) and [notification](packages/contracts/src/notifications.ts) schemas.
 
 After the Owner opens a business day, load `GET /api/v1/tickets`. Save the open day ID with a new ticket draft and send it as `businessDayId`. Use a stable `clientTicketId` UUID. A duplicate position returns the first matching ticket ID and number. Open that ticket or confirm a separate group with `confirmDuplicate` and a new command key.
 
@@ -122,3 +122,35 @@ Both cancellation paths require a single open bill on an active ticket and an op
 Migration [0012](apps/api/migrations/0012_production_history.sql) retains earlier events. A missing historical station or event kind stays null. A new event checks the predecessor and applies a versioned change. The [Worker](apps/api/src/production/events.ts) verifies the resulting units, events and financial updates in the same D1 batch as the command receipt, audit and outbox. On a conflict, reload the ticket and queue before confirming a new command.
 
 The [production probe](spikes/t01/worker/probes/production.mjs) runs in `check:local-api`. To verify an upgrade, run that script on this branch and in a clean T12 checkout of `cd90583`, then run `node spikes/t01/worker/probes/production-upgrade.mjs /absolute/path/to/t12/apps/api/dist/local/local-test-worker.js` from this branch. The probe builds a disposable D1 from actual T12 orders and checks saved receipts after migration.
+
+## Notification delivery and recovery
+
+Each command commits the business change, receipt, audit, outbox event and recipient records in one D1 batch. An eligible registered device also gets a delivery job. Recipients are resolved at commit and checked against current permissions before reading or sending. The unique inbox key covers location, account and event, including people with multiple roles or stations.
+
+| Event | Inbox recipients in the current location |
+| --- | --- |
+| `order.submitted` | Production accounts assigned to an active destination in the batch |
+| `production.ready` | Every active account, once per command, including a bulk Ready |
+| `ticket.bill_requested` | Owners |
+| `production.rerouted` | Owners and active Production accounts assigned to the original or new station |
+
+The following routes use the existing `/api/v1` prefix. Use session and location headers plus Origin on writes. These endpoints do not take the business command key.
+
+1. Read `GET /sync/snapshot` for a consistent watermark, unread count and up to 50 active tickets and 50 portions. Use the ticket and queue routes to load truncated lists.
+2. Read `GET /notifications` for the recipient inbox. Use `unread=1`, `limit` and `before` for pagination. Read authorized context at `GET /notifications/{id}`. Use `PATCH /notifications/{id}/read` to keep the first read time for this account.
+3. Request `POST /realtime/grant` using the current session. The grant expires in 30 seconds and is consumed once. Open `wss://<approved-host>/api/v1/realtime` with the subprotocols `kanghan.realtime.v1` and `grant.<value>`. Keep the grant out of logs, storage and URLs. A new grant replaces any unused one for that session and location.
+4. On open, reconnect or a refresh hint, read `GET /sync/events?after=<cursor>&limit=100`. Keep paging with `nextCursor` while `hasMore`, even if a page is empty. Hidden events advance the cursor. A cursor outside the retained range requires a new snapshot and inbox. Keep cursor state isolated by location and user. The socket transmits refresh and revocation hints only. Stop on revocation or close code 4003.
+
+The [mobile sync controller](apps/mobile/notification-sync.ts) serializes refreshes, retries with backoff, polls in the foreground and commits its cursor after the inbox update. It uses a session-bound adapter. Wiring that adapter into the signed-in mobile UI, persistent offline state and physical device tests remain pending.
+
+### Push delivery
+
+Registration at `POST /devices` requires a consenting installation and a server-side `PUSH_TOKEN_KEY` containing 32 random bytes encoded as hexadecimal. The API encrypts the token with AES-GCM bound to the location, account, session and installation. `DELETE /devices/{id}` removes the current session's device or lets a local Owner revoke a registration. Sign-out clears its device jobs. The notification inbox survives.
+
+The [scheduled handler](apps/api/src/worker.ts) stays inactive without `PUSH_SEND_ENABLED=true`, the encryption key and an `EXPO_PUSH_ACCESS_TOKEN`. The checked-in profiles have no production schedule or provider credentials. Local tests inject a simulated transport. Each invocation claims up to eight jobs with 30-second leases. Send attempts are bounded at four within ten minutes. Provider receipts are checked separately. A provider acknowledgement does not prove physical delivery. An interrupted provider request can be retried, so use the notice ID for deduplication and fetch current context before showing details.
+
+### Local verification
+
+`check:local-api` runs [recipient and rollback checks](spikes/t01/worker/probes/notifications.mjs), [TLS loopback WebSockets](spikes/t01/worker/probes/realtime.mjs) and the [simulated provider](spikes/t01/worker/probes/push.mjs). The WSS probe uses OpenSSL to mint a temporary loopback certificate and pins it on the test client. It checks the revocation frame and close code independently of a two-second client limit for TLS teardown.
+
+To compare a populated T13 database, run `check:local-api` in a clean `2e1aa1f` checkout and on this branch. Run `node spikes/t01/worker/probes/notifications-upgrade.mjs /absolute/path/to/t13/apps/api/dist/local/local-test-worker.js` here. Migration 0013 preserves historical events without fabricating recipients. Migration 0014 adds one-use grants, protected device registrations and delivery jobs.

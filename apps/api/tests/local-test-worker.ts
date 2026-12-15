@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import app from '../src/app';
 import type { Bindings } from '../src/auth/config';
 import * as schema from '../src/auth/schema';
+export { LocationRealtime } from '../src/notifications/realtime';
 
 export default {
   async fetch(request:Request,env:Bindings) {

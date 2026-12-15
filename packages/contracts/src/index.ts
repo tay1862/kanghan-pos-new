@@ -8,4 +8,5 @@ export const venueRole = z.enum(['OWNER', 'STAFF', 'PRODUCTION']);
 export type VenueRole = z.infer<typeof venueRole>;
 export * from './orders';
 export * from './production';
+export * from './notifications';
 export * from './tickets';

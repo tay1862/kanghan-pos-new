@@ -1,4 +1,6 @@
 import {
+  deviceInput, deviceRevoked, deviceSaved, inboxPage, inboxQuery, noticeDetail, noticeRead,
+  replayFrame, replayQuery, socketGrant, syncSnapshot,
   billRequested, createTicketInput, mergeTicketsInput, moveTicketInput, openedDay, openDayInput, orderSubmitted,
   bulkTransitioned, bulkTransitionInput, ownerVoidInput, reroutedUnit, rerouteInput, routeOptions, stationQuery, stationQueue,
   transitionedUnit, transitionInput, unitHistory, voidedUnits, voidInput,
@@ -175,16 +177,113 @@ const productionPaths = {
     },
   },
 };
+const noticeId = '54000000-0000-4000-8000-000000000001';
+const deviceId = '55000000-0000-4000-8000-000000000001';
+const at = '2026-12-15T00:17:00.000Z';
+const exampleNotice = { id: noticeId, sequence: 12, occurredAt: at, type: 'production.ready', readAt: null };
+const privateId = { ...ticketId, example: noticeId };
+const sessionHeaders = mutationHeaders.slice(0, 2);
+const protectedRead = { ...common, 404: reference('NotFound') };
+const queryParameters = (schema: z.ZodObject) => [location, ...Object.entries(schema.shape).map(([name, value]) => ({
+  name, in: 'query', required: false, schema: z.toJSONSchema(value as z.ZodType, { io: 'input' }),
+}))];
+const notificationPaths = {
+  '/sync/snapshot': {
+    get: {
+      operationId: 'syncSnapshot', summary: 'Read active work, unread count and a consistent replay cursor',
+      description: 'At most 50 tickets and 50 portions. Use the ticket and station endpoints for complete lists.',
+      parameters: [location], responses: { ...common, 200: success('Current authorized work.', syncSnapshot, {
+        watermark: 12, unreadCount: 1, ticketsTruncated: false, unitsTruncated: false,
+        tickets: [{ id: ticket.id, ticketNo: ticket.ticketNo, position: ticket.position, status: 'OPEN', version: 2 }],
+        units: [],
+      }) },
+    },
+  },
+  '/sync/events': {
+    get: {
+      operationId: 'replayEvents', summary: 'Recover authorized events after a location cursor',
+      description: 'Read nextCursor even on an empty page. Continue while hasMore. On resyncRequired reload the snapshot and inbox. Limit is 1 to 100, default 50.',
+      parameters: queryParameters(replayQuery), responses: { ...common, 200: success('Allowlisted event metadata.', replayFrame, {
+        events: [{ eventId: noticeId, schemaVersion: 1, type: 'production.ready', sequence: 12, locationId: 'restaurant', occurredAt: at }],
+        nextCursor: 12, watermark: 12, hasMore: false, resyncRequired: false,
+      }) },
+    },
+  },
+  '/notifications': {
+    get: {
+      operationId: 'listNotifications', summary: 'Read the signed-in recipient inbox, newest first',
+      description: 'Pass the previous nextCursor as before. Use unread=1 to filter. Limit is 1 to 100, default 25.',
+      parameters: queryParameters(inboxQuery), responses: { ...common, 200: success('Recipient inbox.', inboxPage, {
+        notifications: [exampleNotice], unreadCount: 1, nextCursor: null,
+      }) },
+    },
+  },
+  '/notifications/{id}': {
+    get: {
+      operationId: 'readNotification', summary: 'Read notification context within current station and ticket permissions',
+      parameters: [location, privateId], responses: { ...protectedRead, 200: success('Authorized ticket context.', noticeDetail, {
+        ...exampleNotice, tickets: [{ ticketNo: 42, ticketId: null, position: ticket.position, stationNames: ['ຄົວ'] }],
+      }) },
+    },
+  },
+  '/notifications/{id}/read': {
+    patch: {
+      operationId: 'acknowledgeNotification', summary: 'Mark the recipient copy read and retain its first read time',
+      parameters: [...sessionHeaders, privateId],
+      responses: { ...protectedRead, 200: success('First acknowledgement.', noticeRead, { id: noticeId, readAt: at }) },
+    },
+  },
+  '/realtime/grant': {
+    post: {
+      operationId: 'issueSocketGrant', summary: 'Get a one-use 30 second grant scoped to session and location',
+      description: 'Replaces a previous unused grant. Keep it in memory only and request a new one on reconnect.',
+      parameters: sessionHeaders, responses: { ...common, 201: success('Temporary grant.', socketGrant, {
+        protocol: 'kanghan.realtime.v1', grant: '0'.repeat(64), expiresAt: Date.parse(at) + 30000,
+      }) },
+    },
+  },
+  '/realtime': {
+    get: {
+      operationId: 'openRealtime', summary: 'Upgrade to the WebSocket refresh channel',
+      description: 'Offer kanghan.realtime.v1 and grant.<value> in Sec-WebSocket-Protocol. No URL parameters. A refresh hint requests HTTP replay. A revoked hint or close code 4003 ends this session.',
+      security: [{ socketProtocol: [] }],
+      parameters: [{ name: 'Upgrade', in: 'header', required: true, schema: { type: 'string', enum: ['websocket'] } }],
+      responses: { ...common, 101: { description: 'Switch to the selected kanghan.realtime.v1 protocol.' },
+        429: { description: 'Too many connections for this session or location.' } },
+    },
+  },
+  '/devices': {
+    post: {
+      operationId: 'savePushDevice', summary: 'Register an opted-in Expo installation for the signed-in session',
+      parameters: sessionHeaders, requestBody: body(deviceInput, {
+        installationId: '55000000-0000-4000-8000-000000000002', platform: 'android', locale: 'lo', token: 'ExpoPushToken[fixture_only_abcd]',
+      }),
+      responses: { ...writeErrors, 201: success('Installation registered.', deviceSaved, { id: deviceId, version: 1 }),
+        409: failure('Registration is unavailable or revoked.', 'DEVICE_REGISTRATION_DENIED') },
+    },
+  },
+  '/devices/{id}': {
+    delete: {
+      operationId: 'revokePushDevice', summary: 'Remove a session device or revoke it as Owner in the same location',
+      parameters: [...sessionHeaders, { ...ticketId, example: deviceId }],
+      responses: { ...protectedRead, 200: success('Device disabled.', deviceRevoked, { id: deviceId, revoked: true }) },
+    },
+  },
+};
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Tickets, orders and production', version: '1.1.0' },
+  info: { title: 'Kanghan POS · Orders, production and notifications', version: '1.2.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }],
   components: { securitySchemes: { session: {
     type: 'apiKey', in: 'cookie', name: 'better-auth.session_token',
     description: 'Local username session. The HTTPS deployment uses the secure cookie prefix.',
+  }, socketProtocol: {
+    type: 'apiKey', in: 'header', name: 'Sec-WebSocket-Protocol',
+    description: 'Offer kanghan.realtime.v1 and the one-use grant as separate subprotocols.',
   } }, responses },
   paths: {
+    ...notificationPaths,
     ...productionPaths,
     '/business-days/open': {
       post: {

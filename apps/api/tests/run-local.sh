@@ -3,9 +3,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 bunx --no-install wrangler deploy --dry-run --config tests/wrangler.jsonc --outdir "$PWD/dist/local"
 bun run openapi:tickets > dist/local/tickets.openapi.json
+bun build src/notifications/push-dispatch.ts --target=node --outfile=dist/local/dispatch.mjs
 cd ../../spikes/t01/worker
 bun install --frozen-lockfile
 node probes/api.mjs
 node probes/orders.mjs
 node probes/transfers.mjs
 node probes/production.mjs
+node probes/notifications.mjs
+node probes/realtime.mjs
+node probes/push.mjs

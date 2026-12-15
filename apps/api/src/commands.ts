@@ -102,6 +102,7 @@ export async function execute(
   } catch (error) {
     const winner = await readReceipt(c);
     if (winner) return replay(winner);
+    if (error instanceof Error && error.message.includes('notification_incomplete')) throw new ApiError('DEPENDENCY_UNAVAILABLE', 503);
     if (!(error instanceof ApiError) && error instanceof Error && /constraint/i.test(error.message)) throw await conflict();
     throw error;
   }
