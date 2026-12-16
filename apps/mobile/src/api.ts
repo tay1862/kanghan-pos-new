@@ -8,8 +8,11 @@ import {
   syncSnapshot,
 } from '@kanghan/contracts';
 
+import { endpoint, OrderIssue, type OrdersFactory } from './orders/gateway';
+
 export type Overview = ReturnType<typeof syncSnapshot.parse>;
 export interface SessionApi {
+  orders?: OrdersFactory;
   login(username: string, password: string): Promise<string>;
   me(token: string): Promise<MobileIdentity>;
   snapshot(token: string, assignment: Assignment): Promise<Overview>;
@@ -57,7 +60,11 @@ function decode<T>(
   return parsed.data;
 }
 
-export function createApi(base: string, transport: Transport, timeoutMs = 12000): SessionApi {
+export function createApi(
+  base: string,
+  transport: Transport,
+  timeoutMs = 12000,
+): SessionApi & { orders: OrdersFactory } {
   const origin = httpsOrigin(base);
   async function request<T>(
     path: string,
@@ -65,6 +72,7 @@ export function createApi(base: string, transport: Transport, timeoutMs = 12000)
     token?: string,
     body?: object,
     assignment?: Assignment,
+    key?: string,
   ) {
     const url = `${origin}/api/v1${path}`;
     const headers: Record<string, string> = { 'X-Kanghan-Client': 'mobile', Accept: 'application/json' };
@@ -73,6 +81,7 @@ export function createApi(base: string, transport: Transport, timeoutMs = 12000)
       headers['X-Location-Id'] = assignment.locationId;
       headers['X-Kanghan-Role'] = assignment.role;
     }
+    if (key) headers['Idempotency-Key'] = key;
     if (body) {
       headers.Origin = origin;
       headers['Content-Type'] = 'application/json';
@@ -94,17 +103,32 @@ export function createApi(base: string, transport: Transport, timeoutMs = 12000)
       if (result.status === 401) throw new ClientError(token ? 'expired' : 'invalid');
       if (result.status === 403) throw new ClientError('denied');
       if (result.status >= 500) throw new ClientError('offline');
-      if (result.status !== 200) throw new ClientError('protocol');
+      if (result.status !== 200 && !(key && result.status === 201)) {
+        if (assignment && [400, 404, 409, 413, 422].includes(result.status)) {
+          const payload = await result.json().catch(() => null);
+          const code = payload?.error?.code,
+            ticketNo = payload?.error?.details?.ticketNo;
+          if (typeof code === 'string' && /^[A-Z_]{1,48}$/.test(code))
+            throw new OrderIssue(code, Number.isSafeInteger(ticketNo) ? ticketNo : undefined);
+        }
+        throw new ClientError('protocol');
+      }
       const envelope = await result.json().catch(() => null);
       if (cancel.signal.aborted) throw new ClientError('offline');
       return read(envelope?.data, result.headers);
     } catch (error) {
-      throw error instanceof ClientError ? error : new ClientError('offline');
+      throw error instanceof ClientError || error instanceof OrderIssue ? error : new ClientError('offline');
     } finally {
       clearTimeout(timer);
     }
   }
   return {
+    orders: (token, scope) =>
+      endpoint((path, body, key) => {
+        if (scope.role === 'PRODUCTION' || (path === '/business-days/open' && scope.role !== 'OWNER'))
+          throw new ClientError('denied');
+        return request(path, (data) => data, token, body, scope, key);
+      }),
     async login(username, password) {
       const parsed = mobileSignIn.safeParse({ username, password });
       if (!parsed.success) throw new ClientError('invalid');

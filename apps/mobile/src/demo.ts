@@ -1,5 +1,6 @@
+import { SampleRestaurant, sampleId } from './orders/sample';
 import type { Assignment, VenueRole } from '@kanghan/contracts';
-import { ClientError, type Overview, type SessionApi } from './api';
+import { ClientError, type SessionApi } from './api';
 import { Session } from './session';
 
 const profiles = {
@@ -8,28 +9,11 @@ const profiles = {
   PRODUCTION: { username: 'kitchen.demo', name: 'ຄຳຫຼ້າ', roles: ['PRODUCTION'] },
 } as const;
 export const sampleName = (role: VenueRole) => profiles[role].username;
-function overview(): Overview {
-  return {
-    watermark: 0,
-    unreadCount: 2,
-    ticketsTruncated: false,
-    unitsTruncated: false,
-    tickets: [
-      { id: 't1', ticketNo: 42, position: 'ສວນ 5', status: 'BILL_REQUESTED', version: 3 },
-      { id: 't2', ticketNo: 43, position: 'ລິມນ້ຳ 12', status: 'OPEN', version: 2 },
-      { id: 't3', ticketNo: 44, position: 'ສວນ 8', status: 'CHECKOUT', version: 3 },
-      { id: 't4', ticketNo: 45, position: 'ລະບຽງ 3', status: 'OPEN', version: 1 },
-    ],
-    units: [
-      { id: 'u1', ticketId: 't1', position: 'ສວນ 5', stationId: 'kitchen', status: 'PREPARING', version: 2 },
-      { id: 'u2', ticketId: 't2', position: 'ລິມນ້ຳ 12', stationId: 'kitchen', status: 'PENDING', version: 1 },
-      { id: 'u3', ticketId: 't4', position: 'ລະບຽງ 3', stationId: 'bar', status: 'PENDING', version: 1 },
-    ],
-  };
-}
-
 // Preview data lives only in this process, with no HTTP client or device storage.
-export function createDemo() {
+export function createDemo(uuid = sampleId) {
+  const restaurant = new SampleRestaurant(true, uuid),
+    river = new SampleRestaurant(false, uuid);
+  const venue = (active: Assignment) => (active.locationId === 'river' ? river : restaurant);
   const api: SessionApi = {
     async login(username) {
       if (!Object.values(profiles).some((p) => p.username === username)) throw new ClientError('invalid');
@@ -50,9 +34,9 @@ export function createDemo() {
         account === profiles.PRODUCTION ? [{ locationId, stationId: 'kitchen', stationName: 'ຄົວຫຼັກ' }] : [];
       return { userId: username, displayName: account.name, roles, stations };
     },
+    orders: (_, active) => venue(active),
     async snapshot(_, active) {
-      if (active.locationId === 'river') return { ...overview(), unreadCount: 0, tickets: [], units: [] };
-      return overview();
+      return venue(active).overview();
     },
     async logout() {},
   };
@@ -66,5 +50,6 @@ export function createDemo() {
       async clear() {},
     },
     true,
+    uuid,
   );
 }

@@ -1,10 +1,10 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo sign-in and read-only role home in three languages, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home and staff ordering, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
-This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 extends the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
+This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 and T18 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
 
 ## Development
 
@@ -243,3 +243,23 @@ python3 spikes/t17/check_demo.py /tmp/kanghan-t17.html /tmp/kanghan-t17-screens
 ```
 
 The final command needs Python Playwright and Chromium. Expo exports check the four font assets by digest on both platforms. Native installation, keyboard and lifecycle behavior, protected storage, TLS on a handset and physical UAT still require Android and iOS devices.
+
+## T18 · Mobile tickets and orders
+
+Sign in as Staff or Owner. A location needs an open business day before staff can create a ticket. Enter a free-text position and optionally a guest count, name or note. A shared position requires explicit confirmation. Search existing tickets by position, name or number. Review the source and target before merging. A merge cannot be undone. Staff can cancel a pending portion with a reason or request a bill. Checkout stays locked for staff edits.
+
+The [order workspace](apps/mobile/src/orders/) keeps one basket per active ticket. Search and page through the menu, adjust quantities, or separate a dish to give it another note. Review up to 12 lines and 30 portions before sending. The server prices the order in whole LAK and assigns production stations. If the catalog changes, refresh the cart, check previous and current prices and remove unavailable products before confirming again. Earlier orders retain their recorded prices.
+
+All location-scoped calls honor an optional `X-Kanghan-Role` header. Mobile always supplies the selected role. The Worker checks current grants before narrowing permissions. `GET /api/v1/products` supports `search`, `category`, `after` and `limit`. Cart review sends `ids` as a URL-encoded JSON array of up to 12 product IDs. The client combines pages only when their catalog versions match. The T17 schema needs no new migration.
+
+If a response is lost, the app freezes that command and retries with the same UUID and body. Drafts and unconfirmed commands stay in memory only. If the process exits or the session ends before confirmation, inspect the ticket and production work before entering the order again. Durable offline submission remains pending.
+
+### Local verification
+
+The [orders probe](spikes/t01/worker/probes/mobile-orders.mjs) runs with disposable accounts as part of `check:local-api`. For the populated upgrade, build a separate T17 fixture Worker from `693e487`. The standalone browser demo uses fictional dishes, prices, illustrations and accounts. Opening the file needs no server. Reloading resets demo data.
+
+```sh
+node spikes/t01/worker/probes/mobile.mjs --orders /absolute/path/to/t17/apps/api/dist/local/local-test-worker.js
+bun run --cwd apps/mobile demo /tmp/kanghan-t18.html
+python3 spikes/t18/check_demo.py /tmp/kanghan-t18.html /tmp/kanghan-t18-screens
+```

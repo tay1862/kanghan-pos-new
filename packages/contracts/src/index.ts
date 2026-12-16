@@ -11,3 +11,4 @@ export * from './notifications';
 export * from './tickets';
 export * from './billing';
 export * from './payments';
+export * from './catalog';

@@ -49,7 +49,10 @@ app.use('/api/v1/*',async(c,next)=>{
     const rows=await statement(c.env.DB,`SELECT r.role,l.timezone FROM active_roles r
       JOIN business_locations l ON l.id=r.location_id WHERE r.user_id=? AND r.location_id=?`,session.user.id,id).all<{role:string;timezone:string}>();
     if(!rows.results.length) throw new ApiError('FORBIDDEN',403);
-    c.set('location',id); c.set('timezone',rows.results[0].timezone); c.set('roles',rows.results.map(r=>r.role));
+    const requestedRole=c.req.header('X-Kanghan-Role');
+    const roles=rows.results.map(r=>r.role);
+    if(requestedRole!==undefined && !roles.includes(requestedRole))throw new ApiError('FORBIDDEN',403);
+    c.set('location',id); c.set('timezone',rows.results[0].timezone); c.set('roles',requestedRole?[requestedRole]:roles);
   }
   await next();
   const location = c.get('location');

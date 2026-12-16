@@ -11,6 +11,8 @@ import { createApi } from '../../../../apps/api/dist/local/mobile.mjs';
 import { localApi } from './local-api.mjs';
 import { notificationFixture } from './notification-fixture.mjs';
 
+const orders = process.argv[2] === '--orders';
+const seedBundle = orders ? process.argv[3] : process.argv[2];
 const dir = await mkdtemp(join(tmpdir(), 'kanghan-mobile-'));
 const state = join(dir, 'db');
 const tables = [
@@ -33,7 +35,7 @@ async function capture(db) {
   );
 }
 async function seed() {
-  const api = await localApi({ bundle: process.argv[2], state });
+  const api = await localApi({ bundle: seedBundle, state });
   try {
     const f = await notificationFixture(api, '0016_payment_ledger.sql');
     const order = await f.expect(
@@ -177,33 +179,46 @@ try {
   assert.equal((await client.snapshot(bar, multi.roles[0])).units.length, 0);
   assert.equal((await client.snapshot(bar, multi.roles[1])).units.length, 1);
   console.log('PASS: owner, staff and production, role narrowing, station routing and cross-location denial');
-  await db.prepare('UPDATE memberships SET active=0 WHERE user_id=?').bind(accounts[2].id).run();
-  assert.deepEqual((await client.me(kitchen)).stations, []);
-  assert.deepEqual((await client.me(kitchen)).roles, []);
-  await assert.rejects(() => client.snapshot(kitchen, chef.roles[0]), { code: 'denied' });
-  await client.logout(staff);
-  await assert.rejects(() => client.me(staff), { code: 'expired' });
-  await db.prepare('UPDATE session SET expires_at=1 WHERE user_id=?').bind(accounts[3].id).run();
-  await assert.rejects(() => client.me(bar), { code: 'expired' });
-  await client.logout(owner);
-  await client.logout(kitchen);
-  assert.equal((await call('/me', headers)).status, 200);
-  assert.deepEqual(await capture(db), before);
-  console.log('PASS: revoked membership, server sign-out, expiry and independent cookie session');
-  console.log(
-    `PASS: ${process.argv[2] ? 'T16 → T17' : 'T17 restart'} preserved all rows in 12 operational tables including split and partial cash payment`,
-  );
-  console.log(
-    `EVIDENCE mobile ${JSON.stringify({
-      accounts: accounts.length,
-      locations: multi.roles.length,
-      ownerUnits: all.units.length,
-      kitchenUnits: work.units.length,
-      tickets: all.tickets.length,
-      unchangedTables: tables.length,
-      ledgerRows: before[6].length,
-    })}`,
-  );
+  if (orders) {
+    assert.deepEqual(await capture(db), before);
+    console.log(
+      seedBundle
+        ? 'PASS: T17 → T18 preserved all rows in 12 operational tables before mobile writes'
+        : 'PASS: T18 restart preserved existing operational rows',
+    );
+    const { verifyOrdering } = await import('./mobile-orders.mjs');
+    await verifyOrdering({ db, client, origin, staff, kitchen, owner, me, chef, call });
+    assert.deepEqual((await capture(db))[6], before[6]);
+    console.log('PASS: the original payment ledger remains byte-for-byte unchanged after new orders');
+  } else {
+    await db.prepare('UPDATE memberships SET active=0 WHERE user_id=?').bind(accounts[2].id).run();
+    assert.deepEqual((await client.me(kitchen)).stations, []);
+    assert.deepEqual((await client.me(kitchen)).roles, []);
+    await assert.rejects(() => client.snapshot(kitchen, chef.roles[0]), { code: 'denied' });
+    await client.logout(staff);
+    await assert.rejects(() => client.me(staff), { code: 'expired' });
+    await db.prepare('UPDATE session SET expires_at=1 WHERE user_id=?').bind(accounts[3].id).run();
+    await assert.rejects(() => client.me(bar), { code: 'expired' });
+    await client.logout(owner);
+    await client.logout(kitchen);
+    assert.equal((await call('/me', headers)).status, 200);
+    assert.deepEqual(await capture(db), before);
+    console.log('PASS: revoked membership, server sign-out, expiry and independent cookie session');
+    console.log(
+      `PASS: ${process.argv[2] ? 'T16 → T17' : 'T17 restart'} preserved all rows in 12 operational tables including split and partial cash payment`,
+    );
+    console.log(
+      `EVIDENCE mobile ${JSON.stringify({
+        accounts: accounts.length,
+        locations: multi.roles.length,
+        ownerUnits: all.units.length,
+        kitchenUnits: work.units.length,
+        tickets: all.tickets.length,
+        unchangedTables: tables.length,
+        ledgerRows: before[6].length,
+      })}`,
+    );
+  }
 } finally {
   await api?.dispose();
   await rm(dir, { recursive: true, force: true });

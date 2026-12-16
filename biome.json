@@ -1,5 +1,32 @@
 {
-  "linter": {"enabled": true},
-  "formatter": {"enabled": false},
-  "assist": {"enabled": false}
+  "linter": {
+    "enabled": true
+  },
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "overrides": [
+    {
+      "includes": [
+        "apps/mobile/src/orders/*.tsx"
+      ],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noReactNativeRawText": {
+              "level": "error",
+              "options": {
+                "skip": [
+                  "Label"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

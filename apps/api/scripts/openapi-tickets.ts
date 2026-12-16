@@ -1,5 +1,5 @@
 import {
-  mobileAck, mobileSignIn, mobileIdentity, venueRole, signedSession,
+  catalogQuery, menuPage, mobileAck, mobileSignIn, mobileIdentity, venueRole, signedSession,
   closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, ticketClosed,
   billSummary, checkoutInput, splitInput, splitPreview,
   deviceInput, deviceRevoked, deviceSaved, inboxPage, inboxQuery, noticeDetail, noticeRead,
@@ -413,6 +413,22 @@ const mobileHeaders = [
 ];
 const mobileErrors = { ...writeErrors, 429:failure('Wait before trying again.', 'RATE_LIMITED') };
 const mobilePaths = {
+  '/products': {
+    get: {
+      operationId: 'listMenuProducts', summary: 'Browse the active menu for one location as Owner or Staff',
+      description: 'Search the original or localized names. Use nextCursor as after. For cart review, ids is a JSON array of 1–12 IDs. Pages can only be combined at the same catalogVersion.',
+      parameters: [...queryParameters(catalogQuery), {
+        name: 'X-Kanghan-Role', in: 'header', required: false, schema: z.toJSONSchema(venueRole),
+        description: 'Constrain the session to one assigned role, as on other location-scoped requests.',
+      }],
+      responses: { ...common, 200: success('Menu and available destination for each item.', menuPage, {
+        catalogVersion: 12, categories: [{ id: 'food', name: 'ອາຫານ' }], nextCursor: null,
+        products: [{ id: 'rice', name: 'ເຂົ້າຜັດ', names: { en: 'Fried rice' }, version: 1,
+          categoryId: 'food', categoryName: 'ອາຫານ', priceLak: 25000, available: 1, orderable: true,
+          primaryStationId: 'kitchen', fallbackStationIds: [], destinationStationId: 'kitchen', destinationStationName: 'ຄົວ' }],
+      }) },
+    },
+  },
   '/auth/sign-in/username': {
     post: {
       operationId:'mobileSignIn', summary:'Sign in on a mobile device over HTTPS', security:[],
@@ -445,7 +461,7 @@ const mobilePaths = {
 
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.5.0' },
+  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.6.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }, { signedSession: [] }],
   components: { securitySchemes: { session: {

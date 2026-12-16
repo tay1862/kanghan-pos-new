@@ -1,0 +1,330 @@
+import { useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { Action, Badge, Icon } from '../ui';
+import { Field, Filters, Label, Panel, Search, Tap, useDesk } from './components';
+import type { Filter } from './gateway';
+import { money, number } from './labels';
+import { Food } from './food';
+
+export function TicketList() {
+  const { desk, s, t, c, p } = useDesk();
+  const merge = s.page === 'merge';
+  const list = s.list;
+  if (!list?.businessDay)
+    return (
+      <Panel>
+        <Label>{t('closed')}</Label>
+        {desk.owner ? (
+          <Action testID="day" icon="branch" label={t('day')} onPress={() => desk.show('day')} />
+        ) : null}
+        <Tap id="reload" label={c.refresh} icon="refresh" press={() => void desk.tickets()} />
+      </Panel>
+    );
+  const options: Filter[] = ['OPEN', 'READY', 'BILL_REQUESTED', 'CHECKOUT'];
+  const rows = merge
+    ? list.tickets.filter((ticket) => ticket.id !== s.ticket?.id && ticket.status !== 'CHECKOUT')
+    : list.tickets;
+  return (
+    <>
+      {merge ? (
+        <Label bold size={18}>
+          {t('destination')}
+        </Label>
+      ) : (
+        <Action testID="create" icon="plus" label={t('new')} onPress={() => desk.create()} />
+      )}
+      <Search
+        value={s.query.search}
+        label={t('findTicket')}
+        go={(search) => void desk.tickets({ ...s.query, search }, merge)}
+      />
+      <Filters
+        active={s.query.status}
+        options={options
+          .filter((id) => !merge || id !== 'CHECKOUT')
+          .map((id) => ({ id, name: id === 'READY' ? t('ready') : c[id] }))}
+        choose={(status) => void desk.tickets({ ...s.query, status: status as Filter | undefined }, merge)}
+      />
+      {rows.length === 0 ? (
+        <Panel>
+          <Label tone={p.muted}>{t('noMatch')}</Label>
+        </Panel>
+      ) : null}
+      {rows.map((ticket) => (
+        <Pressable
+          key={ticket.id}
+          testID={`ticket-${ticket.ticketNo}`}
+          accessibilityRole="button"
+          onPress={() => (merge ? desk.preview('merge', ticket) : void desk.detail(ticket.id))}
+          style={({ pressed }) => ({ opacity: pressed ? 0.73 : 1 })}
+        >
+          <Panel>
+            <View
+              style={{
+                flexDirection: 'row',
+                gap: 10,
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+              }}
+            >
+              <Label bold size={18}>
+                {ticket.position}
+              </Label>
+              <Badge
+                text={
+                  ticket.status === 'OPEN'
+                    ? c.OPEN
+                    : ticket.status === 'CHECKOUT'
+                      ? c.CHECKOUT
+                      : c.BILL_REQUESTED
+                }
+                gold={ticket.status === 'BILL_REQUESTED'}
+              />
+            </View>
+            <Label tone={p.muted}>
+              {[
+                number(ticket.ticketNo),
+                ticket.guestName,
+                ticket.guestCount ? `${t('people')} ${ticket.guestCount}` : undefined,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Label>
+            {ticket.samePositionCount > 1 ? (
+              <Label tone={p.warning}>
+                {t('same')} ×{ticket.samePositionCount}
+              </Label>
+            ) : null}
+            <View
+              style={{
+                flexDirection: 'row',
+                gap: 9,
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+              }}
+            >
+              <Label tone={p.accent} bold size={18}>
+                {money(ticket.itemSubtotalLak)}
+              </Label>
+              <Label size={14} tone={p.muted}>
+                {t('ready')} {ticket.readyCount}/{ticket.portionCount}
+              </Label>
+              <Icon name="arrow" color={p.accent} size={18} />
+            </View>
+          </Panel>
+        </Pressable>
+      ))}
+      {list.nextCursor ? (
+        <Tap id="more" label={t('more')} icon="down" press={() => void desk.tickets(s.query, merge, true)} />
+      ) : null}
+    </>
+  );
+}
+export function Entry() {
+  const { desk, s, t, c, p } = useDesk();
+  const [position, set] = useState(''),
+    [guests, setGuests] = useState(''),
+    [name, setName] = useState(''),
+    [note, setNote] = useState('');
+  const isNew = s.page === 'new';
+  if (s.page === 'day')
+    return (
+      <Panel>
+        <Field id="float" title={t('float')} numeric value={guests} set={setGuests} placeholder="0" max={16} />
+        <Action testID="open-day" icon="branch" label={t('day')} onPress={() => void desk.openDay(guests)} />
+      </Panel>
+    );
+  if (s.page === 'void' && s.unit)
+    return (
+      <Panel>
+        <Label bold size={18}>
+          {s.unit.name} · {money(s.unit.unitPriceLak)}
+        </Label>
+        <Field
+          id="reason"
+          title={`${t('reason')} *`}
+          value={note}
+          set={setNote}
+          max={250}
+          placeholder={t('reason')}
+        />
+        <Tap
+          id="void-preview"
+          icon="trash"
+          label={t('void')}
+          warn
+          press={() => desk.preview('void', undefined, note)}
+        />
+      </Panel>
+    );
+  if (s.duplicate)
+    return (
+      <Panel>
+        <Label bold size={17} tone={p.warning}>
+          {t('same')} · {number(s.duplicate)}
+        </Label>
+        <Label>{position}</Label>
+        <Action testID="duplicate" icon="check" label={t('anyway')} onPress={() => void desk.duplicate()} />
+        <Action testID="change" secondary icon="back" label={c.back} onPress={() => desk.cancelDuplicate()} />
+      </Panel>
+    );
+  return (
+    <Panel>
+      <Field id="position" title={`${t('position')} *`} value={position} set={set} placeholder={t('example')} />
+      {isNew ? (
+        <>
+          <Field id="guests" title={t('people')} value={guests} set={setGuests} numeric max={3} />
+          <Field id="guest-name" title={t('guest')} value={name} set={setName} />
+          <Field id="ticket-note" title={t('note')} value={note} set={setNote} max={250} />
+        </>
+      ) : null}
+      <Action
+        testID="save"
+        icon={isNew ? 'plus' : 'move'}
+        label={isNew ? t('new') : t('move')}
+        onPress={() => void desk.savePosition(position, guests, name, note)}
+      />
+    </Panel>
+  );
+}
+
+export function Ticket() {
+  const { desk, s, t, p, c, locale, demo } = useDesk();
+  const row = s.ticket;
+  if (!row) return null;
+  if (row.mergedInto)
+    return (
+      <Panel>
+        <Label>
+          {t('merged')} {row.mergeTarget?.position}
+        </Label>
+        <Tap
+          id="destination"
+          label={t('follow')}
+          icon="arrow"
+          press={() => void desk.detail(row.mergedInto ?? '')}
+        />
+      </Panel>
+    );
+  const open = row.status === 'OPEN' || row.status === 'BILL_REQUESTED';
+  return (
+    <>
+      <View style={{ backgroundColor: '#09584A', padding: 18, borderRadius: 20, gap: 5 }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <Label tone="#cceddf">{t('subtotal')}</Label>
+          <Label tone="#ffdb94" bold>
+            {open ? (row.status === 'OPEN' ? c.OPEN : c.BILL_REQUESTED) : t('locked')}
+          </Label>
+        </View>
+        <Label testID="subtotal" size={29} tone="white" bold>
+          {money(row.itemSubtotalLak)}
+        </Label>
+        <Label tone="#def6ea">
+          {[row.guestName, row.guestCount ? `${t('people')} ${row.guestCount}` : '', row.note]
+            .filter(Boolean)
+            .join(' · ') || row.position}
+        </Label>
+      </View>
+      {open ? <Action testID="menu" icon="plus" label={t('addFood')} onPress={() => void desk.menu()} /> : null}
+      <View
+        style={{
+          flexDirection: 'row',
+          gap: 8,
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+        }}
+      >
+        <Label bold size={17}>
+          {t('ready')} {row.readyCount}/{row.portionCount}
+        </Label>
+        <Tap id="reload" label={c.refresh} icon="refresh" press={() => void desk.detail(row.id)} />
+      </View>
+      {!row.portions.length ? (
+        <Panel>
+          <Label>{t('empty')}</Label>
+        </Panel>
+      ) : null}
+      {row.portions.map((unit, index) => (
+        <Panel key={unit.unitId}>
+          <View testID="portion" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Food id={demo ? unit.productId : undefined} small />
+            <View style={{ flex: 1 }}>
+              <Label bold size={16}>
+                {unit.names[locale] || unit.name}
+              </Label>
+              <Label size={13} tone={p.muted}>
+                {unit.destinationStationName} · {money(unit.unitPriceLak)}
+              </Label>
+              {unit.note ? (
+                <Label size={14} tone={p.warning}>
+                  {unit.note}
+                </Label>
+              ) : null}
+            </View>
+          </View>
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <Badge
+              text={
+                unit.status === 'READY'
+                  ? t('ready')
+                  : unit.status === 'CANCELLED'
+                    ? t('canceled')
+                    : c[unit.status]
+              }
+              gold={unit.status === 'PENDING'}
+            />
+            {open && unit.status === 'PENDING' ? (
+              <Tap
+                id={`void-${index}`}
+                icon="trash"
+                warn
+                label={t('void')}
+                press={() => desk.show('void', unit)}
+              />
+            ) : null}
+          </View>
+        </Panel>
+      ))}
+      {open ? (
+        <View style={{ gap: 12 }}>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <View style={{ flexGrow: 1 }}>
+              <Tap id="move" label={t('move')} icon="move" press={() => desk.show('move')} />
+            </View>
+            <View style={{ flexGrow: 1 }}>
+              <Tap id="merge" label={t('merge')} icon="merge" press={() => void desk.tickets({}, true)} />
+            </View>
+          </View>
+          {row.status === 'OPEN' ? (
+            <Action
+              testID="request-bill"
+              icon="bill"
+              secondary
+              label={t('bill')}
+              onPress={() => desk.preview('bill')}
+            />
+          ) : null}
+        </View>
+      ) : null}
+    </>
+  );
+}

@@ -1,3 +1,4 @@
+import { Workspace } from './orders/workspace';
 import { useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, ScrollView, View, useColorScheme } from 'react-native';
 import { copy, type Locale } from './copy';
@@ -26,6 +27,12 @@ export function App({ session, active = true, onLocaleChange }: AppProps) {
     onLocaleChange?.(next);
   };
   const props = { locale, select, session };
+  if (screen.page === 'home' && session.ordering)
+    return (
+      <Colors.Provider value={p}>
+        <Workspace {...props} desk={session.ordering} home={screen} />
+      </Colors.Provider>
+    );
   return (
     <Colors.Provider value={p}>
       <ScrollView

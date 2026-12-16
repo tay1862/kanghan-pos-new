@@ -1,0 +1,138 @@
+import {
+  type Assignment,
+  type MenuPage,
+  billRequested,
+  createTicketInput,
+  menuPage,
+  mergeTicketsInput,
+  moveTicketInput,
+  openedDay,
+  openDayInput,
+  orderSubmitted,
+  requestBillInput,
+  submitOrderInput,
+  ticketCreated,
+  ticketDetail,
+  ticketList,
+  ticketMoved,
+  ticketsMerged,
+  voidInput,
+  voidedUnits,
+} from '@kanghan/contracts';
+
+export type Tickets = ReturnType<typeof ticketList.parse>;
+export type Summary = Tickets['tickets'][number];
+export type Detail = ReturnType<typeof ticketDetail.parse>;
+export type Portion = Detail['portions'][number];
+export type Filter = 'OPEN' | 'BILL_REQUESTED' | 'CHECKOUT' | 'READY';
+export type TicketSearch = { after?: number; search?: string; status?: Filter };
+export type MenuSearch = { after?: string; category?: string; search?: string; ids?: string[] };
+export type Change =
+  | { kind: 'day'; body: ReturnType<typeof openDayInput.parse> }
+  | { kind: 'create'; body: ReturnType<typeof createTicketInput.parse> }
+  | { kind: 'move'; ticket: string; body: ReturnType<typeof moveTicketInput.parse> }
+  | { kind: 'merge'; body: ReturnType<typeof mergeTicketsInput.parse> }
+  | { kind: 'bill'; ticket: string; body: ReturnType<typeof requestBillInput.parse> }
+  | { kind: 'send'; ticket: string; body: ReturnType<typeof submitOrderInput.parse> }
+  | { kind: 'void'; item: string; body: ReturnType<typeof voidInput.parse> };
+export type Receipt = { ticket?: string; amount?: number; batch?: string };
+export interface OrdersApi {
+  tickets(query: TicketSearch): Promise<Tickets>;
+  detail(id: string): Promise<Detail>;
+  menu(query: MenuSearch): Promise<MenuPage>;
+  commit(change: Change, key: string): Promise<Receipt>;
+}
+export type OrdersFactory = (token: string, scope: Assignment) => OrdersApi;
+export class OrderIssue extends Error {
+  constructor(
+    readonly code: string,
+    readonly ticketNo?: number,
+  ) {
+    super('Order rejected');
+  }
+}
+export type Call = (path: string, body?: object, key?: string) => Promise<unknown>;
+
+function pathId(id: string) {
+  if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id))
+    throw new OrderIssue('INVALID_INPUT');
+  return id;
+}
+function params(data: Record<string, string | number | undefined>) {
+  return Object.entries(data)
+    .filter(([, v]) => v !== undefined && v !== '')
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+    .join('&');
+}
+export function endpoint(call: Call): OrdersApi {
+  return {
+    async tickets({ after, search, status }) {
+      return ticketList.parse(await call(`/tickets?${params({ limit: 20, after, search, status })}`));
+    },
+    async detail(id) {
+      const result = ticketDetail.parse(await call(`/tickets/${pathId(id)}`));
+      if (result.id !== id) throw new OrderIssue('MISMATCH');
+      return result;
+    },
+    async menu({ after, search, category, ids }) {
+      return menuPage.parse(
+        await call(
+          `/products?${params({ limit: 12, after, search, category, ids: ids ? JSON.stringify(ids) : undefined })}`,
+        ),
+      );
+    },
+    async commit(change, key) {
+      pathId(key);
+      const send = (path: string, body: object) => call(path, body, key);
+      switch (change.kind) {
+        case 'day':
+          openedDay.parse(await send('/business-days/open', openDayInput.parse(change.body)));
+          return {};
+        case 'create': {
+          const row = ticketCreated.parse(await send('/tickets', createTicketInput.parse(change.body)));
+          if (row.id !== change.body.clientTicketId) throw new Error('Invalid ticket receipt');
+          return { ticket: row.id };
+        }
+        case 'move': {
+          const row = ticketMoved.parse(
+            await send(`/tickets/${pathId(change.ticket)}/move`, moveTicketInput.parse(change.body)),
+          );
+          if (row.id !== change.ticket) throw new Error('Invalid move receipt');
+          return { ticket: row.id };
+        }
+        case 'bill': {
+          const row = billRequested.parse(
+            await send(`/tickets/${pathId(change.ticket)}/request-bill`, requestBillInput.parse(change.body)),
+          );
+          if (row.id !== change.ticket) throw new Error('Invalid bill receipt');
+          return { ticket: row.id };
+        }
+        case 'merge': {
+          const row = ticketsMerged.parse(await send('/tickets/merge', mergeTicketsInput.parse(change.body)));
+          if (row.sourceId !== change.body.sourceId || row.targetId !== change.body.targetId)
+            throw new Error('Invalid merge receipt');
+          return { ticket: row.targetId };
+        }
+        case 'void': {
+          const row = voidedUnits.parse(
+            await send(`/order-items/${pathId(change.item)}/void`, voidInput.parse(change.body)),
+          );
+          if (row.itemId !== change.item) throw new Error('Invalid void receipt');
+          return { ticket: row.ticketId, amount: row.voidedLak };
+        }
+        case 'send': {
+          const row = orderSubmitted.parse(
+            await send(`/tickets/${pathId(change.ticket)}/orders`, submitOrderInput.parse(change.body)),
+          );
+          if (
+            row.ticketId !== change.ticket ||
+            row.items.length !== change.body.items.length ||
+            row.items.some((line, i) => line.quantity !== change.body.items[i].quantity)
+          )
+            throw new Error('Invalid order receipt');
+          return { ticket: row.ticketId, amount: row.totalLak, batch: row.batchId };
+        }
+      }
+    },
+  };
+}

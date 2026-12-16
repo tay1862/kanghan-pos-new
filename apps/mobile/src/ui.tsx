@@ -38,6 +38,18 @@ export const dark = {
 export const Colors = createContext(light);
 export const useColors = () => useContext(Colors);
 const paths = {
+  plus: 'M5 12h14M12 5v14',
+  minus: 'M5 12h14',
+  back: 'M20 12H4m7-7-7 7 7 7',
+  close: 'M5 5l14 14M5 19L19 5',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6',
+  basket: 'M2 9h20l-3 12H5L2 9ZM6 9l4-6M18 9l-4-6M9 13v4m6-4v4',
+  home: 'M2 11L12 3l10 8M5 9v12h5v-7h4v7h5V9',
+  send: 'M3 4l18 8-18 8 3-8-3-8ZM6 12h15',
+  move: 'M3 7h17l-4-4m5 14H4l4 4',
+  merge: 'M4 3v4l8 6v8M20 3v4l-8 6m-4 4 4 4 4-4',
+  trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
+  note: 'M4 17l13-13q2-2 4 2L8 20l-5 1 1-4ZM15 6l4 4',
   user: 'M20 21v-2a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v2 M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
   lock: 'M6.5 10V7.5a5.5 5.5 0 0 1 11 0V10 M5 10h14q2 0 2 2v7q0 2-2 2H5q-2 0-2-2v-7q0-2 2-2 M12 14v3',
   eye: 'M2 12Q12-4 22 12Q12 28 2 12 M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',

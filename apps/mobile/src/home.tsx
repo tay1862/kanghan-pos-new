@@ -1,3 +1,4 @@
+import { translator, problemText } from './orders/labels';
 import { useState } from 'react';
 import { Pressable, View, useWindowDimensions } from 'react-native';
 import { copy, type Locale } from './copy';
@@ -22,6 +23,8 @@ export function Dashboard({
   const { active, identity, overview } = home;
   const t = copy[locale],
     p = useColors();
+  const desk = session.ordering,
+    labels = translator(locale);
   const production = active.role === 'PRODUCTION',
     owner = active.role === 'OWNER';
   const stations = identity.stations.filter((row) => row.locationId === active.locationId);
@@ -161,6 +164,27 @@ export function Dashboard({
             </View>
           ))}
         </View>
+        {desk ? (
+          <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+            <View style={{ flexGrow: 1, flexBasis: 140 }}>
+              <Action
+                testID="tickets"
+                label={labels('board')}
+                icon="bill"
+                secondary
+                onPress={() => void desk.tickets()}
+              />
+            </View>
+            <View style={{ flexGrow: 1, flexBasis: 140 }}>
+              <Action testID="new" label={labels('new')} icon="plus" onPress={() => desk.create()} />
+            </View>
+          </View>
+        ) : null}
+        {desk?.snapshot().problem ? (
+          <Text accessibilityRole="alert" style={{ color: p.alert }}>
+            {problemText(locale, desk.snapshot().problem ?? '')}
+          </Text>
+        ) : null}
         <View style={{ gap: 8 }}>
           <View
             style={{
@@ -219,7 +243,10 @@ export function Dashboard({
                     ? `#${String(item.ticketNo).padStart(4, '0')}`
                     : stations.find((x) => x.stationId === item.stationId)?.stationName;
                 return (
-                  <View
+                  <Pressable
+                    accessibilityRole={production ? 'text' : 'button'}
+                    disabled={production || !desk}
+                    onPress={() => void desk?.detail(item.id)}
                     key={item.id}
                     testID="row"
                     style={{
@@ -254,7 +281,7 @@ export function Dashboard({
                       text={t[item.status]}
                       gold={item.status === 'BILL_REQUESTED' || item.status === 'PENDING'}
                     />
-                  </View>
+                  </Pressable>
                 );
               })
             )}

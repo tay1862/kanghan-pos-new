@@ -1,3 +1,4 @@
+import { Desk } from './orders/desk';
 import { type Assignment, type MobileIdentity, signedSession } from '@kanghan/contracts';
 import { ClientError, type Overview, type Problem, type SessionApi } from './api';
 
@@ -46,6 +47,16 @@ function restrict(data: Overview, me: MobileIdentity, active: Assignment): Overv
 // No password or bearer belongs in React state. A later sign-out supersedes an in-flight read.
 // Serialize vault operations so a slow save can never land after a subsequent erase.
 export class Session {
+  private desk?: Desk;
+  private deskScope?: Assignment;
+  get ordering() {
+    return this.state.page === 'home' ? this.desk : undefined;
+  }
+  private resetDesk() {
+    this.desk?.dispose();
+    this.desk = undefined;
+    this.deskScope = undefined;
+  }
   private state: Screen = { page: 'pending' };
   private token: string | null = null;
   private selected?: Assignment;
@@ -58,6 +69,7 @@ export class Session {
     private api: SessionApi,
     private vault: Vault,
     readonly demo = false,
+    private uuid = (): string => crypto.randomUUID(),
   ) {}
   snapshot = () => this.state;
   subscribe = (fn: () => void) => {
@@ -132,6 +144,20 @@ export class Session {
       const overview = restrict(data, identity, active);
       if (fresh) await this.access(() => this.vault.save(token));
       if (revision !== this.revision) return;
+      if (!this.deskScope || !matches(active, this.deskScope)) this.resetDesk();
+      if (!this.desk && this.api.orders && active.role !== 'PRODUCTION') {
+        const desk = new Desk(
+          this.api.orders(token, active),
+          this.uuid,
+          () => void this.refresh(),
+          (code) => {
+            if (this.desk === desk) void this.erase(code);
+          },
+          active.role === 'OWNER',
+        );
+        this.desk = desk;
+        this.deskScope = active;
+      }
       this.selected = active;
       this.show({ page: 'home', identity, active, overview });
     } catch (e) {
@@ -145,6 +171,7 @@ export class Session {
   private async erase(problem?: Problem) {
     if (this.erasing) return;
     this.erasing = true;
+    this.resetDesk();
     ++this.revision;
     this.show({ page: 'pending' });
     const token = this.token;

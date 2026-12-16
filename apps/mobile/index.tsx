@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import { registerRootComponent } from 'expo';
 import { fetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
@@ -15,15 +16,20 @@ import { green } from './src/ui';
 
 function configuredSession() {
   const origin = process.env.EXPO_PUBLIC_KANGHAN_API_ORIGIN;
-  if (!origin) return createDemo();
+  if (!origin) return createDemo(randomUUID);
   try {
     const key = storeKey(origin);
     const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
-    return new Session(createApi(origin, fetch), {
-      read: () => SecureStore.getItemAsync(key, options),
-      save: (token) => SecureStore.setItemAsync(key, token, options),
-      clear: () => SecureStore.deleteItemAsync(key, options),
-    });
+    return new Session(
+      createApi(origin, fetch),
+      {
+        read: () => SecureStore.getItemAsync(key, options),
+        save: (token) => SecureStore.setItemAsync(key, token, options),
+        clear: () => SecureStore.deleteItemAsync(key, options),
+      },
+      false,
+      randomUUID,
+    );
   } catch {
     return null;
   }
