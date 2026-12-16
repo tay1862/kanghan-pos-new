@@ -24,27 +24,37 @@ type StateRow = {
   subtotal_lak: number;
   units_balanced: number;
   bill_snapshot: string;
+  has_activity: number;
 };
 export type BillingState = StateRow & { bills: Bill[]; status: BillSummary['status'] };
 export type Reader = Pick<Command, 'db' | 'location' | 'session' | 'actor'>;
 
-function verifyBills(bills: Bill[], state: StateRow) {
+// A payment advances the ticket version without replacing its split generation.
+export function verifyBills(
+  bills: Bill[],
+  state: Pick<
+    StateRow,
+    'live_count' | 'allocation_count' | 'status' | 'units_balanced' | 'subtotal_lak' | 'version'
+  >,
+  splitVersion = state.version,
+) {
+  const expected = state.status === 'CLOSED' ? 'PAID' : 'OPEN';
   if (bills.length === 0 && !state.live_count) throw new ApiError('EMPTY_BILL', 409);
   const [root, ...parts] = bills;
   if (
     !root ||
     root.parentId !== null ||
     (parts.length === 0
-      ? root.status !== 'OPEN'
-      : state.status !== 'CHECKOUT' ||
+      ? root.status !== expected
+      : (state.status !== 'CHECKOUT' && state.status !== 'CLOSED') ||
         root.status !== 'SUPERSEDED' ||
         root.units.length !== 0 ||
         parts.length < 2 ||
         parts.some(
           (part, i) =>
             part.parentId !== root.billId ||
-            part.status !== 'OPEN' ||
-            part.splitVersion !== state.version ||
+            part.status !== expected ||
+            part.splitVersion !== splitVersion ||
             part.position !== i + 1 ||
             !part.units.length,
         ))
@@ -68,8 +78,9 @@ export async function loadBills(c: Reader, ticketId: string, expectedVersion?: n
   const state = await statement(
     c.db,
     `SELECT id,version,status,business_day_id,day_status,
-      live_count,allocation_count,subtotal_lak,units_balanced,bill_snapshot
-    FROM ticket_billing_state WHERE location_id=? AND id=? AND EXISTS (
+      live_count,allocation_count,subtotal_lak,units_balanced,bill_snapshot,
+      EXISTS(SELECT 1 FROM payment_entries p WHERE p.location_id=t.location_id AND p.ticket_id=t.id) AS has_activity
+    FROM ticket_billing_state t WHERE location_id=? AND id=? AND EXISTS (
       SELECT 1 FROM active_roles r JOIN session s ON s.user_id=r.user_id
       WHERE s.id=? AND s.user_id=? AND s.expires_at>? AND r.location_id=? AND r.role='OWNER')`,
     c.location,
@@ -91,6 +102,7 @@ export async function loadBills(c: Reader, ticketId: string, expectedVersion?: n
   ) {
     throw new ApiError('TICKET_CONFLICT', 409);
   }
+  if (state.has_activity) throw new ApiError('BILL_PROTECTED', 409);
   const bills = JSON.parse(state.bill_snapshot) as Bill[];
   verifyBills(bills, state);
   return { ...state, status, bills };
@@ -155,7 +167,8 @@ export function snapshotGuard(c: Command, state: BillingState) {
     `EXISTS(SELECT 1 FROM ticket_billing_state WHERE location_id=? AND id=?
     AND version=? AND status=? AND business_day_id=? AND day_status='OPEN'
     AND units_balanced AND live_count=allocation_count AND live_count=? AND subtotal_lak=?
-    AND bill_snapshot=?)`,
+    AND bill_snapshot=? AND NOT EXISTS (SELECT 1 FROM payment_entries p
+      WHERE p.location_id=ticket_billing_state.location_id AND p.ticket_id=ticket_billing_state.id))`,
     c.location,
     state.id,
     state.version,

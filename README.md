@@ -1,6 +1,6 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo role and language preview, a Hono development API with username sessions, tickets, order submission, station queues, notifications and unpaid bill splitting, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo role and language preview, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
@@ -54,13 +54,13 @@ GitHub Actions runs validation jobs with read-only access. A production release 
 
 The integration probe bundles the actual API plus a separate loopback-only fixture entry point. It creates a disposable D1 database, applies every migration, generates test credentials at runtime and calls the API as Owner, Staff and Production. It never reaches a hosted Worker, external database, real accounts or payments. The default Worker profile has no database binding, public Worker URL or secrets.
 
-The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Item subtotals exclude tax and discounts. Payment, receipts and daily close are pending. Local tests exercise per-account inboxes, WSS refresh, HTTP replay and simulated push delivery.
+The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Item subtotals exclude tax and discounts. Owners can record synthetic payments and refunds. Live payment integration, printed receipts and daily close remain pending. Local tests exercise per-account inboxes, WSS refresh, HTTP replay and simulated push delivery.
 
 Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Do not deploy or use for shop orders until the remaining release gates are met.
 
 ## Ticket and order API
 
-Generate the 31 OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts), [production](packages/contracts/src/production.ts), [notification](packages/contracts/src/notifications.ts) and [billing](packages/contracts/src/billing.ts) schemas.
+Generate the 37 OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts), [production](packages/contracts/src/production.ts), [notification](packages/contracts/src/notifications.ts), [billing](packages/contracts/src/billing.ts) and [payment](packages/contracts/src/payments.ts) schemas.
 
 After the Owner opens a business day, load `GET /api/v1/tickets`. Save the open day ID with a new ticket draft and send it as `businessDayId`. Use a stable `clientTicketId` UUID. A duplicate position returns the first matching ticket ID and number. Open that ticket or confirm a separate group with `confirmDuplicate` and a new command key.
 
@@ -96,7 +96,7 @@ Owner and Staff can move or merge eligible tickets within the selected location 
 
 If a position is occupied, `DUPLICATE_POSITION` identifies the existing group. Confirm a separate group with `confirmDuplicate: true` and a new key. If a source was merged, `TICKET_MERGED` identifies the destination. Retrieve it and review the intended action with the user. The server never forwards a write automatically.
 
-Migration `0011` protects the move history, merge edges and original order ownership. The Worker checks the current CHECKOUT state and rejects a ticket with multiple current bills or any current bill outside OPEN. The [transfer probe](spikes/t01/worker/probes/transfers.mjs) uses a PAID bill and a SUPERSEDED parent alongside an open bill to exercise those restrictions. Migration 0015 also handles a reopened checkout by excluding retired split children. Payment records remain pending in T16.
+Migration `0011` protects the move history, merge edges and original order ownership. The Worker checks the current CHECKOUT state and rejects a ticket with multiple current bills or any current bill outside OPEN. The [transfer probe](spikes/t01/worker/probes/transfers.mjs) uses a PAID bill and a SUPERSEDED parent alongside an open bill to exercise those restrictions. Migration 0015 also handles a reopened checkout by excluding retired split children. The T16 ledger keeps a ticket locked after the first payment.
 
 To test the migration, build the local fixture Worker in a clean checkout of `c486925` (T11) using `bun run --cwd apps/api check:local-api`. Build the current branch the same way and pass the absolute path of the T11 fixture bundle to `node spikes/t01/worker/probes/transfers-upgrade.mjs`. Both Workers use a private synthetic D1.
 
@@ -169,7 +169,7 @@ An Owner at the current location can use the following [billing routes](apps/api
 
 For four dishes, pass two arrays of two unit UUIDs in `groups` to assign two dishes to each bill. Use every active unit exactly once in 2–999 nonempty groups within the 65,536-byte request limit. An incomplete, repeated or foreign unit returns `422 INVALID_SPLIT`. A conflicting write returns 409. Reload the current bills and review a fresh preview before issuing a new command.
 
-A single root on an open day may split from OPEN, BILL_REQUESTED or CHECKOUT. Reopen to change an unpaid split. During checkout, adding, cancelling, moving and merging are blocked. [Migration 0015](apps/api/migrations/0015_bill_splits.sql) keeps the original bill and every split generation. The [command plan](apps/api/src/billing/plan.ts) checks the exact portion mapping and amounts before and after each write. Owner and Staff sync clients receive a refresh hint without the bill breakdown. A paid bill blocks reversal. Payment and refund records still need T16.
+A single root on an open day may split from OPEN, BILL_REQUESTED or CHECKOUT. Reopen to change an unpaid split. During checkout, adding, cancelling, moving and merging are blocked. [Migration 0015](apps/api/migrations/0015_bill_splits.sql) keeps the original bill and every split generation. The [command plan](apps/api/src/billing/plan.ts) checks the exact portion mapping and amounts before and after each write. Owner and Staff sync clients receive a refresh hint without the bill breakdown. After the first financial entry, consult the settlement routes below. An unpaid reopen requires no prior payments.
 
 The [calculator](packages/domain/src/split-snapshot.ts) groups stored portion amounts. Existing order data supplies the original base price, including zero. Current item subtotals exclude tax and discounts. Equal monetary shares, partial portions and nested splits are outside this workflow.
 
@@ -178,3 +178,45 @@ The [calculator](packages/domain/src/split-snapshot.ts) groups stored portion am
 Run `bun spikes/t15/build.ts /tmp/kanghan-t15.html` to build a standalone Lao, Thai and English sample. It uses the same calculator on four synthetic portions, supports two to four bills and keeps state in memory. It sends no orders or payments. With Python Playwright and Chromium available, run `python3 spikes/t15/check_demo.py /tmp/kanghan-t15.html /tmp/kanghan-t15-screens` to exercise the HTML in memory at seven widths.
 
 `check:local-api` runs the [billing probe](spikes/t01/worker/probes/billing.mjs). To verify migration from a populated T14 database, build the local fixture Worker with that command in a separate checkout of `5227123` and on this branch. Run `node spikes/t01/worker/probes/billing-upgrade.mjs /absolute/path/to/t14/apps/api/dist/local/local-test-worker.js` here.
+
+## Owner payment and refund ledger
+
+The local [settlement API](apps/api/src/payments/routes.ts) records synthetic whole-kip entries. It does not contact a bank, verify a bank statement or move funds. The test amount is the saved item subtotal. Tax, discounts, customer receipts, reconciliation, live credentials, native mobile checkout and day close remain pending.
+
+All routes below use `/api/v1/tickets/:id`, an authenticated Owner session and `X-Location-Id`. POST requires the configured Origin. Every mutation also needs a UUID `Idempotency-Key` and the exact current `expectedVersion`. Keep the original key and body to recover a lost response. A new command after 409 requires a fresh read. A transfer reference is required for both incoming and returned transfers. It is trimmed, uppercased, hashed and unique per location. Enter a local test reference only.
+
+| Method and suffix | Use |
+| --- | --- |
+| `GET /settlement` | Read CHECKOUT or CLOSED balances, active bill IDs, ticket version and pending production count. |
+| `POST /payments/preview` | Check the proposed tenders against the current bill. No key, write or reservation. |
+| `POST /payments` | Apply the preview input to one bill. Use at most one CASH and one TRANSFER entry. |
+| `GET /payments` | Read scoped history and remaining refundable credit by original method. Page backwards with `beforeVersion` and `limit` up to 50. |
+| `POST /close` | Finalize all bills once fully covered. A zero-priced order needs no payment. |
+| `POST /refunds` | Return credit to one original method using `paymentId`, `amountLak`, `method`, a reason and the current version. A transfer return also requires its own reference and Owner verification. |
+
+Start with the existing checkout or split command. Read the current bill and version. For a 50,000 LAK balance, this sample applies 35,000 by transfer and 15,000 in cash, returning 5,000 in change.
+
+```json
+{
+  "expectedVersion": 3,
+  "billId": "56000000-0000-4000-8000-000000000001",
+  "tenders": [
+    { "method": "TRANSFER", "verifiedByOwner": true, "reference": "DEMO-001", "amountLak": 35000 },
+    { "method": "CASH", "tenderedLak": 20000 }
+  ]
+}
+```
+
+### Settlement rules under review
+
+- The [calculator](packages/domain/src/tenders.ts) applies the verified transfer first. Excess transfers fail. Cash may be partial. Cash credited plus change always equals cash tendered. Only the amount actually applied is refundable.
+- Use `/settlement` after the first payment. One ticket version covers all children. Partial payments and full reversals both protect the original allocations and prevent split or reopen. Bill balances reflect credit immediately. The database moves current bills from OPEN to PAID together at explicit close.
+- During checkout a refund increases the balance due. Once closed it reduces net receipts and leaves zero due. The original business day must still be open to post any entry. No cross-day adjustments are implemented.
+- A close with work in progress returns 409 `CONFIRM_PENDING_PRODUCTION`. Show the pending count to the Owner. After acknowledgement, submit `pendingConfirmation` from the warning with the observed version and a fresh command key. This proof binds the session, actor, location, ticket, version and pending unit revisions. Recheck a changed warning. Closure preserves kitchen work.
+- [Migration 0016](apps/api/migrations/0016_payment_ledger.sql) keeps an append-only ledger, matched to the scoped command receipt and audit. The [write plan](apps/api/src/payments/ledger.ts) checks allocations, balances and versions before and after the D1 batch. Financial sync hints are Owner-only. Staff see a close hint. Neither hint includes payment amounts.
+
+### Reproduce the local checks
+
+The [payment probe](spikes/t01/worker/probes/payments.mjs) runs in `check:local-api`. For the populated upgrade, build that fixture Worker here and in a separate checkout of T15 `faaa2be`. Run `node spikes/t01/worker/probes/payments-upgrade.mjs /absolute/path/to/t15/apps/api/dist/local/local-test-worker.js` here.
+
+Build the [standalone demo](spikes/t16/) with `bun spikes/t16/build.ts /tmp/kanghan-t16.html`. It exercises the same arithmetic on three sample tickets in memory. It has no bank or server connection. With Python Playwright and Chromium installed, run `python3 spikes/t16/check_demo.py /tmp/kanghan-t16.html /tmp/kanghan-t16-screens` to verify three languages across seven screen widths.

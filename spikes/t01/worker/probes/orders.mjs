@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { orderSubmitted } from '../../../../packages/contracts/src/orders.ts';
 import { ticketCreated, ticketDetail, ticketList } from '../../../../packages/contracts/src/tickets.ts';
 import { localApi } from './local-api.mjs';
+import { settleTicket } from './settled-ticket.mjs';
 
 const spec = JSON.parse(await readFile(new URL('../../../../apps/api/dist/local/tickets.openapi.json', import.meta.url), 'utf8'));
 const example = spec.paths['/tickets/{id}/orders'].post.requestBody.content['application/json'].example;
@@ -308,9 +309,14 @@ try {
   console.log('PASS: first configured active fallback only, sold-out blocks all routes and original station history survives changes');
 
   for (const status of ['CHECKOUT', 'CLOSED', 'CANCELLED', 'MERGED']) {
-    await sql('UPDATE tickets SET status=? WHERE id=?', status, crowded.id).run();
+    const target = status === 'CLOSED' ? fallback.id : crowded.id;
+    if (status === 'CLOSED') {
+      await settleTicket({ send, post, check }, owner, target);
+    } else {
+      await sql('UPDATE tickets SET status=? WHERE id=?', status, target).run();
+    }
     const inactive = await snapshot();
-    await expect(submit(crowded.id, staffA, bigOrder), 409, status === 'MERGED' ? 'TICKET_MERGED' : 'TICKET_CONFLICT');
+    await expect(submit(target, staffA, bigOrder), 409, status === 'MERGED' ? 'TICKET_MERGED' : 'TICKET_CONFLICT');
     assert.deepEqual(await snapshot(), inactive);
   }
   await sql("UPDATE business_days SET status='CLOSED' WHERE location_id='restaurant'").run();

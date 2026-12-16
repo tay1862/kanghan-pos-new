@@ -1,4 +1,5 @@
 import {
+  closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, ticketClosed,
   billSummary, checkoutInput, splitInput, splitPreview,
   deviceInput, deviceRevoked, deviceSaved, inboxPage, inboxQuery, noticeDetail, noticeRead,
   replayFrame, replayQuery, socketGrant, syncSnapshot,
@@ -39,11 +40,12 @@ function success(description: string, schema: z.ZodType, data: unknown) {
   return { description, content: content(z.object({ requestId: z.uuid(), data: schema }), { requestId, data }) };
 }
 
-function failure(description: string, code: string, details?: { ticketId: string; ticketNo: number } | { itemIndex: number }) {
+function failure(description: string, code: string, details?: { ticketId: string; ticketNo: number } | { itemIndex: number } | {pendingCount:number;pendingConfirmation:string}) {
   const error = z.object({
     code: z.string(),
     details: z.union([
       z.object({ ticketId: z.string(), ticketNo: z.number().int().positive() }),
+      z.object({pendingCount:z.number().int().positive(),pendingConfirmation:z.string().regex(/^[a-f0-9]{64}$/)}),
       z.object({ itemIndex: z.number().int().nonnegative().describe('Zero-based index in the submitted items.') }),
     ]).optional(),
   });
@@ -326,9 +328,84 @@ const billingPaths = {
   },
 };
 
+const paymentId = '57000000-0000-4000-8000-000000000001';
+const entryId = '57000000-0000-4000-8000-000000000002';
+const billId = parentId;
+const samplePayment = {
+  expectedVersion: 3, billId, tenders: [
+    { method: 'TRANSFER', verifiedByOwner: true, reference: 'DEMO-001', amountLak: 35000 },
+    { method: 'CASH', tenderedLak: 20000 },
+  ],
+};
+const charges = { ticketId: ticket.id, billId, appliedLak: 50000, transferLak: 35000, appliedCashLak: 15000,
+  tenderedLak: 20000, changeLak: 5000, remainingLak: 0, ticketDueLak: 0, settled: true };
+const initialBalance = { paidLak: 0, refundedLak: 0, netLak: 0, dueLak: 50000 };
+const paymentErrors = {
+  ...billingWrite,
+  409: failure('Current version, open day, eligible bill, unique confirmed transfer and command scope required.', 'TICKET_CONFLICT'),
+  422: failure('Use one cash tender, one verified transfer, or both. Transfers may not exceed the balance.', 'INVALID_TENDER'),
+};
+const paymentPaths = {
+  '/tickets/{id}/settlement': {
+    get: {
+      operationId: 'ticketSettlement', summary: 'Owner reads locked or closed balances by bill',
+      parameters: [location,ticketId],
+      responses: {...billingErrors,200:success('Settlement',settlement,{
+        ...totals,version:3,status:'CHECKOUT',pendingCount:2,...initialBalance,
+        bills:[{billId,position:1,subtotalLak:50000,...initialBalance}],
+      })},
+    },
+  },
+  '/tickets/{id}/payments/preview': {
+    post: {
+      operationId: 'paymentPreview', summary: 'Owner checks credit, change and remaining amounts without a write or reservation',
+      parameters: [...sessionHeaders,ticketId], requestBody:body(paymentInput,samplePayment),
+      responses:{...paymentErrors,200:success('Preview only',paymentQuote,{...charges,version:3})},
+    },
+  },
+  '/tickets/{id}/payments': {
+    post: {
+      operationId:'takePayment',summary:'Owner records an applied cash payment, confirmed transfer or mixed tender',
+      description:'A transfer requires explicit manual verification and a unique reference at the location. This records the result and does not contact a bank.',
+      parameters:[...mutationHeaders,ticketId],requestBody:body(paymentInput,samplePayment),
+      responses:{...paymentErrors,200:success('Payment recorded',paymentRecorded,{...charges,version:4,entryId:paymentId})},
+    },
+    get: {
+      operationId:'ticketPayments',summary:'Owner pages newest payments and refunds with remaining credit by method',
+      parameters:[location,ticketId,{name:'limit',in:'query',schema:{type:'integer',minimum:1,maximum:50,default:20}},
+        {name:'beforeVersion',in:'query',schema:{type:'integer',minimum:1}}],
+      responses:{...protectedRead,200:success('History',paymentHistory,{ticketId:ticket.id,nextBeforeVersion:null,
+        entries:[{billId,entryId:paymentId,kind:'PAYMENT',version:4,cashLak:15000,tenderedLak:20000,transferLak:35000,
+          changeLak:5000,paymentId:null,reason:null,refundableCashLak:15000,refundableTransferLak:35000,
+          actorId:'example-owner',createdAt:at}]})},
+    },
+  },
+  '/tickets/{id}/refunds': {
+    post: {
+      operationId:'refundPayment',summary:'Owner records a refund against one original method with a reason',
+      description:'Before close, reversing credit restores the outstanding amount. After close, the refund reduces net proceeds and the ticket stays closed. The original day must be open.',
+      parameters:[...mutationHeaders,ticketId],
+      requestBody:body(refundInput,{expectedVersion:5,paymentId,method:'CASH',amountLak:5000,reason:'ຄືນຄ່າອາຫານ'}),
+      responses:{...paymentErrors,422:failure('Refund exceeds the remaining credit on this method.','REFUND_EXCEEDS_BALANCE'),
+        200:success('Refund recorded',refundRecorded,{ticketId:ticket.id,billId,entryId,version:6,status:'CLOSED',
+          paymentId,method:'CASH',amountLak:5000,refundableLak:10000,billDueLak:0,ticketDueLak:0})},
+    },
+  },
+  '/tickets/{id}/close': {
+    post: {
+      operationId:'closeTicket',summary:'Owner closes a fully settled ticket and preserves remaining production work',
+      description:'If production is pending, inspect the 409 warning and confirm with the returned pendingConfirmation. A changed revision requires another review.',
+      parameters:[...mutationHeaders,ticketId],requestBody:body(closeTicketInput,{expectedVersion:4}),
+      responses:{...billingWrite,409:failure('Warning required, outstanding amount, stale confirmation or state conflict.',
+        'CONFIRM_PENDING_PRODUCTION',{pendingCount:2,pendingConfirmation:'a'.repeat(64)}),
+        200:success('Ticket closed',ticketClosed,{ticketId:ticket.id,version:5,status:'CLOSED',totalLak:50000,acknowledgedPending:0})},
+    },
+  },
+};
+
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Orders, production, notifications and billing', version: '1.3.0' },
+  info: { title: 'Kanghan POS · Orders, production, notifications, billing and payments', version: '1.4.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }],
   components: { securitySchemes: { session: {
@@ -339,6 +416,7 @@ const api = {
     description: 'Offer kanghan.realtime.v1 and the one-use grant as separate subprotocols.',
   } }, responses },
   paths: {
+    ...paymentPaths,
     ...billingPaths,
     ...notificationPaths,
     ...productionPaths,

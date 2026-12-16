@@ -11,6 +11,7 @@ import { registerMergeRoute } from './merge';
 import { registerPushDevices } from './notifications/push-devices';
 import { registerRealtimeGrant, registerRealtimeUpgrade, wakeRealtime } from './notifications/realtime';
 import { registerSyncRoutes } from './notifications/sync';
+import { registerPayments } from './payments/routes';
 import { registerProduction } from './production/routes';
 import { submitOrder } from './submit-order';
 import { registerTicketReads } from './tickets/read';
@@ -58,7 +59,7 @@ app.use('/api/v1/*',async(c,next)=>{
   await next();
   const location = c.get('location');
   if (c.env.REALTIME && location && c.res.ok && c.req.method !== 'GET'
-      && !c.req.path.endsWith('/split/preview') && !c.req.path.startsWith('/api/v1/realtime/') && !c.req.path.startsWith('/api/v1/devices')) {
+      && !c.req.path.endsWith('/preview') && !c.req.path.startsWith('/api/v1/realtime/') && !c.req.path.startsWith('/api/v1/devices')) {
     // A socket hint is optional. A missed wake is recovered by the Durable Object alarm and HTTP replay.
     const wake = wakeRealtime(c.env.REALTIME, location).catch(() => {});
     try { c.executionCtx.waitUntil(wake); } catch { await wake; }
@@ -88,6 +89,7 @@ registerMenu(app);
 registerProductEdits(app);
 registerTicketReads(app);
 registerBilling(app);
+registerPayments(app);
 app.post('/api/v1/tickets/:id/orders', submitOrder);
 registerTicketWrites(app);
 registerProduction(app);

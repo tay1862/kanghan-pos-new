@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { ticketDetail, ticketMoved, ticketsMerged } from '../../../../packages/contracts/src/tickets.ts';
 import { localApi } from './local-api.mjs';
+import { settleTicket } from './settled-ticket.mjs';
 
 const spec = JSON.parse(await readFile(new URL('../../../../apps/api/dist/local/tickets.openapi.json', import.meta.url), 'utf8'));
 const example = path => spec.paths[path].post.requestBody.content['application/json'].example;
@@ -350,7 +351,9 @@ try {
     ['CLOSED', 'TICKET_CONFLICT'], ['CANCELLED', 'TICKET_CONFLICT'],
   ]) {
     const held = await ordered('Held ' + state);
-    if (state === 'PAID') {
+    if (state === 'CLOSED') {
+      held.version = (await settleTicket({ send, post, check }, owner, held.id)).version;
+    } else if (state === 'PAID') {
       await sql("UPDATE bills SET status='PAID' WHERE ticket_id=?", held.id).run();
     } else if (state === 'SPLIT') {
       // Represent an earlier split by a superseded parent alongside the current open bill.

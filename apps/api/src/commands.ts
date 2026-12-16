@@ -46,6 +46,8 @@ export function readReceipt(c: CommandScope) {
 
 export type CommandPlan = {
   writes: readonly SqlStatement[];
+  // Optional dependent rows use immediate foreign keys to the command receipt.
+  afterRecord?: readonly SqlStatement[];
   event: {
     action: string;
     eventType: string;
@@ -98,6 +100,7 @@ export async function execute(
     const plan = await buildPlan();
     const writes = [
       ...plan.writes, ...record(c, hash, plan.event, plan.result?.sql, plan.result?.args),
+      ...(plan.afterRecord ?? []),
     ];
     const activeSession = guard(c, `EXISTS (SELECT 1 FROM session s JOIN active_roles r ON r.user_id=s.user_id
         WHERE s.id=? AND s.user_id=? AND s.expires_at>? AND r.location_id=? AND r.role IN (${roles.map(() => '?').join(',')}))`,

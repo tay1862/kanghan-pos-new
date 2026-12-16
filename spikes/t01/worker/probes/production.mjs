@@ -5,6 +5,7 @@ import {
 } from '../../../../packages/contracts/src/production.ts';
 import { ticketDetail } from '../../../../packages/contracts/src/tickets.ts';
 import { localApi } from './local-api.mjs';
+import { settleTicket } from './settled-ticket.mjs';
 
 const { db, migrations, applyMigration, send, check, login, post, dispose } = await localApi();
 const sql = (text, ...args) => args.length ? db.prepare(text).bind(...args) : db.prepare(text);
@@ -311,8 +312,7 @@ try {
   const setBill = status => sql('UPDATE bills SET status=? WHERE ticket_id=?', status, lock.ticketId).run();
   await setTicket('CHECKOUT');
   await blocked('TICKET_LOCKED');
-  await setTicket('CLOSED');
-  await blocked('TICKET_CONFLICT');
+  await assert.rejects(setTicket('CLOSED'), /settlement_incomplete/);
   await setTicket('OPEN');
   await setBill('PAID');
   await blocked('BILL_PROTECTED');
@@ -324,6 +324,8 @@ try {
   await sql('UPDATE bill_allocations SET base_lak=1 WHERE unit_id=?', l).run();
   await blocked('ALLOCATION_CONFLICT');
   await sql('UPDATE bill_allocations SET base_lak=25000 WHERE unit_id=?', l).run();
+  await settleTicket({ send, post, check }, owner, lock.ticketId);
+  await blocked('TICKET_CONFLICT');
   console.log('PASS: checkout, closed, paid, split-parent fixtures and price mismatch prevent both cancellation paths');
 
   const original = await order(2);
@@ -410,7 +412,12 @@ try {
   });
   assert.equal((await sql('PRAGMA foreign_key_check').all()).results.length, 0);
   assert.equal((await sql('SELECT COUNT(*) AS n FROM command_guard').first()).n, 0);
-  assert.equal((await sql('SELECT COUNT(*) AS n FROM ticket_transfer_state WHERE NOT units_balanced OR live_count<>allocation_count').first()).n, 0);
+  // T12 editability requires an OPEN bill. Exactly one real closure is now expected.
+  assert.deepEqual((await sql('SELECT id,status FROM ticket_transfer_state WHERE NOT units_balanced').all()).results,
+    [{id:lock.ticketId,status:'CLOSED'}]);
+  assert.equal((await sql('SELECT COUNT(*) AS n FROM ticket_settlement WHERE NOT prices_match OR live_count<>allocation_count').first()).n, 0);
+  assert.equal((await sql("SELECT COUNT(*) AS n FROM bill_balances WHERE ticket_id=? AND status='PAID' AND paid-refunded=subtotal",
+    lock.ticketId).first()).n, 1);
   assert.equal((await sql(`SELECT COUNT(*) AS n FROM production_events e WHERE NOT EXISTS (
     SELECT 1 FROM command_receipts r WHERE r.location_id=e.location_id AND r.actor_id=e.actor_id AND r.command_id=e.command_id)`).first()).n, 0);
   console.log('PASS: closed day blocks new work, previous receipts and history remain readable, foreign keys, receipt links and active charges reconcile');
