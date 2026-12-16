@@ -1,60 +1,62 @@
-import type { VenueRole } from '@kanghan/contracts';
 import { registerRootComponent } from 'expo';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { fetch } from 'expo/fetch';
+import * as SecureStore from 'expo-secure-store';
+import { useEffect, useState } from 'react';
+import { AppState, KeyboardAvoidingView, Platform, StatusBar, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { createApi, storeKey } from './src/api';
+import { App } from './src/app';
+import { copy } from './src/copy';
+import { createDemo } from './src/demo';
+import { NativeTypography } from './src/fonts';
+import { Text } from './src/native-typography';
+import { Session } from './src/session';
+import { green } from './src/ui';
 
-const strings = {
-  lo: { preview:'ຕົວຢ່າງ UI · ບໍ່ມີການຂາຍຈິງ', role:'ເບິ່ງຕາມໜ້າທີ່', OWNER:'ເຈົ້າຂອງ', STAFF:'ພະນັກງານ', PRODUCTION:'ຈຸດຜະລິດ', home:'ໜ້າຫຼັກ', owner:'ຮັບເງິນ · ລາຍງານ', staff:'ບິນເປີດ · ອໍເດີ', kitchen:'ຄົວ · ບານ້ຳ · ຄາເຟ່' },
-  th: { preview:'ตัวอย่าง UI · ไม่มีการขายจริง', role:'มุมมองตามหน้าที่', OWNER:'เจ้าของ', STAFF:'พนักงาน', PRODUCTION:'จุดผลิต', home:'หน้าหลัก', owner:'รับเงิน · รายงาน', staff:'บิลเปิด · ออเดอร์', kitchen:'ครัว · บาร์น้ำ · คาเฟ่' },
-  en: { preview:'UI preview · No real sales', role:'Preview a role', OWNER:'Owner', STAFF:'Staff', PRODUCTION:'Production', home:'Home', owner:'Checkout · Reports', staff:'Open tickets · Orders', kitchen:'Kitchen · Drinks · Café' },
-};
-const roles: VenueRole[] = ['OWNER','STAFF','PRODUCTION'];
-const locales = [{ key:'lo', label:'ລາວ' }, {key:'th',label:'ไทย'}, {key:'en',label:'English'}] as const;
+function configuredSession() {
+  const origin = process.env.EXPO_PUBLIC_KANGHAN_API_ORIGIN;
+  if (!origin) return createDemo();
+  try {
+    const key = storeKey(origin);
+    const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+    return new Session(createApi(origin, fetch), {
+      read: () => SecureStore.getItemAsync(key, options),
+      save: (token) => SecureStore.setItemAsync(key, token, options),
+      clear: () => SecureStore.deleteItemAsync(key, options),
+    });
+  } catch {
+    return null;
+  }
+}
+const session = configuredSession();
 
-function Preview() {
-  const [locale, selectLocale] = useState<keyof typeof strings>('lo');
-  const [role, selectRole] = useState<VenueRole>('STAFF');
-  const dark = useColorScheme() === 'dark';
-  const ink = dark ? '#fff' : '#141414';
-  const panel = dark ? '#202020' : '#fff';
-  const background = dark ? '#111' : '#f2f2f2';
-  const t = strings[locale];
-  const tab = role === 'OWNER' ? t.owner : role === 'STAFF' ? t.staff : t.kitchen;
+function Root() {
+  const [active, setActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    void session?.start();
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void session?.refresh();
+      setActive(state === 'active');
+    });
+    return () => listener.remove();
+  }, []);
   return (
-    <ScrollView style={{backgroundColor:background}} contentContainerStyle={styles.page}>
-      <Text accessibilityRole="header" style={[styles.title,{color:ink}]}>Kanghan POS</Text>
-      <Text style={[styles.copy,{color:ink}]}>{t.preview}</Text>
-      <View style={styles.row}>
-        {locales.map(l => (
-          <Pressable key={l.key} accessibilityRole="button" accessibilityState={{selected:locale===l.key}}
-            onPress={() => selectLocale(l.key)} style={[styles.button,{borderColor:ink, backgroundColor:locale===l.key?ink:panel}]}>
-            <Text style={{color:locale===l.key?background:ink}}>{l.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <Text accessibilityRole="header" style={[styles.heading,{color:ink}]}>{t.role}</Text>
-      <View style={styles.row}>
-        {roles.map(r => (
-          <Pressable key={r} accessibilityRole="button" accessibilityState={{selected:role===r}}
-            onPress={() => selectRole(r)} style={[styles.button,{borderColor:ink, backgroundColor:role===r?ink:panel}]}>
-            <Text style={{color:role===r?background:ink}}>{t[r]}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <View style={[styles.card,{backgroundColor:panel}]}>
-        <Text accessibilityRole="header" style={[styles.heading,{color:ink}]}>{t.home} · {t[role]}</Text>
-        <Text style={[styles.copy,{color:ink}]}>{tab}</Text>
-      </View>
-    </ScrollView>
+    <SafeAreaProvider>
+      <NativeTypography>
+        <StatusBar barStyle="light-content" />
+        <SafeAreaView style={{ flex: 1, backgroundColor: green }}>
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            {!session ? (
+              <View style={{ padding: 24 }}>
+                <Text style={{ fontSize: 17, color: 'white', lineHeight: 30 }}>{copy.lo.config}</Text>
+              </View>
+            ) : (
+              <App session={session} active={active} />
+            )}
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </NativeTypography>
+    </SafeAreaProvider>
   );
 }
-const styles = StyleSheet.create({
-  page:{paddingHorizontal:20,paddingTop:72,paddingBottom:28,gap:14},
-  title:{fontSize:34,fontWeight:'700'},
-  heading:{fontSize:20,fontWeight:'600'},
-  copy:{fontSize:16},
-  row:{flexDirection:'row',flexWrap:'wrap',gap:8},
-  button:{borderWidth:1,borderRadius:18,minHeight:48,minWidth:64,paddingHorizontal:14,paddingVertical:10,justifyContent:'center',alignItems:'center'},
-  card:{borderRadius:20,padding:18,gap:8},
-});
-registerRootComponent(Preview);
+registerRootComponent(Root);

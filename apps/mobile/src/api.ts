@@ -1,0 +1,134 @@
+import {
+  type Assignment,
+  type MobileIdentity,
+  mobileAck,
+  mobileIdentity,
+  mobileSignIn,
+  signedSession,
+  syncSnapshot,
+} from '@kanghan/contracts';
+
+export type Overview = ReturnType<typeof syncSnapshot.parse>;
+export interface SessionApi {
+  login(username: string, password: string): Promise<string>;
+  me(token: string): Promise<MobileIdentity>;
+  snapshot(token: string, assignment: Assignment): Promise<Overview>;
+  logout(token: string): Promise<void>;
+}
+export type Transport = (
+  url: string,
+  init: RequestInit,
+) => Promise<Pick<Response, 'headers' | 'status' | 'json' | 'redirected' | 'url'>>;
+export type Problem =
+  | 'invalid'
+  | 'offline'
+  | 'expired'
+  | 'denied'
+  | 'limited'
+  | 'protocol'
+  | 'storage'
+  | 'unconfirmed';
+
+export class ClientError extends Error {
+  constructor(readonly code: Problem) {
+    super(code);
+  }
+}
+
+export function httpsOrigin(value: string) {
+  if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?\/?$/i.test(value)) throw new Error('Invalid API origin');
+  const parsed = new URL(value);
+  if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.port === '0')
+    throw new Error('Invalid API origin');
+  return parsed.origin;
+}
+
+// SecureStore accepts a limited key alphabet. Encode the complete, canonical origin without collisions.
+export function storeKey(origin: string) {
+  return `kanghan.session.v1.${Array.from(httpsOrigin(origin), (letter) => letter.charCodeAt(0).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function decode<T>(
+  schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } },
+  value: unknown,
+): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new ClientError('protocol');
+  return parsed.data;
+}
+
+export function createApi(base: string, transport: Transport, timeoutMs = 12000): SessionApi {
+  const origin = httpsOrigin(base);
+  async function request<T>(
+    path: string,
+    read: (value: unknown, headers: Headers) => T,
+    token?: string,
+    body?: object,
+    assignment?: Assignment,
+  ) {
+    const url = `${origin}/api/v1${path}`;
+    const headers: Record<string, string> = { 'X-Kanghan-Client': 'mobile', Accept: 'application/json' };
+    if (token !== undefined) headers.Authorization = `Bearer ${decode(signedSession, token)}`;
+    if (assignment) {
+      headers['X-Location-Id'] = assignment.locationId;
+      headers['X-Kanghan-Role'] = assignment.role;
+    }
+    if (body) {
+      headers.Origin = origin;
+      headers['Content-Type'] = 'application/json';
+    }
+    const cancel = new AbortController();
+    const timer = setTimeout(() => cancel.abort(), timeoutMs);
+    try {
+      const result = await transport(url, {
+        headers,
+        method: body ? 'POST' : 'GET',
+        body: body ? JSON.stringify(body) : undefined,
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: cancel.signal,
+      });
+      if (result.redirected || (result.url && result.url !== url)) throw new ClientError('protocol');
+      if (result.status === 429) throw new ClientError('limited');
+      if (result.status === 401) throw new ClientError(token ? 'expired' : 'invalid');
+      if (result.status === 403) throw new ClientError('denied');
+      if (result.status >= 500) throw new ClientError('offline');
+      if (result.status !== 200) throw new ClientError('protocol');
+      const envelope = await result.json().catch(() => null);
+      if (cancel.signal.aborted) throw new ClientError('offline');
+      return read(envelope?.data, result.headers);
+    } catch (error) {
+      throw error instanceof ClientError ? error : new ClientError('offline');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return {
+    async login(username, password) {
+      const parsed = mobileSignIn.safeParse({ username, password });
+      if (!parsed.success) throw new ClientError('invalid');
+      return request(
+        '/auth/sign-in/username',
+        (data, headers) => {
+          decode(mobileAck, data);
+          return decode(signedSession, headers.get('set-auth-token'));
+        },
+        undefined,
+        parsed.data,
+      );
+    },
+    me: (token) => request('/me', (data) => decode(mobileIdentity, data), token),
+    snapshot: (token, assignment) =>
+      request('/sync/snapshot', (data) => decode(syncSnapshot, data), token, undefined, assignment),
+    logout: (token) =>
+      request(
+        '/auth/sign-out',
+        (data) => {
+          decode(mobileAck, data);
+        },
+        token,
+        {},
+      ),
+  };
+}

@@ -1,4 +1,5 @@
 import {
+  mobileAck, mobileSignIn, mobileIdentity, venueRole, signedSession,
   closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, ticketClosed,
   billSummary, checkoutInput, splitInput, splitPreview,
   deviceInput, deviceRevoked, deviceSaved, inboxPage, inboxQuery, noticeDetail, noticeRead,
@@ -195,7 +196,10 @@ const notificationPaths = {
     get: {
       operationId: 'syncSnapshot', summary: 'Read active work, unread count and a consistent replay cursor',
       description: 'At most 50 tickets and 50 portions. Use the ticket and station endpoints for complete lists.',
-      parameters: [location], responses: { ...common, 200: success('Current authorized work.', syncSnapshot, {
+      parameters: [location, {
+        name: 'X-Kanghan-Role', in: 'header', required: false, schema: z.toJSONSchema(venueRole),
+        description: 'Narrow to one current assignment before truncation. Unread count belongs to the account at this location.',
+      }], responses: { ...common, 200: success('Current authorized work.', syncSnapshot, {
         watermark: 12, unreadCount: 1, ticketsTruncated: false, unitsTruncated: false,
         tickets: [{ id: ticket.id, ticketNo: ticket.ticketNo, position: ticket.position, status: 'OPEN', version: 2 }],
         units: [],
@@ -403,19 +407,58 @@ const paymentPaths = {
   },
 };
 
+const mobileHeaders = [
+  mutationHeaders[1],
+  { name:'X-Kanghan-Client', in:'header', required:true, schema:{ type:'string', const:'mobile' } },
+];
+const mobileErrors = { ...writeErrors, 429:failure('Wait before trying again.', 'RATE_LIMITED') };
+const mobilePaths = {
+  '/auth/sign-in/username': {
+    post: {
+      operationId:'mobileSignIn', summary:'Sign in on a mobile device over HTTPS', security:[],
+      description:'This operation documents the native variant. Send no cookies. The independent browser flow uses cookies.',
+      parameters:mobileHeaders,
+      requestBody:body(mobileSignIn, { username:'team.example', password:'<enter at runtime>' }),
+      responses:{ ...mobileErrors, 200:{
+        ...success('Read the signed session from the response header only.', mobileAck, { ok:true }),
+        headers:{ 'set-auth-token':{ required:true, schema:z.toJSONSchema(signedSession),
+          description:'Treat as a secret. Store only in the device secure store.' } },
+      } },
+    },
+  },
+  '/auth/sign-out': {
+    post: {
+      operationId:'mobileSignOut', summary:'Revoke a signed mobile session', security:[{signedSession:[]}],
+      parameters:mobileHeaders, responses:{...mobileErrors, 200:success('Session ended.',mobileAck,{ok:true})},
+    },
+  },
+  '/me': {
+    get:{
+      operationId:'currentUser', summary:'Read current active roles and production stations',
+      responses:{...common,200:success('Account and grants. Empty roles prohibit entry.',mobileIdentity,{
+        userId:'example',displayName:'ດາວ',roles:[{locationId:'restaurant',locationName:'ສວນ',role:'PRODUCTION'}],
+        stations:[{locationId:'restaurant',stationId:'kitchen',stationName:'ຄົວ'}],
+      })},
+    },
+  },
+};
+
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Orders, production, notifications, billing and payments', version: '1.4.0' },
+  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.5.0' },
   servers: [{ url: '/api/v1' }],
-  security: [{ session: [] }],
+  security: [{ session: [] }, { signedSession: [] }],
   components: { securitySchemes: { session: {
     type: 'apiKey', in: 'cookie', name: 'better-auth.session_token',
     description: 'Local username session. The HTTPS deployment uses the secure cookie prefix.',
+  }, signedSession: {
+    type: 'http', scheme: 'bearer', bearerFormat: 'Better Auth signed session',
   }, socketProtocol: {
     type: 'apiKey', in: 'header', name: 'Sec-WebSocket-Protocol',
     description: 'Offer kanghan.realtime.v1 and the one-use grant as separate subprotocols.',
   } }, responses },
   paths: {
+    ...mobilePaths,
     ...paymentPaths,
     ...billingPaths,
     ...notificationPaths,

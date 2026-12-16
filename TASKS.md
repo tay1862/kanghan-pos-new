@@ -23,7 +23,8 @@ This recovery branch starts at T05. Earlier local work on T06–T10 could not be
 | T14 | Ready for review (local recovery) | Transactional inbox, scoped snapshots, replay, WSS revocation and reconnect, device jobs, simulated provider and mobile sync controller verified locally. Live provider, hosted checks, mobile UI integration and field tests remain pending. |
 | T15 | Ready for review (local recovery) | Owner checkout, portion preview, atomic split and unpaid reopen checked on local D1 with concurrent edits, rollback and a populated T14 upgrade. Standalone trilingual demo. Native integration and device UAT pending. Ledger checks follow in T16. |
 | T16 | Ready for review (local recovery) | Owner cash, verified transfers, mixed and partial payments, per-method refunds, explicit close and pending kitchen warnings. Local D1 concurrency, rollback, T15 upgrade and trilingual browser demo verified. Native checkout, bank integration, policy approval and device UAT pending. |
-| T17–T24 | Not started | Integrated mobile sign-in, tickets, KDS, notifications, checkout, offline cache/queue and administration. |
+| T17 | Ready for review (local recovery) | Mobile HTTPS sign-in, signed sessions, SecureStore adapter, verified roles and read-only location home. Local TLS Worker and populated T16 data checks, trilingual demo, preview project generation and both JS exports. Hosted and on-device behavior pending. |
+| T18–T24 | Not started | Mobile tickets, KDS, notifications, checkout, offline cache/queue and administration. |
 | T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
 | T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |
 | T33–T37 | Not started | Signed builds, store distribution, staff UAT, pilot and production handoff. |

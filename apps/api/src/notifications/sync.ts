@@ -1,4 +1,4 @@
-import { type ReplayEvent, replayQuery } from '@kanghan/contracts';
+import { type ReplayEvent, replayQuery, venueRole } from '@kanghan/contracts';
 import type { Hono } from 'hono';
 import { ApiError, statement } from '../commands';
 import { type Env, json } from '../http';
@@ -24,6 +24,9 @@ const visibility = `CASE
 export function registerSyncRoutes(app: Hono<Env>) {
   registerInbox(app);
   app.get('/api/v1/sync/snapshot', async (c) => {
+    const role = c.req.header('X-Kanghan-Role');
+    if (role !== undefined && !venueRole.safeParse(role).success) throw new ApiError('INVALID_INPUT', 400);
+    // Restrict the selected view before pagination. The active role is verified again inside this read.
     // Return a consistent starting cursor with bounded work and unread counts.
     const row = await statement(
       c.get('db'),
@@ -32,11 +35,13 @@ export function registerSyncRoutes(app: Hono<Env>) {
         SELECT t.id,t.ticket_no,t.position,t.status,t.version FROM tickets t JOIN business_days d
           ON d.location_id=t.location_id AND d.id=t.business_day_id
         WHERE t.location_id=?1 AND d.status='OPEN' AND t.status IN ('OPEN','BILL_REQUESTED','CHECKOUT')
-          AND ${canReadTickets} ORDER BY t.ticket_no LIMIT 51
+          AND (?5 IS NULL OR ?5 IN ('OWNER','STAFF')) AND ${canReadTickets} ORDER BY t.ticket_no LIMIT 51
       ), units_page AS (
         SELECT id,ticket_id,position,station_id,status,version,submitted_at FROM production_work
         WHERE location_id=?1 AND day_status='OPEN' AND ticket_status NOT IN ('CANCELLED','MERGED')
-          AND status IN ('PENDING','PREPARING') AND (${isOwner} OR station_id IN (SELECT station_id FROM assigned))
+          AND status IN ('PENDING','PREPARING') AND (
+            ((?5 IS NULL OR ?5='OWNER') AND ${isOwner})
+            OR ((?5 IS NULL OR ?5='PRODUCTION') AND station_id IN (SELECT station_id FROM assigned)))
         ORDER BY submitted_at,id LIMIT 51
       )
       SELECT ${watermark} AS watermark,${unread} AS unreadCount,
@@ -44,8 +49,9 @@ export function registerSyncRoutes(app: Hono<Env>) {
           'version',version) ORDER BY ticket_no) FROM tickets_page) AS tickets,
         (SELECT json_group_array(json_object('id',id,'ticketId',ticket_id,'position',position,'stationId',station_id,
           'status',status,'version',version) ORDER BY submitted_at,id) FROM units_page) AS units
-      WHERE EXISTS(SELECT 1 FROM scoped)`,
+      WHERE EXISTS(SELECT 1 FROM scoped WHERE ?5 IS NULL OR role=?5)`,
       ...scope(c),
+      role ?? null,
     ).first<{ watermark: number; unreadCount: number; tickets: string; units: string }>();
     if (!row) throw new ApiError('FORBIDDEN', 403);
     const tickets = JSON.parse(row.tickets) as unknown[];

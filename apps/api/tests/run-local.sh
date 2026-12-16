@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 bunx --no-install wrangler deploy --dry-run --config tests/wrangler.jsonc --outdir "$PWD/dist/local"
 bun run openapi:tickets > dist/local/tickets.openapi.json
 bun build src/notifications/push-dispatch.ts --target=node --outfile=dist/local/dispatch.mjs
+bun build ../mobile/src/api.ts --target=node --outfile=dist/local/mobile.mjs
 cd ../../spikes/t01/worker
 bun install --frozen-lockfile
 node probes/api.mjs
@@ -15,3 +16,4 @@ node probes/realtime.mjs
 node probes/push.mjs
 node probes/billing.mjs
 node probes/payments.mjs
+node probes/mobile.mjs

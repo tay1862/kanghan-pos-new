@@ -1,12 +1,13 @@
 import { healthResponse } from '@kanghan/contracts';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { authHandler, authHeaders, currentUser } from './auth/routes';
 import { authFor } from './auth/config';
 import { registerBilling } from './billing/routes';
 import { registerProductEdits } from './catalog/price';
 import { registerMenu } from './catalog/read';
 import { ApiError, readReceipt, statement } from './commands';
-import { type C, type Env, err, json, uuid } from './http';
+import { type Env, err, json, uuid } from './http';
 import { registerMergeRoute } from './merge';
 import { registerPushDevices } from './notifications/push-devices';
 import { registerRealtimeGrant, registerRealtimeUpgrade, wakeRealtime } from './notifications/realtime';
@@ -31,12 +32,6 @@ app.use('/api/v1/*',async(c,next)=>{
 });
 app.use('/api/v1/*',bodyLimit({maxSize:65536,onError:c=>c.json({error:{code:'BODY_TOO_LARGE'}},413)}));
 app.post("/api/v1/auth/sign-in/username",authHandler);
-function authHandler(c:C){
-  const auth=authFor(c.env);
-  if(!auth) throw new ApiError('DEPENDENCY_UNAVAILABLE',503);
-  if(c.req.header('origin')!==new URL(c.env.BETTER_AUTH_URL as string).origin) throw new ApiError('FORBIDDEN',403);
-  return auth.handler(c.req.raw);
-}
 app.post('/api/v1/auth/sign-out',authHandler);
 app.all('/api/v1/auth/*',c=>err(c,new ApiError('NOT_FOUND',404)));
 
@@ -45,7 +40,7 @@ app.use('/api/v1/*',async(c,next)=>{
   const auth=authFor(c.env);
   if(!auth || !c.env.DB) throw new ApiError('DEPENDENCY_UNAVAILABLE',503);
   if(c.req.method!=='GET' && c.req.header('origin')!==new URL(c.env.BETTER_AUTH_URL as string).origin) throw new ApiError('FORBIDDEN',403);
-  const session=await auth.api.getSession({headers:c.req.raw.headers});
+  const session=await auth.api.getSession({headers:authHeaders(c)});
   if(!session) throw new ApiError('UNAUTHENTICATED',401);
   c.set('db',c.env.DB); c.set('actor',session.user.id); c.set('session',session.session.id);
   if(c.req.path!=='/api/v1/me'){
@@ -68,16 +63,7 @@ app.use('/api/v1/*',async(c,next)=>{
 registerSyncRoutes(app);
 registerRealtimeGrant(app);
 registerPushDevices(app);
-app.get('/api/v1/me',async c=>{
-  const actor=c.get('actor');
-  const db=c.get('db');
-  const roles=await statement(db,'SELECT location_id AS locationId,role FROM active_roles WHERE user_id=? ORDER BY location_id,role',actor).all();
-  const stations=await statement(db,`SELECT a.location_id AS locationId,a.station_id AS stationId
-    FROM station_assignments a JOIN stations s ON s.id=a.station_id AND s.location_id=a.location_id
-    WHERE a.user_id=? AND s.active=1 AND EXISTS(SELECT 1 FROM active_roles r
-      WHERE r.user_id=a.user_id AND r.location_id=a.location_id AND r.role='PRODUCTION') ORDER BY a.location_id,a.station_id`,actor).all();
-  return json(c,{userId:actor,roles:roles.results,stations:stations.results});
-});
+app.get('/api/v1/me',currentUser);
 app.get('/api/v1/commands/:key',async c=>{
   const key=uuid.safeParse(c.req.param('key'));
   if (!key.success) throw new ApiError('INVALID_INPUT',400);

@@ -1,10 +1,10 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo role and language preview, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a React Native/Expo sign-in and read-only role home in three languages, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
-This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. The mobile preview and authentication baseline come from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
+This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 extends the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
 
 ## Development
 
@@ -220,3 +220,26 @@ Start with the existing checkout or split command. Read the current bill and ver
 The [payment probe](spikes/t01/worker/probes/payments.mjs) runs in `check:local-api`. For the populated upgrade, build that fixture Worker here and in a separate checkout of T15 `faaa2be`. Run `node spikes/t01/worker/probes/payments-upgrade.mjs /absolute/path/to/t15/apps/api/dist/local/local-test-worker.js` here.
 
 Build the [standalone demo](spikes/t16/) with `bun spikes/t16/build.ts /tmp/kanghan-t16.html`. It exercises the same arithmetic on three sample tickets in memory. It has no bank or server connection. With Python Playwright and Chromium installed, run `python3 spikes/t16/check_demo.py /tmp/kanghan-t16.html /tmp/kanghan-t16-screens` to verify three languages across seven screen widths.
+
+## T17 · Mobile session and role home
+
+The [Expo entry point](apps/mobile/index.tsx) defaults to a labeled, in-memory demo when `EXPO_PUBLIC_KANGHAN_API_ORIGIN` is absent or empty. The demo has three synthetic account selectors and no editable credentials. A nonempty invalid value blocks sign-in. For the [API client](apps/mobile/src/api.ts), supply one bare HTTPS origin at bundle time matching the Worker's `BETTER_AUTH_URL`. Use a trusted certificate, no path (including `/api/v1`), query, fragment or embedded credentials. Rebuild after switching origins. Public Expo variables are visible to anyone with the bundle. Keep secrets on the Worker.
+
+The native flow takes a username and password. It needs an existing active account with at least one location role. It offers no signup. [Auth handlers](apps/api/src/auth/routes.ts) keep cookies and bearer sessions separate. See the generated OpenAPI document for the native variant.
+
+1. Send `X-Kanghan-Client: mobile` throughout and the matching `Origin` on POST. The client omits cookies and rejects redirects. `POST /api/v1/auth/sign-in/username` returns an acknowledgement and a signed credential in `set-auth-token`. Do not log request bodies or authorization, cookie or token headers.
+2. Use `Authorization: Bearer …` for `GET /api/v1/me`. Read names, active location roles and production stations. Request `GET /api/v1/sync/snapshot` with `X-Location-Id` and `X-Kanghan-Role`. The role narrows the authorized work before the 50-row limit. Unread counts belong to this account at this location. No new migration is required on T16.
+3. The [controller](apps/mobile/src/session.ts) stores only the signed session in origin-specific SecureStore after both checks pass. It hides the UI while inactive and checks permissions on resume, manual refresh and workspace switch. A failed refresh hides prior data. T17 supports read-only summaries, without continuous updates, ticket editing or offline business data.
+4. `POST /api/v1/auth/sign-out` revokes the session. Device erasure runs independently. If the server is unreachable, the app warns that server revocation is unconfirmed. If secure deletion fails, retry before handing the device to another staff member. On iOS, Keychain entries may outlive app removal. Always sign out on a shared device.
+
+### Local verification
+
+The [loopback probe](spikes/t01/worker/probes/mobile.mjs) runs in `check:local-api` with a disposable certificate, temporary accounts and a local Worker/D1. Pass the path to a T16 fixture Worker built at `366b53d` to check an upgrade on existing split bills and partial settlement. The desktop preview renders the same [views](apps/mobile/src/app.tsx) with React Native Web, SVG elements, embedded Noto fonts and a network-blocking content policy.
+
+```sh
+node spikes/t01/worker/probes/mobile.mjs /absolute/path/to/t16/apps/api/dist/local/local-test-worker.js
+bun run --cwd apps/mobile demo /tmp/kanghan-t17.html
+python3 spikes/t17/check_demo.py /tmp/kanghan-t17.html /tmp/kanghan-t17-screens
+```
+
+The final command needs Python Playwright and Chromium. Expo exports check the four font assets by digest on both platforms. Native installation, keyboard and lifecycle behavior, protected storage, TLS on a handset and physical UAT still require Android and iOS devices.

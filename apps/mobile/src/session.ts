@@ -1,0 +1,176 @@
+import { type Assignment, type MobileIdentity, signedSession } from '@kanghan/contracts';
+import { ClientError, type Overview, type Problem, type SessionApi } from './api';
+
+export interface Vault {
+  read(): Promise<string | null>;
+  save(token: string): Promise<void>;
+  clear(): Promise<void>;
+}
+export type Home = {
+  page: 'home';
+  identity: MobileIdentity;
+  active: Assignment;
+  overview: Overview;
+};
+export type Screen =
+  | { page: 'login'; problem?: Problem }
+  | { page: 'pending' }
+  | { page: 'locked'; problem: Problem }
+  | { page: 'erase'; problem: 'storage' }
+  | Home;
+
+const issue = (e: unknown): Problem => (e instanceof ClientError ? e.code : 'offline');
+const matches = (a: Assignment, b: Assignment) => a.locationId === b.locationId && a.role === b.role;
+
+function restrict(data: Overview, me: MobileIdentity, active: Assignment): Overview {
+  const tickets = active.role !== 'PRODUCTION';
+  const units = active.role !== 'STAFF';
+  return {
+    ...data,
+    tickets: tickets ? data.tickets : [],
+    ticketsTruncated: tickets && data.ticketsTruncated,
+    unitsTruncated: units && data.unitsTruncated,
+    units:
+      active.role === 'OWNER'
+        ? data.units
+        : units
+          ? data.units.filter((unit) =>
+              me.stations.some(
+                (station) => station.locationId === active.locationId && station.stationId === unit.stationId,
+              ),
+            )
+          : [],
+  };
+}
+
+// No password or bearer belongs in React state. A later sign-out supersedes an in-flight read.
+// Serialize vault operations so a slow save can never land after a subsequent erase.
+export class Session {
+  private state: Screen = { page: 'pending' };
+  private token: string | null = null;
+  private selected?: Assignment;
+  private revision = 0;
+  private queue = Promise.resolve();
+  private erasing = false;
+  private started = false;
+  private listeners = new Set<() => void>();
+  constructor(
+    private api: SessionApi,
+    private vault: Vault,
+    readonly demo = false,
+  ) {}
+  snapshot = () => this.state;
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+  private show(screen: Screen) {
+    this.state = screen;
+    for (const listener of this.listeners) listener();
+  }
+  private access<T>(task: () => Promise<T>) {
+    const job = this.queue.then(task);
+    this.queue = job.then(
+      () => {},
+      () => {},
+    );
+    return job.catch(() => {
+      throw new ClientError('storage');
+    });
+  }
+  async start() {
+    if (this.started) return;
+    this.started = true;
+    await this.load();
+  }
+  async login(username: string, password: string) {
+    if (this.state.page !== 'login') return;
+    this.show({ page: 'pending' });
+    const revision = ++this.revision;
+    try {
+      const token = await this.api.login(username, password);
+      if (revision !== this.revision) {
+        await this.api.logout(token).catch(() => {});
+        return;
+      }
+      this.token = token;
+      await this.load(true);
+    } catch (e) {
+      if (revision === this.revision) this.show({ page: 'login', problem: issue(e) });
+    }
+  }
+  async refresh(next?: Assignment) {
+    if (this.state.page !== 'home' && this.state.page !== 'locked') return;
+    if (next) {
+      if (this.state.page !== 'home' || !this.state.identity.roles.some((row) => matches(row, next))) return;
+      this.selected = next;
+    }
+    await this.load();
+  }
+  private async load(fresh = false) {
+    const revision = ++this.revision;
+    this.show({ page: 'pending' });
+    try {
+      const token = this.token ?? (await this.access(() => this.vault.read()));
+      if (revision !== this.revision) return;
+      if (token === null) {
+        this.show({ page: 'login' });
+        return;
+      }
+      if (!signedSession.safeParse(token).success) throw new ClientError('expired');
+      this.token = token;
+      const identity = await this.api.me(token);
+      if (revision !== this.revision) return;
+      const desired = this.selected;
+      const active = desired ? identity.roles.find((a) => matches(a, desired)) : identity.roles[0];
+      // Never silently switch to another location when a grant is withdrawn.
+      if (!active) throw new ClientError('denied');
+      const data = await this.api.snapshot(token, active);
+      if (revision !== this.revision) return;
+      const overview = restrict(data, identity, active);
+      if (fresh) await this.access(() => this.vault.save(token));
+      if (revision !== this.revision) return;
+      this.selected = active;
+      this.show({ page: 'home', identity, active, overview });
+    } catch (e) {
+      if (revision !== this.revision) return;
+      const problem = issue(e);
+      if (fresh || problem === 'expired' || problem === 'denied') await this.erase(problem);
+      else this.show({ page: 'locked', problem });
+    }
+  }
+  logout = () => this.erase();
+  private async erase(problem?: Problem) {
+    if (this.erasing) return;
+    this.erasing = true;
+    ++this.revision;
+    this.show({ page: 'pending' });
+    const token = this.token;
+    // When storage couldn't be read we can clear it, but cannot prove server revocation.
+    const unknownSession = token === null && problem === undefined;
+    this.selected = undefined;
+    const remote =
+      token && problem !== 'expired'
+        ? this.api.logout(token).then(
+            () => true,
+            () => false,
+          )
+        : Promise.resolve(true);
+    let cleared = true;
+    try {
+      await this.access(() => this.vault.clear());
+    } catch {
+      cleared = false;
+    }
+    const confirmed = await remote;
+    this.erasing = false;
+    if (!cleared) {
+      this.show({ page: 'erase', problem: 'storage' });
+      return;
+    }
+    this.token = null;
+    this.show({ page: 'login', problem: confirmed && !unknownSession ? problem : 'unconfirmed' });
+  }
+}

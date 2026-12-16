@@ -1,0 +1,98 @@
+import { useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, ScrollView, View, useColorScheme } from 'react-native';
+import { copy, type Locale } from './copy';
+import { fontLicense } from './font-license';
+import { Dashboard } from './home';
+import { Login } from './login';
+import { Text } from './native-typography';
+import type { Session } from './session';
+import { Action, Colors, Language, Top, dark, light } from './ui';
+
+type AppProps = {
+  session: Session;
+  active?: boolean;
+  onLocaleChange?: (language: Locale) => void;
+};
+export function App({ session, active = true, onLocaleChange }: AppProps) {
+  const [locale, setLocale] = useState<Locale>('lo');
+  const [notices, showNotices] = useState(false);
+  const t = copy[locale],
+    p = useColorScheme() === 'dark' ? dark : light;
+  const screen = useSyncExternalStore(session.subscribe, session.snapshot);
+  // Remove fields and business data from the tree while inactive. Keep the user's language.
+  if (!active) return null;
+  const select = (next: Locale) => {
+    setLocale(next);
+    onLocaleChange?.(next);
+  };
+  const props = { locale, select, session };
+  return (
+    <Colors.Provider value={p}>
+      <ScrollView
+        key={notices ? 'notices' : screen.page}
+        style={{ flex: 1, backgroundColor: p.canvas }}
+        contentContainerStyle={{ flexGrow: 1 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
+        {notices ? (
+          <View style={{ alignSelf: 'center', maxWidth: 720, padding: 20, gap: 20 }}>
+            <Action testID="back" label={t.back} onPress={() => showNotices(false)} icon="arrow" />
+            <Text style={{ color: p.ink, fontSize: 15, lineHeight: 25 }}>{fontLicense}</Text>
+          </View>
+        ) : screen.page === 'login' ? (
+          <Login {...props} notices={() => showNotices(true)} problem={screen.problem} />
+        ) : screen.page === 'home' ? (
+          <Dashboard {...props} home={screen} />
+        ) : (
+          <>
+            <Top>
+              <Language locale={locale} select={select} />
+            </Top>
+            <View
+              style={{
+                alignSelf: 'center',
+                width: '100%',
+                maxWidth: 440,
+                padding: 24,
+                gap: 16,
+                flexGrow: 1,
+                justifyContent: 'center',
+              }}
+            >
+              {screen.page === 'pending' ? (
+                <>
+                  <ActivityIndicator size="large" color={p.accent} />
+                  <Text style={{ textAlign: 'center', fontSize: 16, lineHeight: 26, color: p.muted }}>
+                    {t.pending}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text accessibilityRole="alert" style={{ color: p.ink, fontSize: 18, lineHeight: 30 }}>
+                    {t[screen.problem]}
+                  </Text>
+                  {screen.page === 'locked' ? (
+                    <Action
+                      testID="retry"
+                      label={t.retry}
+                      icon="refresh"
+                      onPress={() => void session.refresh()}
+                    />
+                  ) : null}
+                  <Action
+                    testID="logout"
+                    secondary
+                    label={screen.page === 'erase' ? t.erase : t.signOut}
+                    icon="logout"
+                    onPress={session.logout}
+                  />
+                </>
+              )}
+            </View>
+          </>
+        )}
+      </ScrollView>
+    </Colors.Provider>
+  );
+}

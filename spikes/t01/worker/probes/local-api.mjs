@@ -14,9 +14,9 @@ export async function localApi({ bundle = new URL('dist/local/local-test-worker.
     compatibilityFlags: ['nodejs_compat'],
     d1Databases: { DB: 'kanghan-synthetic-api' },
     ...(realtime ? { durableObjects: { REALTIME: 'LocationRealtime' } } : {}),
-    ...(tls ? { host: '127.0.0.1', port: 0, https: true, httpsKey: tls.key, httpsCert: tls.cert } : {}),
+    ...(tls ? { host: '127.0.0.1', port: tls.port ?? 0, https: true, httpsKey: tls.key, httpsCert: tls.cert } : {}),
     ...(state ? { resourcePersistencePath: state } : {}),
-    bindings: { BETTER_AUTH_SECRET: randomUUID() + randomUUID(), BETTER_AUTH_URL: 'http://localhost',
+    bindings: { BETTER_AUTH_SECRET: randomUUID() + randomUUID(), BETTER_AUTH_URL: tls?.port ? `https://127.0.0.1:${tls.port}` : 'http://localhost',
       ...(pushKey ? { PUSH_TOKEN_KEY: pushKey } : {}) },
   }));
   const db = await mf.getD1Database('DB');
