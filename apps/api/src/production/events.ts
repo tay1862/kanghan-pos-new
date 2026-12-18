@@ -13,11 +13,11 @@ export async function selectWork(cmd: Command, targets: ProductionTarget[], step
       w.ticket_version AS ticketVersion,w.ticket_status AS ticketStatus,w.day_status AS dayStatus,
       w.station_id AS stationId,w.station_active AS stationActive,w.status,w.version,w.unit_price_lak AS priceLak,
       EXISTS(SELECT 1 FROM active_roles r WHERE r.user_id=? AND r.location_id=w.location_id AND (
-        r.role='OWNER' OR (r.role='PRODUCTION' AND w.station_active AND EXISTS (
+        (r.role='OWNER' AND ?) OR (r.role='PRODUCTION' AND ? AND w.station_active AND EXISTS (
           SELECT 1 FROM station_assignments a WHERE a.user_id=r.user_id
             AND a.station_id=w.station_id AND a.location_id=w.location_id)))) AS canPrepare
     FROM json_each(?) j JOIN production_work w ON w.id=j.value->>'id'
-    WHERE w.location_id=? ORDER BY j.key`, cmd.actor, JSON.stringify(targets), cmd.location).all<Work>();
+    WHERE w.location_id=? ORDER BY j.key`, cmd.actor, Number(cmd.roles.includes('OWNER')), Number(cmd.roles.includes('PRODUCTION')), JSON.stringify(targets), cmd.location).all<Work>();
   if (results.length !== targets.length) throw new ApiError('NOT_FOUND', 404);
   if ((step === 'START' || step === 'READY') && results.some(row => !row.canPrepare)) {
     if (targets.length > 1) throw new ApiError('NOT_FOUND', 404);
@@ -52,6 +52,11 @@ export function changeUnits(cmd: Command, rows: Work[], step: ProductionStep, re
   // The database checks the prior state, actor and route while applying each event.
   // Verify both sides afterwards, including a trigger that silently skipped a write.
   const writes = [
+    ...((step==='START' || step==='READY') && !cmd.roles.includes('OWNER') ? [
+      guard(cmd, `NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS (
+        SELECT 1 FROM active_station_users WHERE user_id=? AND location_id=? AND station_id=j.value->>'fromStation'))`,
+        expected,cmd.actor,cmd.location),
+    ] : []),
     statement(cmd.db, `INSERT INTO production_events(location_id,unit_id,version,actor_id,prior_status,
         next_status,created_at,reason,event_kind,from_station_id,to_station_id,command_id)
       SELECT w.location_id,w.id,j.value->>'version',?,j.value->>'prior',j.value->>'status',?,?,?,
@@ -72,7 +77,7 @@ export function changeUnits(cmd: Command, rows: Work[], step: ProductionStep, re
 
 export function commitProduction(cmd: Command, roles: readonly VenueRole[], keyData: unknown, plan: () => Promise<CommandPlan>) {
   let observed: CommandPlan['event']['before'];
-  return execute(cmd, roles, keyData, async () => {
+  return execute(cmd, roles.filter(role=>cmd.roles.includes(role)), keyData, async () => {
     const initial = await plan();
     observed = initial.event.before;
     return initial;

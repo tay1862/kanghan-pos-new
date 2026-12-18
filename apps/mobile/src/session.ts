@@ -1,3 +1,4 @@
+import { Board } from './kitchen/board';
 import { Desk } from './orders/desk';
 import { type Assignment, type MobileIdentity, signedSession } from '@kanghan/contracts';
 import { ClientError, type Overview, type Problem, type SessionApi } from './api';
@@ -12,6 +13,7 @@ export type Home = {
   identity: MobileIdentity;
   active: Assignment;
   overview: Overview;
+  board?: Board;
 };
 export type Screen =
   | { page: 'login'; problem?: Problem }
@@ -47,6 +49,37 @@ function restrict(data: Overview, me: MobileIdentity, active: Assignment): Overv
 // No password or bearer belongs in React state. A later sign-out supersedes an in-flight read.
 // Serialize vault operations so a slow save can never land after a subsequent erase.
 export class Session {
+  private board?: Board;
+  get hasKitchen() {
+    return !!this.api.kitchen && this.state.page === 'home' && this.state.active.role !== 'STAFF';
+  }
+  openKitchen() {
+    if (
+      !this.token ||
+      !this.api.kitchen ||
+      this.state.page !== 'home' ||
+      this.state.active.role === 'STAFF' ||
+      this.board
+    )
+      return;
+    if (this.desk && (this.desk.snapshot().busy || this.desk.snapshot().page !== 'home')) return;
+    const board = new Board(
+      this.api.kitchen(this.token, this.state.active),
+      this.uuid,
+      () => {
+        if (this.board !== board) return;
+        board.dispose();
+        this.board = undefined;
+        void this.refresh();
+      },
+      (code) => {
+        if (this.board === board) void this.erase(code);
+      },
+    );
+    this.board = board;
+    this.show({ ...this.state, board });
+    void board.open();
+  }
   private desk?: Desk;
   private deskScope?: Assignment;
   get ordering() {
@@ -117,6 +150,11 @@ export class Session {
     if (this.state.page !== 'home' && this.state.page !== 'locked') return;
     if (next) {
       if (this.state.page !== 'home' || !this.state.identity.roles.some((row) => matches(row, next))) return;
+      // Drop the previous station before changing the selected role or location.
+      if (this.board && !matches(this.state.active, next)) {
+        this.board.dispose();
+        this.board = undefined;
+      }
       this.selected = next;
     }
     await this.load();
@@ -158,8 +196,24 @@ export class Session {
         this.desk = desk;
         this.deskScope = active;
       }
+      if (this.board) {
+        const current = this.board.snapshot().active;
+        if (
+          !this.selected ||
+          !matches(this.selected, active) ||
+          (current &&
+            active.role === 'PRODUCTION' &&
+            !identity.stations.some((s) => s.locationId === active.locationId && s.stationId === current.id))
+        ) {
+          this.board.dispose();
+          this.board = undefined;
+        } else if (!this.board.snapshot().pending && !this.board.snapshot().busy) {
+          // Refresh the station directory and discard stale selections on resume.
+          void this.board.open();
+        }
+      }
       this.selected = active;
-      this.show({ page: 'home', identity, active, overview });
+      this.show({ page: 'home', identity, active, overview, ...(this.board ? { board: this.board } : {}) });
     } catch (e) {
       if (revision !== this.revision) return;
       const problem = issue(e);
@@ -171,6 +225,8 @@ export class Session {
   private async erase(problem?: Problem) {
     if (this.erasing) return;
     this.erasing = true;
+    this.board?.dispose();
+    this.board = undefined;
     this.resetDesk();
     ++this.revision;
     this.show({ page: 'pending' });

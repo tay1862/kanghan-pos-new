@@ -16,6 +16,8 @@ export async function stationQueue(c: C) {
   const { limit, status, after, search, window } = query.data;
   const history = status === 'READY' || status === 'CANCELLED';
   if (!history && window !== 'all') throw new ApiError('INVALID_INPUT', 400);
+  // Accept the zero-padded numbers printed on the station cards, e.g. #0046.
+  const displayNo = search.replace(/^#/, '').replace(/^0+(?=\d)/, '');
   const asOf = Date.now();
   const since = window === 'all' ? null : new Date(asOf - (window === '24h' ? 1 : 7) * 86400000).toISOString();
   // Finish any pages requested with a T12 UUID in the original order.
@@ -28,10 +30,10 @@ export async function stationQueue(c: C) {
   const [access, counts, page] = await db.batch([
     statement(db, `SELECT s.id,s.name,EXISTS(SELECT 1 FROM active_roles r JOIN session ss ON ss.user_id=r.user_id
       WHERE r.location_id=s.location_id AND r.user_id=? AND ss.id=? AND ss.expires_at>?
-        AND (r.role='OWNER' OR (r.role='PRODUCTION' AND s.active=1 AND s.archived_at IS NULL
+        AND ((r.role='OWNER' AND ?) OR (r.role='PRODUCTION' AND ? AND s.active=1 AND s.archived_at IS NULL
           AND EXISTS(SELECT 1 FROM station_assignments a WHERE a.location_id=s.location_id
             AND a.user_id=r.user_id AND a.station_id=s.id)))) AS authorized
-      FROM stations s WHERE s.location_id=? AND s.id=?`, c.get('actor'), c.get('session'), asOf, loc, stationId),
+      FROM stations s WHERE s.location_id=? AND s.id=?`, c.get('actor'), c.get('session'), asOf, Number(c.get('roles').includes('OWNER')), Number(c.get('roles').includes('PRODUCTION')), loc, stationId),
     statement(db, `SELECT COUNT(*) FILTER(WHERE status='PENDING') AS pending,
         COUNT(*) FILTER(WHERE status='PREPARING') AS preparing
       FROM production_work WHERE location_id=? AND station_id=? AND status IN ('PENDING','PREPARING') AND ${work}`,
@@ -52,7 +54,7 @@ export async function stationQueue(c: C) {
     SELECT * FROM ordered WHERE (? IS NULL OR sortAt>=?)
       AND ${legacy ? 'id>?' : `(? IS NULL OR sortAt${history ? '<' : '>'}? OR (sortAt=? AND id>?))`}
     ORDER BY ${order} LIMIT ?`, loc, stationId, ...(history ? [status] : [status ?? null, status ?? null]),
-      search, search, search.replace(/^#/, ''), since, since,
+      search, search, displayNo, since, since,
       ...(legacy ? [id] : [time || null, time || null, time || null, id ?? null]), limit + 1),
   ]) as [{ results: Station[] }, { results: Counts[] }, { results: Task[] }];
   const station = access.results[0];

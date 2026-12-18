@@ -7,6 +7,7 @@ import { ApiError, type Command, type CommandPlan, statement } from '../commands
 import { type C, command, type Env, input, json, requireRole, uuid } from '../http';
 import { ticketRoles } from '../tickets/read';
 import { changeUnits, commitProduction, productionRoles, selectWork, snapshot } from './events';
+import { registerStationMenu } from './availability';
 import { stationQueue } from './queue';
 import { voidPlan } from './void';
 
@@ -16,8 +17,10 @@ function pathId(c: C) {
   return id.data;
 }
 
-async function transition(cmd: Command, action: ProductionAction, targets: ProductionTarget[], bulk: boolean): Promise<CommandPlan> {
+async function transition(cmd: Command, action: ProductionAction, targets: ProductionTarget[], bulk: boolean, context?: { ticketId: string; stationId: string }): Promise<CommandPlan> {
   const rows = await selectWork(cmd, targets, action);
+  if (context && rows.some(row => row.ticketId !== context.ticketId || row.stationId !== context.stationId))
+    throw new ApiError('STATE_CONFLICT', 409);
   const { units, writes } = changeUnits(cmd, rows, action);
   const before = snapshot(rows);
   return {
@@ -71,24 +74,25 @@ function ownerReads(app: Hono<Env>) {
 export function registerProduction(app: Hono<Env>) {
   app.get('/api/v1/stations/:id/tasks', stationQueue);
   ownerReads(app);
+  registerStationMenu(app);
 
   for (const route of ['start', 'ready'] as const) {
     app.post(`/api/v1/production/units/:id/${route}`, async c => {
       requireRole(c, ...productionRoles);
       const id = pathId(c);
-      const { expectedVersion } = await input(c, transitionInput);
+      const { expectedVersion, context } = await input(c, transitionInput);
       const cmd = command(c);
       const action = route === 'start' ? 'START' : 'READY';
-      return json(c, await commitProduction(cmd, productionRoles, ['production', route, id, expectedVersion],
-        () => transition(cmd, action, [{ id, expectedVersion }], false)));
+      return json(c, await commitProduction(cmd, productionRoles, ['production', route, id, expectedVersion, ...(context ? [context] : [])],
+        () => transition(cmd, action, [{ id, expectedVersion }], false, context)));
     });
   }
   app.post('/api/v1/production/units/bulk', async c => {
     requireRole(c, ...productionRoles);
-    const { action, units } = await input(c, bulkTransitionInput);
+    const { action, units, context } = await input(c, bulkTransitionInput);
     const cmd = command(c);
-    return json(c, await commitProduction(cmd, productionRoles, ['production.bulk', action, units],
-      () => transition(cmd, action, units, true)));
+    return json(c, await commitProduction(cmd, productionRoles, ['production.bulk', action, units, ...(context ? [context] : [])],
+      () => transition(cmd, action, units, true, context)));
   });
 
   app.post('/api/v1/production/units/:id/reroute', async c => {

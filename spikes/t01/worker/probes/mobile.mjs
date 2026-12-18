@@ -1,4 +1,4 @@
-// Optional argument: seed a temporary D1 database with the T16 Worker, then open it with T17.
+// Seed with an optional prior Worker before testing sessions, orders or the station queue.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -12,7 +12,8 @@ import { localApi } from './local-api.mjs';
 import { notificationFixture } from './notification-fixture.mjs';
 
 const orders = process.argv[2] === '--orders';
-const seedBundle = orders ? process.argv[3] : process.argv[2];
+const stationTest = process.argv[2] === '--kitchen';
+const seedBundle = orders || stationTest ? process.argv[3] : process.argv[2];
 const dir = await mkdtemp(join(tmpdir(), 'kanghan-mobile-'));
 const state = join(dir, 'db');
 const tables = [
@@ -179,7 +180,18 @@ try {
   assert.equal((await client.snapshot(bar, multi.roles[0])).units.length, 0);
   assert.equal((await client.snapshot(bar, multi.roles[1])).units.length, 1);
   console.log('PASS: owner, staff and production, role narrowing, station routing and cross-location denial');
-  if (orders) {
+  if (stationTest) {
+    assert.deepEqual(await capture(db), before);
+    console.log(
+      seedBundle
+        ? 'PASS: T18 → T19 preserved all rows in 12 operational tables before kitchen writes'
+        : 'PASS: T19 restart preserved existing operational rows',
+    );
+    const { verifyKitchen } = await import('./mobile-kitchen.mjs');
+    await verifyKitchen({ db, client, origin, staff, kitchen, bar, owner, me, chef, multi, call });
+    assert.deepEqual((await capture(db))[6], before[6]);
+    console.log('PASS: the original payment ledger remains byte-for-byte unchanged after kitchen work');
+  } else if (orders) {
     assert.deepEqual(await capture(db), before);
     console.log(
       seedBundle

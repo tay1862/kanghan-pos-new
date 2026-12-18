@@ -1,3 +1,4 @@
+import { Kitchen } from './kitchen/screen';
 import { Workspace } from './orders/workspace';
 import { useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, ScrollView, View, useColorScheme } from 'react-native';
@@ -27,6 +28,12 @@ export function App({ session, active = true, onLocaleChange }: AppProps) {
     onLocaleChange?.(next);
   };
   const props = { locale, select, session };
+  if (screen.page === 'home' && screen.board)
+    return (
+      <Colors.Provider value={p}>
+        <Kitchen {...props} home={screen} board={screen.board} />
+      </Colors.Provider>
+    );
   if (screen.page === 'home' && session.ordering)
     return (
       <Colors.Provider value={p}>

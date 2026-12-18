@@ -1,10 +1,10 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home and staff ordering, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering and kitchen/bar work, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
-This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 and T18 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
+This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T19 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
 
 ## Development
 
@@ -262,4 +262,26 @@ The [orders probe](spikes/t01/worker/probes/mobile-orders.mjs) runs with disposa
 node spikes/t01/worker/probes/mobile.mjs --orders /absolute/path/to/t17/apps/api/dist/local/local-test-worker.js
 bun run --cwd apps/mobile demo /tmp/kanghan-t18.html
 python3 spikes/t18/check_demo.py /tmp/kanghan-t18.html /tmp/kanghan-t18-screens
+```
+
+## T19 · Mobile kitchen and bar queues
+
+Sign in as Production or Owner, then open the kitchen and bar queue. Owners can switch between active stations. Production accounts can access only active assignments. A narrow screen stacks the two work states. Wider screens show waiting and preparing columns. Cards group portions by ticket, submission batch and state. The number next to each dish identifies its portion within that line. Timers use the server time and either submission or preparation start. Update and history clocks display Vientiane time (UTC+7).
+
+- Find a position or ticket number such as `#0046`. Station counts include work outside the search results. Refresh returns to the first page. The first queue page polls every 15 seconds while visible. Paging, a pending write, selection, an error, a history view or a menu edit pauses polling.
+- Tap Start on a waiting portion, then Ready when finished. For a group, use the selection icon and check the portions before confirming. Up to 25 units can share the action when they belong to the same ticket, station and current state. History shows completed or cancelled portions over 24 hours, seven days or all time.
+- Open Menu and record a reason to mark an item sold out or restore it. Changes affect new orders across this location. Existing portions and charges retain their original data. A fallback destination cannot change the primary station's menu.
+
+The [mobile client](apps/mobile/src/kitchen/) uses `GET /api/v1/production/stations`, the existing station task endpoints, `GET /api/v1/stations/:id/availability` and `PATCH /api/v1/products/:id/availability`. Start and Ready now include a reviewed ticket and station in `context`. Older clients without context retain their prior receipt fingerprints. Stock writes atomically compare the catalog version, verify the active station and role, update the product and append a reason, receipt, audit and outbox event. They use the existing T18 schema and the existing `product.updated` refresh hint.
+
+If confirmation is lost, retry with the frozen request and key while the app stays open. If the app has exited, inspect the queue, history or menu before repeating the action. The device has no persistent kitchen command queue. Ready events create server inbox entries. T20 covers the mobile inbox. No signed deployment or physical device acceptance has taken place.
+
+### Local verification
+
+The [HTTPS probe](spikes/t01/worker/probes/mobile-kitchen.mjs) runs in `check:local-api`. The populated upgrade takes a T18 fixture Worker built in a separate checkout of `7035adc`. The [browser test](spikes/t19/check_demo.py) needs Python Playwright and Chromium and runs on embedded demo data.
+
+```sh
+node spikes/t01/worker/probes/mobile.mjs --kitchen /absolute/path/to/t18/apps/api/dist/local/local-test-worker.js
+bun run --cwd apps/mobile demo /tmp/kanghan-t19.html
+python3 spikes/t19/check_demo.py /tmp/kanghan-t19.html /tmp/kanghan-t19-screens
 ```

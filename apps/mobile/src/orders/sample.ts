@@ -1,3 +1,4 @@
+import { SampleKitchen } from '../kitchen/sample';
 import type { MenuProduct, SubmitOrder } from '@kanghan/contracts';
 import type { Overview } from '../api';
 import {
@@ -59,6 +60,7 @@ const dishes = [
   item('lemon', 2, 'ນ້ຳໝາກນາວ', 'Lime soda', 'มะนาวโซดา', 18000),
   item('plain', 0, 'ເຂົ້າຈ້າວ', 'Steamed rice', 'ข้าวสวย', 10000),
 ];
+export const sampleDish = (name: string) => dishes.find((d) => d.name === name);
 const now = () => new Date().toISOString();
 const selectable = (t: Detail) => t.status === 'OPEN' || t.status === 'BILL_REQUESTED';
 function totals(ticket: Detail) {
@@ -69,6 +71,8 @@ function totals(ticket: Detail) {
 }
 export class SampleRestaurant implements OrdersApi {
   private records: Detail[] = [];
+  private dishes = dishes.slice();
+  readonly kitchen = new SampleKitchen(() => this.current(), this.dishes, totals);
   private saved = new Map<string, Receipt>();
   private day: Tickets['businessDay'] = null;
   constructor(
@@ -87,6 +91,10 @@ export class SampleRestaurant implements OrdersApi {
     this.records[0].portions[0].status = 'PREPARING';
     this.records[2].status = 'CHECKOUT';
     this.records[2].portions[0].status = 'READY';
+    this.kitchen.seed(this.records[0].portions[0], 11, 7);
+    this.kitchen.seed(this.records[1].portions[0], 4);
+    this.kitchen.seed(this.records[2].portions[0], 23, 20, 13);
+    this.kitchen.seed(this.records[3].portions[0], 3);
     totals(this.records[2]);
   }
   private start() {
@@ -119,7 +127,7 @@ export class SampleRestaurant implements OrdersApi {
     const batch = this.uuid(),
       time = now();
     const portions = items.flatMap((line) => {
-      const product = dishes.find((d) => d.id === line.productId);
+      const product = this.dishes.find((d) => d.id === line.productId);
       if (!product?.orderable) throw new OrderIssue('PRODUCT_UNAVAILABLE');
       const itemId = this.uuid();
       return Array.from({ length: line.quantity }, (_, i) => ({
@@ -209,8 +217,8 @@ export class SampleRestaurant implements OrdersApi {
     return { ...t, portions: t.portions.map((u) => ({ ...u })) };
   }
   async menu({ after, search = '', category, ids }: MenuSearch) {
-    const start = after ? dishes.findIndex((p) => p.id === after) + 1 : 0;
-    const found = dishes
+    const start = after ? this.dishes.findIndex((p) => p.id === after) + 1 : 0;
+    const found = this.dishes
       .slice(start)
       .filter(
         (d) =>
@@ -221,7 +229,7 @@ export class SampleRestaurant implements OrdersApi {
     return {
       categories,
       products: found.slice(0, 12),
-      catalogVersion: 1,
+      catalogVersion: this.kitchen.version,
       nextCursor: found.length > 12 ? found[11].id : null,
     };
   }
@@ -252,6 +260,7 @@ export class SampleRestaurant implements OrdersApi {
       if (!t || !editableUnit(t, u?.status) || !u || u.version !== target.expectedVersion)
         throw new OrderIssue('STATE_CONFLICT');
       u.status = 'CANCELLED';
+      this.kitchen.cancel(u);
       u.version++;
       t.version++;
       totals(t);
@@ -259,7 +268,10 @@ export class SampleRestaurant implements OrdersApi {
     }
     const row = this.find(change.kind === 'merge' ? change.body.sourceId : change.ticket);
     if (!selectable(row)) throw new OrderIssue('TICKET_LOCKED');
-    if (change.kind === 'send') return this.append(row, change.body.items);
+    if (change.kind === 'send') {
+      if (change.body.catalogVersion !== this.kitchen.version) throw new OrderIssue('PRICE_CHANGED');
+      return this.append(row, change.body.items);
+    }
     if (change.kind === 'merge') {
       const target = this.find(change.body.targetId);
       if (

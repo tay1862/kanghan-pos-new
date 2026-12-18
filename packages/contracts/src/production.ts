@@ -15,8 +15,28 @@ const reason = z.string().trim().min(1).refine(value =>
   [...value].length <= 250 && !/\p{Cc}/u.test(value) && /[^\p{Z}\p{Cf}]/u.test(value))
   .meta({ maxLength: 250, description: 'A specific reason, up to 250 Unicode code points without control characters.' });
 
-export const transitionInput = z.strictObject({ expectedVersion });
-export const bulkTransitionInput = z.strictObject({ action, units: targets });
+// New clients bind transitions to what the operator saw. Older receipts keep their original fingerprint.
+const context = z.strictObject({ ticketId: z.uuid(), stationId }).optional();
+export const transitionInput = z.strictObject({ expectedVersion, context });
+export const bulkTransitionInput = z.strictObject({ action, units: targets, context });
+export const productionStations = z.array(z.strictObject({ id: stationId, name: z.string() }));
+export const availabilityQuery = z.strictObject({
+  search: z.string().trim().max(80).refine(v => !/[\p{Cc}]/u.test(v)).default(''),
+  after: z.string().max(80).default(''),
+  limit: z.coerce.number().int().min(1).max(50).default(24),
+});
+export const availabilityPage = z.strictObject({
+  stationId, catalogVersion: version, nextCursor: stationId.nullable(),
+  products: z.array(z.strictObject({
+    id: stationId, name: z.string(), names: z.record(z.string(), z.string()), available: z.boolean(),
+  })).max(50),
+});
+export const availabilityInput = z.strictObject({
+  stationId, available: z.boolean(), reason, expectedCatalogVersion: expectedVersion,
+});
+export const availabilityChanged = z.strictObject({
+  stationId, productId: stationId, available: z.boolean(), catalogVersion: version,
+});
 export const voidInput = z.strictObject({ units: targets, reason });
 export const ownerVoidInput = voidInput.extend({ ticketId: z.uuid(), expectedTicketVersion: expectedVersion });
 export const rerouteInput = z.strictObject({ targetStation: stationId, reason, expectedVersion });

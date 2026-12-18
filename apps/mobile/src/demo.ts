@@ -34,6 +34,7 @@ export function createDemo(uuid = sampleId) {
         account === profiles.PRODUCTION ? [{ locationId, stationId: 'kitchen', stationName: 'ຄົວຫຼັກ' }] : [];
       return { userId: username, displayName: account.name, roles, stations };
     },
+    kitchen: (_, active) => venue(active).kitchen.access(active.role === 'OWNER'),
     orders: (_, active) => venue(active),
     async snapshot(_, active) {
       return venue(active).overview();

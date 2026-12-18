@@ -38,6 +38,12 @@ export const dark = {
 export const Colors = createContext(light);
 export const useColors = () => useContext(Colors);
 const paths = {
+  timer: 'M12 7v5l3 2M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20',
+  history: 'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2',
+  play: 'M7 4l12 8-12 8Z',
+  stock: 'M4 3h16v18H4zM8 8h8M8 12h8M8 16h4',
+  select: 'M3 8h13v13H3zM8 5V3h13v13h-2M6 14l2 2 5-5',
+  queue: 'M10 5h11M10 12h11M10 19h11M3 5h1M3 12h1M3 19h1',
   plus: 'M5 12h14M12 5v14',
   minus: 'M5 12h14',
   back: 'M20 12H4m7-7-7 7 7 7',

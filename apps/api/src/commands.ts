@@ -24,6 +24,7 @@ export type Command = Readonly<{
   actor: string;
   session: string;
   key: string;
+  roles: readonly string[];
   requestId: string;
   time: string;
   now: number;

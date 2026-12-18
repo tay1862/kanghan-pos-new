@@ -1,4 +1,5 @@
 import {
+  productionStations, availabilityInput, availabilityQuery, availabilityPage, availabilityChanged,
   catalogQuery, menuPage, mobileAck, mobileSignIn, mobileIdentity, venueRole, signedSession,
   closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, ticketClosed,
   billSummary, checkoutInput, splitInput, splitPreview,
@@ -92,12 +93,47 @@ const voidResult = {
   ticketId: ticket.id, itemId: item, ticketVersion: 3, voidedLak: 95000, itemSubtotalLak: 85000,
   units: [{ ...portion, status: 'CANCELLED', version: 2 }],
 };
+const stationParam = { name: 'id', in: 'path', required: true, schema: { type: 'string', maxLength: 80 }, example: 'kitchen' };
+const selectedRole = { name: 'X-Kanghan-Role', in: 'header', required: false, schema: z.toJSONSchema(venueRole),
+  description: 'Restrict the call to this granted role. Mobile always supplies it.' };
+const taskContext = { ticketId: ticket.id, stationId: 'kitchen' };
 const productionPaths = {
+  '/production/stations': {
+    get: {
+      operationId: 'productionStations', summary: 'List active stations for this role and location',
+      parameters: [location, selectedRole],
+      responses: { ...common, 200: success('Assigned stations or all active stations for Owner.', productionStations,
+        [{ id: 'kitchen', name: 'ຄົວ' }]) },
+    },
+  },
+  '/stations/{id}/availability': {
+    get: {
+      operationId: 'stationMenu', summary: 'Search products belonging to this primary station',
+      parameters: [location, selectedRole, stationParam, ...Object.entries(availabilityQuery.shape).map(([name, schema]) => ({
+        name, in: 'query', required: false, schema: z.toJSONSchema(schema, {io: 'input'}),
+      }))],
+      responses: { ...productionRead, 200: success('Includes sold out products. No prices or reasons.', availabilityPage, {
+        stationId: 'kitchen', catalogVersion: 12, products: [{ id: 'rice', name: 'ເຂົ້າ', names: { en: 'Rice' }, available: true }],
+        nextCursor: null,
+      }) },
+    },
+  },
+  '/products/{id}/availability': {
+    patch: {
+      operationId: 'changeAvailability', summary: 'Set availability for new orders at the selected location',
+      description: 'Owner or an operator assigned to the active primary station. Supply a reason for both changes. A fallback route grants no control. Retry only with identical body and key.',
+      parameters: [...mutationHeaders, selectedRole, { ...stationParam, example: 'rice' }],
+      requestBody: body(availabilityInput, { stationId: 'kitchen', expectedCatalogVersion: 12, available: false, reason: 'ເຂົ້າໝົດ' }),
+      responses: { ...productionErrors, 409: failure('Refresh the station menu and review the change.', 'AVAILABILITY_CONFLICT'),
+        200: success('Availability and audit committed.', availabilityChanged,
+          { productId: 'rice', stationId: 'kitchen', available: false, catalogVersion: 13 }) },
+    },
+  },
   '/stations/{id}/tasks': {
     get: {
       operationId: 'stationQueue', summary: 'Read an assigned station queue or its completion history',
       description: 'Open-day pending and preparing portions are oldest first. Choose READY or CANCELLED for newest first history and optional window. Search position or ticket number. Use the returned cursor with the same query.',
-      parameters: [location, { name: 'id', in: 'path', required: true, schema: { type: 'string', maxLength: 80 }, example: 'kitchen' },
+      parameters: [location, selectedRole, stationParam,
         ...Object.entries(stationQuery.shape).map(([name, schema]) => ({
           name, in: 'query', required: false, schema: z.toJSONSchema(schema),
         }))],
@@ -114,21 +150,22 @@ const productionPaths = {
   '/production/units/{id}/start': {
     post: {
       operationId: 'startUnit', summary: 'Start one pending portion as Owner or assigned Production',
-      parameters: unitWrite, requestBody: body(transitionInput, { expectedVersion: 1 }),
+      parameters: [...unitWrite, selectedRole], requestBody: body(transitionInput, { context: taskContext, expectedVersion: 1 }),
       responses: { ...productionErrors, 200: success('Preparation started.', transitionedUnit, preparing) },
     },
   },
   '/production/units/{id}/ready': {
     post: {
       operationId: 'readyUnit', summary: 'Mark one preparing portion ready as Owner or assigned Production',
-      parameters: unitWrite, requestBody: body(transitionInput, { expectedVersion: 2 }),
+      parameters: [...unitWrite, selectedRole], requestBody: body(transitionInput, { context: taskContext, expectedVersion: 2 }),
       responses: { ...productionErrors, 200: success('Portion ready.', transitionedUnit, { ...portion, status: 'READY', version: 3 }) },
     },
   },
   '/production/units/bulk': {
     post: {
       operationId: 'transitionUnits', summary: 'Start or mark ready up to 25 authorized portions atomically',
-      parameters: mutationHeaders, requestBody: body(bulkTransitionInput, { action: 'START', units: [selected] }),
+      description: 'Mobile binds the reviewed station and ticket via context. Any mismatched or stale portion aborts the whole batch.',
+      parameters: [...mutationHeaders, selectedRole], requestBody: body(bulkTransitionInput, { context: taskContext, action: 'START', units: [selected] }),
       responses: { ...productionErrors, 200: success('Every selected portion changed.', bulkTransitioned, { units: [preparing] }) },
     },
   },
@@ -461,7 +498,7 @@ const mobilePaths = {
 
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.6.0' },
+  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.7.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }, { signedSession: [] }],
   components: { securitySchemes: { session: {

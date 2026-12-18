@@ -15,7 +15,7 @@ This recovery branch starts at T05. Earlier local work on T06–T10 could not be
 | T06 | In progress | Localized mobile preview; all 25 screens and physical accessibility acceptance incomplete. |
 | T07 | In progress | Actual Worker username sessions, public signup disabled, location/role guards, active membership lookup and logout verified locally; Owner provisioning/reset/recovery not production-ready. |
 | T08 | In progress | Auth/core/order migrations applied to disposable D1. Command receipt, audit and outbox atomic; injected failure rolled back. Hosted migrations and recovery not tested. |
-| T09 | In progress | Catalog reads, server price, availability and explicit station fallback in local order API. Admin CRUD and station availability edits incomplete. |
+| T09 | In progress | Catalog reads, server price, availability and explicit station fallback in local order API. Station availability is covered by T19. Owner catalog editing remains incomplete. |
 | T10 | In progress | Owner opens day; ticket list, detail, concurrent numbers, free-text duplicate confirmation and bill request verified. Bill request persists without delivery. |
 | T11 | Ready for review (local recovery) | U02/U03/U04 API cases, scoped receipts, concurrent Staff appends, order snapshots, per-portion allocation, rollback and a populated upgrade from T05 passed on local D1. Hosted and physical UAT remain pending. |
 | T12 | Ready for review (local recovery) | U07/U08 API cases verified on local D1. Moves retain history. Merges conserve amounts and jobs, resolve chained redirects and roll back on faults. Paid, split and checkout blocks used database fixtures. End-to-end finance and device UAT remain pending. |
@@ -25,7 +25,8 @@ This recovery branch starts at T05. Earlier local work on T06–T10 could not be
 | T16 | Ready for review (local recovery) | Owner cash, verified transfers, mixed and partial payments, per-method refunds, explicit close and pending kitchen warnings. Local D1 concurrency, rollback, T15 upgrade and trilingual browser demo verified. Native checkout, bank integration, policy approval and device UAT pending. |
 | T17 | Ready for review (local recovery) | Mobile HTTPS sign-in, signed sessions, SecureStore adapter, verified roles and read-only location home. Local TLS Worker and populated T16 data checks, trilingual demo, preview project generation and both JS exports. Hosted and on-device behavior pending. |
 | T18 | Ready for review (local recovery) | Mobile ticket list, free positions, menu, line notes, cart, order retry, pending void, move, merge and bill request. Local HTTPS, D1 and trilingual Web demo verified. Physical UAT and durable offline orders remain pending. |
-| T19–T24 | Not started | KDS, notifications, checkout, offline cache/queue and administration. |
+| T19 | Ready for review (local recovery) | Mobile kitchen and bar queues, station history, guarded single and same-ticket bulk actions, stock changes with reasons and trilingual preview. Local HTTPS, races, rollback and populated T18 upgrade tested. Native field acceptance, background delivery and durable offline commands pending. |
+| T20–T24 | Not started | Mobile notifications, checkout, offline cache/queue and administration. |
 | T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
 | T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |
 | T33–T37 | Not started | Signed builds, store distribution, staff UAT, pilot and production handoff. |

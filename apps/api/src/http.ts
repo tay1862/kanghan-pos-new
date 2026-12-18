@@ -25,7 +25,7 @@ export function command(c:C):Command{
   const key=uuid.safeParse(c.req.header('Idempotency-Key'));
   if(!key.success) throw new ApiError('IDEMPOTENCY_KEY_REQUIRED',400);
   const now=Date.now();
-  return {db:c.get('db'),actor:c.get('actor'),session:c.get('session'),location:c.get('location'),key:key.data.toLowerCase(),
+  return {db:c.get('db'),roles:c.get('roles'),actor:c.get('actor'),session:c.get('session'),location:c.get('location'),key:key.data.toLowerCase(),
     requestId:c.get('requestId'),now,time:new Date(now).toISOString()};
 }
 export function requireRole(c:C,...roles:string[]){

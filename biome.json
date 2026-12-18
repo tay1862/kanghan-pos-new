@@ -11,7 +11,8 @@
   "overrides": [
     {
       "includes": [
-        "apps/mobile/src/orders/*.tsx"
+        "apps/mobile/src/orders/*.tsx",
+        "apps/mobile/src/kitchen/*.tsx"
       ],
       "linter": {
         "rules": {

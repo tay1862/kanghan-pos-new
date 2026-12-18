@@ -1,3 +1,4 @@
+import { stationApi, type StationFactory } from './kitchen/gateway';
 import {
   type Assignment,
   type MobileIdentity,
@@ -13,6 +14,7 @@ import { endpoint, OrderIssue, type OrdersFactory } from './orders/gateway';
 export type Overview = ReturnType<typeof syncSnapshot.parse>;
 export interface SessionApi {
   orders?: OrdersFactory;
+  kitchen?: StationFactory;
   login(username: string, password: string): Promise<string>;
   me(token: string): Promise<MobileIdentity>;
   snapshot(token: string, assignment: Assignment): Promise<Overview>;
@@ -64,7 +66,7 @@ export function createApi(
   base: string,
   transport: Transport,
   timeoutMs = 12000,
-): SessionApi & { orders: OrdersFactory } {
+): SessionApi & { orders: OrdersFactory; kitchen: StationFactory } {
   const origin = httpsOrigin(base);
   async function request<T>(
     path: string,
@@ -73,6 +75,7 @@ export function createApi(
     body?: object,
     assignment?: Assignment,
     key?: string,
+    method: 'POST' | 'PATCH' = 'POST',
   ) {
     const url = `${origin}/api/v1${path}`;
     const headers: Record<string, string> = { 'X-Kanghan-Client': 'mobile', Accept: 'application/json' };
@@ -91,7 +94,7 @@ export function createApi(
     try {
       const result = await transport(url, {
         headers,
-        method: body ? 'POST' : 'GET',
+        method: body ? method : 'GET',
         body: body ? JSON.stringify(body) : undefined,
         credentials: 'omit',
         redirect: 'error',
@@ -123,6 +126,11 @@ export function createApi(
     }
   }
   return {
+    kitchen: (token, scope) =>
+      stationApi(async (path, body, key, method) => {
+        if (scope.role === 'STAFF') throw new ClientError('denied');
+        return request(path, (data) => data, token, body, scope, key, method);
+      }),
     orders: (token, scope) =>
       endpoint((path, body, key) => {
         if (scope.role === 'PRODUCTION' || (path === '/business-days/open' && scope.role !== 'OWNER'))

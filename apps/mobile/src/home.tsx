@@ -1,3 +1,4 @@
+import { kitchenText } from './kitchen/labels';
 import { translator, problemText } from './orders/labels';
 import { useState } from 'react';
 import { Pressable, View, useWindowDimensions } from 'react-native';
@@ -164,6 +165,14 @@ export function Dashboard({
             </View>
           ))}
         </View>
+        {session.hasKitchen ? (
+          <Action
+            testID="open-kitchen"
+            icon="PRODUCTION"
+            label={kitchenText(locale)('open')}
+            onPress={() => session.openKitchen()}
+          />
+        ) : null}
         {desk ? (
           <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
             <View style={{ flexGrow: 1, flexBasis: 140 }}>
