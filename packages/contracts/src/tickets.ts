@@ -44,7 +44,7 @@ export const ticketQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   after: z.coerce.number().int().nonnegative().default(0),
   search: z.string().trim().refine(value => [...value].length <= 80 && !/\p{Cc}/u.test(value)).default(''),
-  status: z.enum(['OPEN', 'BILL_REQUESTED', 'CHECKOUT', 'READY']).optional(),
+  status: z.enum(['OPEN', 'BILL_REQUESTED', 'CHECKOUT', 'READY', 'CLOSED']).optional(),
 });
 
 const day = z.object({ id: identifier, date: z.iso.date(), status: z.literal('OPEN') });

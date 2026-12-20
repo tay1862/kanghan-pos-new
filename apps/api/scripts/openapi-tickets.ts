@@ -1,7 +1,7 @@
 import {
   productionStations, availabilityInput, availabilityQuery, availabilityPage, availabilityChanged,
   catalogQuery, menuPage, mobileAck, mobileSignIn, mobileIdentity, venueRole, signedSession,
-  closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, ticketClosed,
+  closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, settlementWithPortions, ticketClosed,
   billSummary, checkoutInput, splitInput, splitPreview,
   deviceInput, deviceRevoked, deviceSaved, inboxPage, inboxQuery, noticeDetail, noticeRead,
   replayFrame, replayQuery, socketGrant, syncSnapshot,
@@ -332,20 +332,20 @@ const billingPaths = {
   '/tickets/{id}/bills': {
     get: {
       operationId: 'ticketBills', summary: 'Owner reads the current unpaid bills and portion IDs',
-      parameters: [location,ticketId], responses: {...billingErrors,200:success('Current bills',billSummary,single)},
+      parameters: [location,ticketId,selectedRole], responses: {...billingErrors,200:success('Current bills',billSummary,single)},
     },
   },
   '/tickets/{id}/checkout': {
     post: {
       operationId: 'lockCheckout', summary: 'Owner locks a single unpaid bill without collecting payment',
-      parameters: [...mutationHeaders,ticketId],requestBody:body(checkoutInput,{expectedVersion:2}),
+      parameters: [...mutationHeaders,ticketId,selectedRole],requestBody:body(checkoutInput,{expectedVersion:2}),
       responses: {...billingWrite,200:success('Locked',billSummary,{...single,version:3,status:'CHECKOUT'})},
     },
   },
   '/tickets/{id}/split/preview': {
     post: {
       operationId: 'previewBillSplit', summary: 'Owner checks a complete portion partition without a write or reservation',
-      parameters: [...sessionHeaders,ticketId],requestBody:body(splitInput,partition),
+      parameters: [...sessionHeaders,ticketId,selectedRole],requestBody:body(splitInput,partition),
       responses: {...billingWrite,422:invalidSplit,200:success('Read-only quote',splitPreview,{...totals,billId:parentId,groups:groupQuotes})},
     },
   },
@@ -353,7 +353,7 @@ const billingPaths = {
     post: {
       operationId: 'splitBill', summary: 'Owner locks the ticket and creates one child bill per group',
       description: 'Use the original bill ID, current ticket version and a complete partition of active unit IDs. Supports an unsplit OPEN, BILL_REQUESTED or CHECKOUT ticket. Amounts come from the stored allocations.',
-      parameters: [...mutationHeaders,ticketId],requestBody:body(splitInput,partition),
+      parameters: [...mutationHeaders,ticketId,selectedRole],requestBody:body(splitInput,partition),
       responses: {...billingWrite,422:invalidSplit,200:success('Split in checkout',billSummary,{
         ...totals,status:'CHECKOUT',version:3,parentBillId:parentId,
         bills:groupQuotes.map((part,i)=>({...part,billId:`56000000-0000-4000-8000-00000000000${i+2}`}))
@@ -363,7 +363,7 @@ const billingPaths = {
   '/tickets/{id}/reopen': {
     post: {
       operationId: 'reopenCheckout', summary: 'Owner reopens an unpaid checkout and reunites its active portions',
-      parameters: [...mutationHeaders,ticketId],requestBody:body(checkoutInput,{expectedVersion:3}),
+      parameters: [...mutationHeaders,ticketId,selectedRole],requestBody:body(checkoutInput,{expectedVersion:3}),
       responses: {...billingWrite,200:success('Unpaid root restored',billSummary,{...single,version:4})},
     },
   },
@@ -390,8 +390,9 @@ const paymentPaths = {
   '/tickets/{id}/settlement': {
     get: {
       operationId: 'ticketSettlement', summary: 'Owner reads locked or closed balances by bill',
-      parameters: [location,ticketId],
-      responses: {...billingErrors,200:success('Settlement',settlement,{
+      parameters: [location,ticketId,selectedRole,{name:'portions',in:'query',required:false,
+        description:'Set to 1 to include unitIds on each bill, even after payment or close.',schema:{type:'string',enum:['1']}}],
+      responses: {...billingErrors,200:success('Settlement',z.union([settlement,settlementWithPortions]),{
         ...totals,version:3,status:'CHECKOUT',pendingCount:2,...initialBalance,
         bills:[{billId,position:1,subtotalLak:50000,...initialBalance}],
       })},
@@ -400,7 +401,7 @@ const paymentPaths = {
   '/tickets/{id}/payments/preview': {
     post: {
       operationId: 'paymentPreview', summary: 'Owner checks credit, change and remaining amounts without a write or reservation',
-      parameters: [...sessionHeaders,ticketId], requestBody:body(paymentInput,samplePayment),
+      parameters: [...sessionHeaders,ticketId,selectedRole], requestBody:body(paymentInput,samplePayment),
       responses:{...paymentErrors,200:success('Preview only',paymentQuote,{...charges,version:3})},
     },
   },
@@ -408,12 +409,12 @@ const paymentPaths = {
     post: {
       operationId:'takePayment',summary:'Owner records an applied cash payment, confirmed transfer or mixed tender',
       description:'A transfer requires explicit manual verification and a unique reference at the location. This records the result and does not contact a bank.',
-      parameters:[...mutationHeaders,ticketId],requestBody:body(paymentInput,samplePayment),
+      parameters:[...mutationHeaders,ticketId,selectedRole],requestBody:body(paymentInput,samplePayment),
       responses:{...paymentErrors,200:success('Payment recorded',paymentRecorded,{...charges,version:4,entryId:paymentId})},
     },
     get: {
       operationId:'ticketPayments',summary:'Owner pages newest payments and refunds with remaining credit by method',
-      parameters:[location,ticketId,{name:'limit',in:'query',schema:{type:'integer',minimum:1,maximum:50,default:20}},
+      parameters:[location,ticketId,selectedRole,{name:'limit',in:'query',schema:{type:'integer',minimum:1,maximum:50,default:20}},
         {name:'beforeVersion',in:'query',schema:{type:'integer',minimum:1}}],
       responses:{...protectedRead,200:success('History',paymentHistory,{ticketId:ticket.id,nextBeforeVersion:null,
         entries:[{billId,entryId:paymentId,kind:'PAYMENT',version:4,cashLak:15000,tenderedLak:20000,transferLak:35000,
@@ -425,7 +426,7 @@ const paymentPaths = {
     post: {
       operationId:'refundPayment',summary:'Owner records a refund against one original method with a reason',
       description:'Before close, reversing credit restores the outstanding amount. After close, the refund reduces net proceeds and the ticket stays closed. The original day must be open.',
-      parameters:[...mutationHeaders,ticketId],
+      parameters:[...mutationHeaders,ticketId,selectedRole],
       requestBody:body(refundInput,{expectedVersion:5,paymentId,method:'CASH',amountLak:5000,reason:'ຄືນຄ່າອາຫານ'}),
       responses:{...paymentErrors,422:failure('Refund exceeds the remaining credit on this method.','REFUND_EXCEEDS_BALANCE'),
         200:success('Refund recorded',refundRecorded,{ticketId:ticket.id,billId,entryId,version:6,status:'CLOSED',
@@ -436,7 +437,7 @@ const paymentPaths = {
     post: {
       operationId:'closeTicket',summary:'Owner closes a fully settled ticket and preserves remaining production work',
       description:'If production is pending, inspect the 409 warning and confirm with the returned pendingConfirmation. A changed revision requires another review.',
-      parameters:[...mutationHeaders,ticketId],requestBody:body(closeTicketInput,{expectedVersion:4}),
+      parameters:[...mutationHeaders,ticketId,selectedRole],requestBody:body(closeTicketInput,{expectedVersion:4}),
       responses:{...billingWrite,409:failure('Warning required, outstanding amount, stale confirmation or state conflict.',
         'CONFIRM_PENDING_PRODUCTION',{pendingCount:2,pendingConfirmation:'a'.repeat(64)}),
         200:success('Ticket closed',ticketClosed,{ticketId:ticket.id,version:5,status:'CLOSED',totalLak:50000,acknowledgedPending:0})},
@@ -498,7 +499,7 @@ const mobilePaths = {
 
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.8.0' },
+  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.9.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }, { signedSession: [] }],
   components: { securitySchemes: { session: {
@@ -527,7 +528,8 @@ const api = {
     '/tickets': {
       get: {
         operationId: 'listTickets', summary: 'List active tickets by position, number or status',
-        parameters: [location, ...Object.entries(ticketQuery.shape).map(([name, schema]) => ({
+        description: 'Only an Owner may request status=CLOSED to find closed tickets from the current open business day.',
+        parameters: [location, selectedRole, ...Object.entries(ticketQuery.shape).map(([name, schema]) => ({
           name, in: 'query', required: false, schema: z.toJSONSchema(schema),
         }))],
         responses: { ...common, 200: success('Page of tickets.', ticketList,

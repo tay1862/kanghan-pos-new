@@ -6,7 +6,13 @@ import { Icon, type IconName, useColors } from '../ui';
 import type { Desk, DeskState } from './desk';
 import { translator } from './labels';
 
-export const Context = createContext<{ desk: Desk; s: DeskState; locale: Locale; demo: boolean } | null>(null);
+export const Context = createContext<{
+  desk: Desk;
+  s: DeskState;
+  locale: Locale;
+  demo: boolean;
+  checkout?: () => void;
+} | null>(null);
 export function useDesk() {
   const context = useContext(Context);
   const p = useColors();

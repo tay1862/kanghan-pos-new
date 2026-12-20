@@ -1,3 +1,4 @@
+import { Cashier } from './checkout/cashier';
 import { Inbox } from './inbox/inbox';
 import { Board } from './kitchen/board';
 import { Desk } from './orders/desk';
@@ -15,6 +16,7 @@ export type Home = {
   active: Assignment;
   overview: Overview;
   board?: Board;
+  cashier?: Cashier;
   showInbox?: boolean;
 };
 export type Screen =
@@ -51,6 +53,53 @@ function restrict(data: Overview, me: MobileIdentity, active: Assignment): Overv
 // No password or bearer belongs in React state. A later sign-out supersedes an in-flight read.
 // Serialize vault operations so a slow save can never land after a subsequent erase.
 export class Session {
+  private till?: Cashier;
+  private stopCheckout() {
+    this.till?.dispose();
+    this.till = undefined;
+  }
+  openCheckout = () => {
+    if (
+      this.state.page !== 'home' ||
+      this.state.active.role !== 'OWNER' ||
+      !this.token ||
+      !this.api.checkout ||
+      this.board ||
+      this.till ||
+      this.state.showInbox
+    )
+      return;
+    const desk = this.desk,
+      view = desk?.snapshot();
+    if (
+      !desk ||
+      !view ||
+      view.page !== 'detail' ||
+      view.busy ||
+      view.pending ||
+      view.cart.lines.length ||
+      !view.ticket?.portionCount
+    )
+      return;
+    const id = view.ticket.id;
+    const cashier = new Cashier(
+      this.api.checkout(this.token, this.state.active, id),
+      this.uuid,
+      (home) => {
+        if (this.till !== cashier || this.state.page !== 'home') return;
+        this.stopCheckout();
+        this.show({ ...this.state, cashier: undefined });
+        if (home) desk.home();
+        else void desk.detail(id);
+      },
+      (code) => {
+        if (this.till === cashier) void this.erase(code);
+      },
+    );
+    this.till = cashier;
+    this.show({ ...this.state, cashier });
+    void cashier.open();
+  };
   private awake = true;
   private messages?: Inbox;
   get inbox() {
@@ -213,6 +262,7 @@ export class Session {
         this.board.dispose();
         this.board = undefined;
       }
+      if (!matches(this.state.active, next)) this.stopCheckout();
       this.selected = next;
     }
     await this.load();
@@ -271,9 +321,20 @@ export class Session {
           void this.board.open();
         }
       }
+      if (this.till) {
+        if (active.role !== 'OWNER' || !this.selected || !matches(active, this.selected)) this.stopCheckout();
+        else if (this.till.snapshot().stage !== 'receipt') void this.till.open();
+      }
       this.selected = active;
       this.startInbox(token, identity, active);
-      this.show({ page: 'home', identity, active, overview, ...(this.board ? { board: this.board } : {}) });
+      this.show({
+        page: 'home',
+        identity,
+        active,
+        overview,
+        ...(this.till ? { cashier: this.till } : {}),
+        ...(this.board ? { board: this.board } : {}),
+      });
       this.messages?.start();
     } catch (e) {
       if (revision !== this.revision) return;
@@ -286,6 +347,7 @@ export class Session {
   private async erase(problem?: Problem) {
     if (this.erasing) return;
     this.erasing = true;
+    this.stopCheckout();
     this.stopInbox();
     this.board?.dispose();
     this.board = undefined;

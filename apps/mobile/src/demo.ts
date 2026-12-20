@@ -34,6 +34,10 @@ export function createDemo(uuid = sampleId) {
         account === profiles.PRODUCTION ? [{ locationId, stationId: 'kitchen', stationName: 'ຄົວຫຼັກ' }] : [];
       return { userId: username, displayName: account.name, roles, stations };
     },
+    checkout: (user, active, id) => {
+      if (user !== profiles.OWNER.username || active.role !== 'OWNER') throw new ClientError('denied');
+      return venue(active).checkout(id);
+    },
     kitchen: (_, active) => venue(active).kitchen.access(active.role === 'OWNER'),
     orders: (_, active) => venue(active),
     inbox: (user, active) => venue(active).inbox.access(user, active, () => venue(active).overview()),

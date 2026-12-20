@@ -24,6 +24,8 @@ export function registerTicketReads(app: Hono<Env>) {
     const parsed = ticketQuery.safeParse(c.req.query());
     if (!parsed.success) throw new ApiError('INVALID_INPUT', 400);
     const { limit, after, search, status } = parsed.data;
+    if (status === 'CLOSED') requireRole(c, 'OWNER');
+    const visible = status === 'CLOSED' ? "('CLOSED')" : activeStatus;
     const db = c.get('db');
     const location = c.get('location');
     const displayNo = /^#?\d+$/.test(search) ? Number(search.replace(/^#/, '')) : 0;
@@ -32,7 +34,7 @@ export function registerTicketReads(app: Hono<Env>) {
         FROM business_days WHERE location_id=? AND status='OPEN'`, location),
       statement(db, `SELECT ${fields} FROM tickets t JOIN business_days d
         ON d.location_id=t.location_id AND d.id=t.business_day_id
-        WHERE t.location_id=? AND d.status='OPEN' AND t.status IN ${activeStatus}
+        WHERE t.location_id=? AND d.status='OPEN' AND t.status IN ${visible}
           AND t.ticket_no>? AND (instr(t.position,?)>0 OR t.ticket_no=?)
           AND (?='' OR t.status=? OR (?='READY' AND readyCount>0)) ORDER BY t.ticket_no LIMIT ?`,
         location, after, search, Number.isSafeInteger(displayNo) ? displayNo : 0, status ?? '', status ?? '', status ?? '', limit + 1),

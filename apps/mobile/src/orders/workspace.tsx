@@ -309,7 +309,9 @@ type Props = { home: Home; session: Session; desk: Desk; locale: Locale; select:
 export function Workspace({ home, session, desk, locale, select }: Props) {
   const s = useSyncExternalStore(desk.subscribe, desk.snapshot);
   return (
-    <Context.Provider value={{ desk, s, locale, demo: session.demo }}>
+    <Context.Provider
+      value={{ desk, s, locale, demo: session.demo, checkout: desk.owner ? session.openCheckout : undefined }}
+    >
       <Layout home={home} session={session} select={select} />
     </Context.Provider>
   );

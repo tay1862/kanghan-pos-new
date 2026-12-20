@@ -14,7 +14,8 @@ import { notificationFixture } from './notification-fixture.mjs';
 const orders = process.argv[2] === '--orders';
 const stationTest = process.argv[2] === '--kitchen';
 const inboxTest = process.argv[2] === '--inbox';
-const seedBundle = orders || stationTest || inboxTest ? process.argv[3] : process.argv[2];
+const checkoutTest = process.argv[2] === '--checkout';
+const seedBundle = orders || stationTest || inboxTest || checkoutTest ? process.argv[3] : process.argv[2];
 const dir = await mkdtemp(join(tmpdir(), 'kanghan-mobile-'));
 const state = join(dir, 'db');
 const tables = [
@@ -181,7 +182,16 @@ try {
   assert.equal((await client.snapshot(bar, multi.roles[0])).units.length, 0);
   assert.equal((await client.snapshot(bar, multi.roles[1])).units.length, 1);
   console.log('PASS: owner, staff and production, role narrowing, station routing and cross-location denial');
-  if (inboxTest) {
+  if(checkoutTest) {
+    assert.deepEqual(await capture(db), before);
+    console.log(seedBundle
+      ? 'PASS: T20 → T21 preserved all rows in 12 operational tables before settlement'
+      : 'PASS: T21 restart preserved existing operational rows');
+    const { verifyCheckout } = await import('./mobile-checkout.mjs');
+    await verifyCheckout({db,client,origin,staff,kitchen,owner,me,chef,call});
+    assert.deepEqual((await capture(db))[6][0], before[6][0]);
+    console.log('PASS: original partial payment remains unchanged after settlement and refunds');
+  } else if (inboxTest) {
     assert.deepEqual(await capture(db), before);
     console.log(seedBundle
       ? 'PASS: T19 → T20 preserved all rows in 12 operational tables before inbox writes'

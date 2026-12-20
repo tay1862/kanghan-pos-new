@@ -38,6 +38,11 @@ export const dark = {
 export const Colors = createContext(light);
 export const useColors = () => useContext(Colors);
 const paths = {
+  wallet: 'M20 8V5H5a2 2 0 0 0 0 4h16v11H5a2 2 0 0 1-2-2V7M21 12h-5a2 2 0 0 0 0 4h5M16 14h.1',
+  cash: 'M2 5h20v14H2zM2 9q4 0 4-4M2 15q4 0 4 4M22 9q-4 0-4-4M22 15q-4 0-4 4M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  split: 'M12 21v-5L4 8V3m0 0v6M4 3h6M12 16l8-8V3m0 0h-6',
+  bank: 'M2 8l10-6 10 6H2ZM3 21h18M4 18h16M6 11v5M12 11v5M18 11v5',
+  refund: 'M9 5L3 11l6 6M3 11h11a6 6 0 0 1 6 6v2',
   timer: 'M12 7v5l3 2M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20',
   history: 'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2',
   play: 'M7 4l12 8-12 8Z',

@@ -73,6 +73,11 @@ export const settlement = z.strictObject({
     )
     .min(1),
 });
+// Optional projection for the till. The original settlement response stays unchanged.
+export const settlementWithPortions = settlement.extend({
+  bills: z.array(settlement.shape.bills.element.extend({ unitIds: z.array(id).min(1) })).min(1),
+});
+export type SettlementWithPortions = z.infer<typeof settlementWithPortions>;
 export const paymentQuote = z.strictObject({
   ...identity,
   billId: id,

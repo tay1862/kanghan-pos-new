@@ -1,10 +1,10 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering, kitchen/bar work and a foreground inbox, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering, kitchen/bar work, a foreground inbox and Owner checkout, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
-This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T20 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
+This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T21 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
 
 ## Development
 
@@ -304,4 +304,26 @@ Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [signed in
 node spikes/t01/worker/probes/mobile.mjs --inbox /absolute/path/to/t19/apps/api/dist/local/local-test-worker.js
 bun run --cwd apps/mobile demo /tmp/kanghan-t20.html
 python3 spikes/t20/check_demo.py /tmp/kanghan-t20.html /tmp/kanghan-t20-screens
+```
+
+## T21 · Owner checkout
+
+Choose the Owner role, open a ticket with live portions and select Checkout. Lock a single bill or assign individual portions to two or more bills. Preview the split and check the totals before saving. Reopening an unpaid ticket returns it to ordering with a single bill. A recorded payment blocks restructuring.
+
+Select a bill, enter cash, a transfer or both, and review the server quote. Use whole kip. Cash can cover part of the balance or generate change. Verify a bank transfer independently before recording its reference. Editing an amount or reference clears the verification. The app records ledger entries only. It cannot move funds or check a bank account.
+
+After the final payment, close the ticket separately. Pending kitchen work requires an explicit second decision tied to the current portions. Closing keeps that work in the queue. Under Closed, the Owner can find closed tickets from the open business day. Refunds require a reason and are limited to the available credit on the original payment and method. A refund before close increases the amount due. A refund after close reduces the net amount and leaves the ticket closed.
+
+If a confirmation is lost, leave the session open and retry the original request. It uses the same idempotency key and body. After an app exit or sign-out, check the ledger before taking any further payment. No financial command is queued on disk. Receipt printing, bank services, production deployment and on-device verification remain pending.
+
+The [mobile checkout](apps/mobile/src/checkout/) uses the existing billing and payments endpoints. Owner reads can request `GET /tickets?status=CLOSED` and `GET /tickets/{id}/settlement?portions=1`. The standard settlement response remains unchanged. The client checks the ticket version, live portions, bill subtotals, net balances and change before displaying a result. No migration is required.
+
+### Local verification
+
+Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [signed checkout probe](spikes/t01/worker/probes/mobile-checkout.mjs) uses a local TLS Worker and synthetic D1 data. The optional upgrade command below reads a separate T20 test Worker built at `f3d119d`. The [browser test](spikes/t21/check_demo.py) needs Python Playwright and Chromium. The standalone HTML runs entirely in memory.
+
+```sh
+node spikes/t01/worker/probes/mobile.mjs --checkout /absolute/path/to/t20/apps/api/dist/local/local-test-worker.js
+bun run --cwd apps/mobile demo /tmp/kanghan-t21.html
+python3 spikes/t21/check_demo.py /tmp/kanghan-t21.html /tmp/kanghan-t21-screens
 ```

@@ -1,4 +1,10 @@
-import { closeTicketInput, historyQuery, paymentInput, refundInput } from '@kanghan/contracts';
+import {
+  closeTicketInput,
+  historyQuery,
+  paymentInput,
+  refundInput,
+  settlementWithPortions,
+} from '@kanghan/contracts';
 import type { Hono } from 'hono';
 import { ApiError, execute } from '../commands';
 import { type C, type Env, command, input, json, requireRole, uuid } from '../http';
@@ -23,7 +29,16 @@ function owner(c: C) {
 export function registerPayments(app: Hono<Env>) {
   app.get(`${base}/settlement`, async (c) => {
     const { id, reader } = owner(c);
-    return json(c, (await account(reader, id)).summary);
+    const { summary, tree } = await account(reader, id);
+    if (c.req.query('portions') !== '1') return json(c, summary);
+    const portions = new Map(tree.map((b) => [b.billId, b.units.map((unit) => unit.unitId)]));
+    return json(
+      c,
+      settlementWithPortions.parse({
+        ...summary,
+        bills: summary.bills.map((bill) => ({ ...bill, unitIds: portions.get(bill.billId) })),
+      }),
+    );
   });
   app.get(`${base}/payments`, async (c) => {
     const { id, reader } = owner(c);

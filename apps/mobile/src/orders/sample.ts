@@ -1,3 +1,4 @@
+import { SampleCheckout } from '../checkout/sample';
 import { SampleInbox } from '../inbox/sample';
 import { SampleKitchen } from '../kitchen/sample';
 import type { MenuProduct, SubmitOrder } from '@kanghan/contracts';
@@ -74,6 +75,10 @@ export class SampleRestaurant implements OrdersApi {
   private records: Detail[] = [];
   private dishes = dishes.slice();
   readonly inbox: SampleInbox;
+  private finance: SampleCheckout;
+  checkout(id: string) {
+    return this.finance.access(this.find(id));
+  }
   readonly kitchen = new SampleKitchen(
     () => this.current(),
     this.dishes,
@@ -87,6 +92,7 @@ export class SampleRestaurant implements OrdersApi {
     private uuid: () => string,
   ) {
     this.inbox = new SampleInbox(uuid);
+    this.finance = new SampleCheckout(uuid);
     if (!garden) return;
     this.start();
     for (const position of ['ສວນ 5', 'ລິມນ້ຳ 12', 'ສວນ 8', 'ລະບຽງ 3'])
@@ -181,13 +187,15 @@ export class SampleRestaurant implements OrdersApi {
     return row;
   }
   overview(unreadCount = 0): Overview {
-    const tickets = this.current().map(({ id, ticketNo, position, status, version }) => ({
-      id,
-      ticketNo,
-      position,
-      status: status as Overview['tickets'][number]['status'],
-      version,
-    }));
+    const tickets = this.current()
+      .filter((t) => t.status !== 'CLOSED')
+      .map(({ id, ticketNo, position, status, version }) => ({
+        id,
+        ticketNo,
+        position,
+        status: status as Overview['tickets'][number]['status'],
+        version,
+      }));
     const units = this.current().flatMap((t) =>
       t.portions.flatMap((u) =>
         u.status === 'PENDING' || u.status === 'PREPARING'
@@ -214,7 +222,9 @@ export class SampleRestaurant implements OrdersApi {
     };
   }
   async tickets({ after = 0, search = '', status }: TicketSearch) {
-    const all = this.current();
+    const all = this.current().filter((t) =>
+      status === 'CLOSED' ? t.status === 'CLOSED' : t.status !== 'CLOSED',
+    );
     const found = all.filter(
       (t) =>
         t.ticketNo > after &&
@@ -271,7 +281,9 @@ export class SampleRestaurant implements OrdersApi {
     if (!this.day) throw new OrderIssue('DAY_CLOSED');
     if (change.kind === 'create' || change.kind === 'move') {
       const { position, confirmDuplicate } = change.body;
-      const duplicate = this.current().find((t) => t.position.toLowerCase() === position.toLowerCase());
+      const duplicate = this.current().find(
+        (t) => t.status !== 'CLOSED' && t.position.toLowerCase() === position.toLowerCase(),
+      );
       if (duplicate && !confirmDuplicate) throw new OrderIssue('DUPLICATE_POSITION', duplicate.ticketNo);
       if (change.kind === 'create') return { ticket: this.create(change.body).id };
     }

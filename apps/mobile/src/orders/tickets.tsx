@@ -1,3 +1,4 @@
+import { cashText } from '../checkout/labels';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Action, Badge, Icon } from '../ui';
@@ -21,6 +22,7 @@ export function TicketList() {
       </Panel>
     );
   const options: Filter[] = ['OPEN', 'READY', 'BILL_REQUESTED', 'CHECKOUT'];
+  if (desk.owner && !merge) options.push('CLOSED');
   const rows = merge
     ? list.tickets.filter((ticket) => ticket.id !== s.ticket?.id && ticket.status !== 'CHECKOUT')
     : list.tickets;
@@ -73,11 +75,13 @@ export function TicketList() {
               </Label>
               <Badge
                 text={
-                  ticket.status === 'OPEN'
-                    ? c.OPEN
-                    : ticket.status === 'CHECKOUT'
-                      ? c.CHECKOUT
-                      : c.BILL_REQUESTED
+                  ticket.status === 'CLOSED'
+                    ? c.CLOSED
+                    : ticket.status === 'OPEN'
+                      ? c.OPEN
+                      : ticket.status === 'CHECKOUT'
+                        ? c.CHECKOUT
+                        : c.BILL_REQUESTED
                 }
                 gold={ticket.status === 'BILL_REQUESTED'}
               />
@@ -191,7 +195,7 @@ export function Entry() {
 }
 
 export function Ticket() {
-  const { desk, s, t, p, c, locale, demo } = useDesk();
+  const { desk, s, t, p, c, locale, demo, checkout } = useDesk();
   const row = s.ticket;
   if (!row) return null;
   if (row.mergedInto)
@@ -223,7 +227,13 @@ export function Ticket() {
         >
           <Label tone="#cceddf">{t('subtotal')}</Label>
           <Label tone="#ffdb94" bold>
-            {open ? (row.status === 'OPEN' ? c.OPEN : c.BILL_REQUESTED) : t('locked')}
+            {row.status === 'CLOSED'
+              ? c.CLOSED
+              : open
+                ? row.status === 'OPEN'
+                  ? c.OPEN
+                  : c.BILL_REQUESTED
+                : t('locked')}
           </Label>
         </View>
         <Label testID="subtotal" size={29} tone="white" bold>
@@ -235,6 +245,15 @@ export function Ticket() {
             .join(' · ') || row.position}
         </Label>
       </View>
+      {checkout && row.portionCount > 0 && row.status !== 'CANCELLED' ? (
+        <Action
+          testID="checkout"
+          secondary={open && row.status === 'OPEN'}
+          icon="wallet"
+          label={cashText(locale)(row.status === 'CLOSED' ? 'history' : 'title')}
+          onPress={checkout}
+        />
+      ) : null}
       {open ? <Action testID="menu" icon="plus" label={t('addFood')} onPress={() => void desk.menu()} /> : null}
       <View
         style={{

@@ -1,3 +1,4 @@
+import { checkoutApi, type CheckoutFactory, PendingWork } from './checkout/gateway';
 import type { Checkpoints } from './inbox/cursor';
 import { notificationApi, type InboxFactory } from './inbox/gateway';
 import { stationApi, type StationFactory } from './kitchen/gateway';
@@ -15,6 +16,7 @@ import { endpoint, OrderIssue, type OrdersFactory } from './orders/gateway';
 
 export type Overview = ReturnType<typeof syncSnapshot.parse>;
 export interface SessionApi {
+  checkout?: CheckoutFactory;
   inbox?: InboxFactory;
   orders?: OrdersFactory;
   kitchen?: StationFactory;
@@ -70,7 +72,12 @@ export function createApi(
   transport: Transport,
   timeoutMs = 12000,
   storage?: Checkpoints,
-): SessionApi & { orders: OrdersFactory; kitchen: StationFactory; inbox: InboxFactory } {
+): SessionApi & {
+  orders: OrdersFactory;
+  kitchen: StationFactory;
+  inbox: InboxFactory;
+  checkout: CheckoutFactory;
+} {
   const origin = httpsOrigin(base);
   async function request<T>(
     path: string,
@@ -115,6 +122,17 @@ export function createApi(
           const payload = await result.json().catch(() => null);
           const code = payload?.error?.code,
             ticketNo = payload?.error?.details?.ticketNo;
+          if (code === 'CONFIRM_PENDING_PRODUCTION' && result.status === 409 && path.endsWith('/close')) {
+            const { pendingCount, pendingConfirmation } = payload.error.details ?? {};
+            if (
+              Number.isSafeInteger(pendingCount) &&
+              pendingCount > 0 &&
+              typeof pendingConfirmation === 'string' &&
+              /^[a-f0-9]{64}$/.test(pendingConfirmation)
+            )
+              throw new PendingWork(pendingCount, pendingConfirmation);
+            throw new ClientError('protocol');
+          }
           if (typeof code === 'string' && /^[A-Z_]{1,48}$/.test(code))
             throw new OrderIssue(code, Number.isSafeInteger(ticketNo) ? ticketNo : undefined);
         }
@@ -124,12 +142,19 @@ export function createApi(
       if (cancel.signal.aborted) throw new ClientError('offline');
       return read(envelope?.data, result.headers);
     } catch (error) {
-      throw error instanceof ClientError || error instanceof OrderIssue ? error : new ClientError('offline');
+      throw error instanceof ClientError || error instanceof OrderIssue || error instanceof PendingWork
+        ? error
+        : new ClientError('offline');
     } finally {
       clearTimeout(timer);
     }
   }
   return {
+    checkout: (token, scope, id) =>
+      checkoutApi(id, async (path, body, key) => {
+        if (scope.role !== 'OWNER') throw new ClientError('denied');
+        return request(path, (data) => data, token, body, scope, key);
+      }),
     inbox: (token, scope, userId) =>
       notificationApi(
         (path, method) =>

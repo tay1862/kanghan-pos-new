@@ -13,7 +13,8 @@
       "includes": [
         "apps/mobile/src/orders/*.tsx",
         "apps/mobile/src/kitchen/*.tsx",
-        "apps/mobile/src/inbox/*.tsx"
+        "apps/mobile/src/inbox/*.tsx",
+        "apps/mobile/src/checkout/*.tsx"
       ],
       "linter": {
         "rules": {

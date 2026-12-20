@@ -1,3 +1,4 @@
+import { Checkout } from './checkout/screen';
 import { Notifications } from './inbox/screen';
 import { Kitchen } from './kitchen/screen';
 import { Workspace } from './orders/workspace';
@@ -29,6 +30,12 @@ export function App({ session, active = true, onLocaleChange }: AppProps) {
     onLocaleChange?.(next);
   };
   const props = { locale, select, session };
+  if (screen.page === 'home' && screen.cashier)
+    return (
+      <Colors.Provider value={p}>
+        <Checkout {...props} home={screen} cashier={screen.cashier} />
+      </Colors.Provider>
+    );
   if (screen.page === 'home' && screen.showInbox && session.inbox)
     return (
       <Colors.Provider value={p}>

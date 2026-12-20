@@ -20,3 +20,4 @@ node probes/mobile.mjs
 node probes/mobile.mjs --orders
 node probes/mobile.mjs --kitchen
 node probes/mobile.mjs --inbox
+node probes/mobile.mjs --checkout
