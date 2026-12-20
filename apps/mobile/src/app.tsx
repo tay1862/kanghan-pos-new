@@ -1,3 +1,4 @@
+import { Notifications } from './inbox/screen';
 import { Kitchen } from './kitchen/screen';
 import { Workspace } from './orders/workspace';
 import { useState, useSyncExternalStore } from 'react';
@@ -28,6 +29,12 @@ export function App({ session, active = true, onLocaleChange }: AppProps) {
     onLocaleChange?.(next);
   };
   const props = { locale, select, session };
+  if (screen.page === 'home' && screen.showInbox && session.inbox)
+    return (
+      <Colors.Provider value={p}>
+        <Notifications {...props} home={screen} box={session.inbox} />
+      </Colors.Provider>
+    );
   if (screen.page === 'home' && screen.board)
     return (
       <Colors.Provider value={p}>

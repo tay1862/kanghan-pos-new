@@ -247,7 +247,7 @@ const notificationPaths = {
     get: {
       operationId: 'replayEvents', summary: 'Recover authorized events after a location cursor',
       description: 'Read nextCursor even on an empty page. Continue while hasMore. On resyncRequired reload the snapshot and inbox. Limit is 1 to 100, default 50.',
-      parameters: queryParameters(replayQuery), responses: { ...common, 200: success('Allowlisted event metadata.', replayFrame, {
+      parameters: [...queryParameters(replayQuery), selectedRole], responses: { ...common, 200: success('Allowlisted event metadata.', replayFrame, {
         events: [{ eventId: noticeId, schemaVersion: 1, type: 'production.ready', sequence: 12, locationId: 'restaurant', occurredAt: at }],
         nextCursor: 12, watermark: 12, hasMore: false, resyncRequired: false,
       }) },
@@ -257,7 +257,7 @@ const notificationPaths = {
     get: {
       operationId: 'listNotifications', summary: 'Read the signed-in recipient inbox, newest first',
       description: 'Pass the previous nextCursor as before. Use unread=1 to filter. Limit is 1 to 100, default 25.',
-      parameters: queryParameters(inboxQuery), responses: { ...common, 200: success('Recipient inbox.', inboxPage, {
+      parameters: [...queryParameters(inboxQuery), selectedRole], responses: { ...common, 200: success('Recipient inbox.', inboxPage, {
         notifications: [exampleNotice], unreadCount: 1, nextCursor: null,
       }) },
     },
@@ -265,7 +265,7 @@ const notificationPaths = {
   '/notifications/{id}': {
     get: {
       operationId: 'readNotification', summary: 'Read notification context within current station and ticket permissions',
-      parameters: [location, privateId], responses: { ...protectedRead, 200: success('Authorized ticket context.', noticeDetail, {
+      parameters: [location, privateId, selectedRole], responses: { ...protectedRead, 200: success('Authorized ticket context.', noticeDetail, {
         ...exampleNotice, tickets: [{ ticketNo: 42, ticketId: null, position: ticket.position, stationNames: ['ຄົວ'] }],
       }) },
     },
@@ -273,7 +273,7 @@ const notificationPaths = {
   '/notifications/{id}/read': {
     patch: {
       operationId: 'acknowledgeNotification', summary: 'Mark the recipient copy read and retain its first read time',
-      parameters: [...sessionHeaders, privateId],
+      parameters: [...sessionHeaders, privateId, selectedRole],
       responses: { ...protectedRead, 200: success('First acknowledgement.', noticeRead, { id: noticeId, readAt: at }) },
     },
   },
@@ -498,7 +498,7 @@ const mobilePaths = {
 
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.7.0' },
+  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.8.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }, { signedSession: [] }],
   components: { securitySchemes: { session: {

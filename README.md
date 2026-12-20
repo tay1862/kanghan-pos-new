@@ -1,10 +1,10 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering and kitchen/bar work, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering, kitchen/bar work and a foreground inbox, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
-This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T19 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
+This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T20 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
 
 ## Development
 
@@ -141,7 +141,7 @@ The following routes use the existing `/api/v1` prefix. Use session and location
 3. Request `POST /realtime/grant` using the current session. The grant expires in 30 seconds and is consumed once. Open `wss://<approved-host>/api/v1/realtime` with the subprotocols `kanghan.realtime.v1` and `grant.<value>`. Keep the grant out of logs, storage and URLs. A new grant replaces any unused one for that session and location.
 4. On open, reconnect or a refresh hint, read `GET /sync/events?after=<cursor>&limit=100`. Keep paging with `nextCursor` while `hasMore`, even if a page is empty. Hidden events advance the cursor. A cursor outside the retained range requires a new snapshot and inbox. Keep cursor state isolated by location and user. The socket transmits refresh and revocation hints only. Stop on revocation or close code 4003.
 
-The [mobile sync controller](apps/mobile/notification-sync.ts) serializes refreshes, retries with backoff, polls in the foreground and commits its cursor after the inbox update. It uses a session-bound adapter. Wiring that adapter into the signed-in mobile UI, persistent offline state and physical device tests remain pending.
+The [mobile sync controller](apps/mobile/notification-sync.ts) serializes refreshes, retries with backoff, polls in the foreground and commits its cursor after the inbox update. It uses a session-bound adapter. The signed-in app uses this controller in T20. Durable offline commands and physical device tests remain pending.
 
 ### Push delivery
 
@@ -284,4 +284,24 @@ The [HTTPS probe](spikes/t01/worker/probes/mobile-kitchen.mjs) runs in `check:lo
 node spikes/t01/worker/probes/mobile.mjs --kitchen /absolute/path/to/t18/apps/api/dist/local/local-test-worker.js
 bun run --cwd apps/mobile demo /tmp/kanghan-t19.html
 python3 spikes/t19/check_demo.py /tmp/kanghan-t19.html /tmp/kanghan-t19-screens
+```
+
+## T20 · Mobile notifications
+
+Open the bell on the dashboard or an unlocked station queue. Use All or Unread, choose an entry and select Mark as read. The app keeps the first server acknowledgement for this account. Selecting a notice alone leaves it unread. Owner and Staff can follow an authorized ticket from the dashboard inbox. Production can return to its queue and receives only the ticket context allowed at its stations.
+
+An account can have several roles. Mobile sends `X-Kanghan-Role` on scoped calls. Snapshot counts, replay hints, pages, detail and acknowledgements all check this selection inside the database statement. A person working as Staff cannot use that view for Owner bill requests. A Ready notice is shared across that person's roles, so acknowledging it in one view also marks it read in another. Existing clients that omit the header keep the account-wide view.
+
+The [inbox](apps/mobile/src/inbox/) uses foreground WebSocket hints and a 15-second HTTP poll. On resumption the app verifies the session and reads a snapshot before showing business data. The native SQLite table stores only origin, account, location, role and sequence. A stale sequence falls back to a full snapshot. A storage error leaves in-memory recovery available. Changing roles, changing branches, signing out or suspending the app disposes the current feed. A bulk Ready creates one notice per eligible account. Separate commands remain distinct.
+
+The standalone demo uses only in-memory fixtures. It does not call a provider. Device push, system notification links, durable offline order submission, real device checks and production rollout remain pending.
+
+### Local verification
+
+Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [signed inbox probe](spikes/t01/worker/probes/mobile-inbox.mjs) runs against a disposable local Worker and D1 with TLS and a Durable Object. The optional upgrade command below needs the previous local test Worker from a separate checkout of `4e7b241`. The [offline browser test](spikes/t20/check_demo.py) uses Python Playwright and Chromium.
+
+```sh
+node spikes/t01/worker/probes/mobile.mjs --inbox /absolute/path/to/t19/apps/api/dist/local/local-test-worker.js
+bun run --cwd apps/mobile demo /tmp/kanghan-t20.html
+python3 spikes/t20/check_demo.py /tmp/kanghan-t20.html /tmp/kanghan-t20-screens
 ```

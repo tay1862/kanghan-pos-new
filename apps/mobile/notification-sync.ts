@@ -1,24 +1,36 @@
 import { inboxPage, type ReplayEvent, replayFrame, socketGrant, syncSnapshot } from '@kanghan/contracts';
 
 type Scope = Readonly<{ userId: string; locationId: string }>;
-type Feed = {
+export type Feed = {
   scope: Scope;
   snapshot?: ReturnType<typeof syncSnapshot.parse>;
   inbox: ReturnType<typeof inboxPage.parse>;
   events: ReplayEvent[];
   cursor: number;
 };
-type Client = {
+export type Client = {
   request(scope: Scope, path: string, method: 'GET' | 'POST'): Promise<unknown>;
   open(protocols: string[]): Pick<WebSocket, 'onclose' | 'onmessage' | 'onerror' | 'onopen' | 'close'>;
-  publish(feed: Feed): void;
+  publish(feed: Feed): void | Promise<void>;
+  restore?(): Promise<number | undefined>;
+  save?(cursor: number): Promise<void>;
+  connected?(live: boolean): void;
+  failed?(): void;
+  storageFailed?(): void;
   revoked(): void;
 };
+
+export function authorizationLost(error: unknown) {
+    return typeof error === 'object' && error !== null &&
+      (('status' in error && (error.status === 401 || error.status === 403)) ||
+      ('code' in error && (error.code === 'expired' || error.code === 'denied')));
+}
 
 // One instance belongs to one signed-in account at one location. Dispose it on a scope change.
 export function notificationSync(identity: Scope, client: Client) {
   const scope = Object.freeze({ ...identity });
   let cursor: number | undefined;
+  let stored: number | undefined;
   let active = false;
   let disposed = false;
   let generation = 0;
@@ -57,14 +69,19 @@ export function notificationSync(identity: Scope, client: Client) {
     client.revoked();
   }
 
-  function denied(error: unknown) {
-    return typeof error === 'object' && error !== null && 'status' in error
-      && (error.status === 401 || error.status === 403);
-  }
-
   async function receive(epoch: number) {
     const events: ReplayEvent[] = [];
     let next = cursor;
+    if (next === undefined && client.restore) {
+      try {
+        const saved = await client.restore();
+        if (!current(epoch)) return;
+        if (saved !== undefined && Number.isSafeInteger(saved) && saved >= 0) next = stored = saved;
+      } catch {
+        if (!current(epoch)) return;
+        client.storageFailed?.();
+      }
+    }
     let snapshot: Feed['snapshot'];
     // Bound a very long backlog. A fresh snapshot and inbox recover authoritative state.
     for (let pages = 0; current(epoch) && next !== undefined; pages++) {
@@ -97,8 +114,17 @@ export function notificationSync(identity: Scope, client: Client) {
     const inbox = inboxPage.parse(await client.request(scope, '/notifications', 'GET'));
     if (!current(epoch)) return;
     // Advance only after a successful update, including read acknowledgements with no new event.
-    client.publish({ scope, snapshot, inbox, events, cursor: next });
+    await client.publish({ scope, snapshot, inbox, events, cursor: next });
+    if (!current(epoch)) return;
     cursor = next;
+    if (client.save && stored !== next) {
+      try {
+        await client.save(next);
+        if (current(epoch)) stored = next;
+      } catch {
+        if (current(epoch)) client.storageFailed?.();
+      }
+    }
   }
 
   async function refresh() {
@@ -111,7 +137,9 @@ export function notificationSync(identity: Scope, client: Client) {
         const epoch = generation;
         try { await receive(epoch); }
         catch (error) {
-          if (current(epoch) && denied(error)) revoked();
+          if (!current(epoch)) continue;
+          if (authorizationLost(error)) revoked();
+          else client.failed?.();
           // The next foreground poll or hint retries the last committed cursor.
         }
       }
@@ -123,6 +151,7 @@ export function notificationSync(identity: Scope, client: Client) {
     function retry() {
       if (!current(epoch)) return;
       detach();
+      client.connected?.(false);
       timer = setTimeout(() => { if (current(epoch)) void connect(epoch); }, delay + Math.floor(Math.random() * 250));
       delay = Math.min(delay * 2, 60000);
     }
@@ -136,6 +165,7 @@ export function notificationSync(identity: Scope, client: Client) {
         if (!current(epoch) || socket !== ws) return;
         clearTimeout(timer);
         delay = 1000;
+        client.connected?.(true);
         void refresh();
       };
       ws.onmessage = event => {
@@ -149,7 +179,7 @@ export function notificationSync(identity: Scope, client: Client) {
       ws.onerror = () => { if (socket === ws) retry(); };
     } catch (error) {
       if (!current(epoch)) return;
-      if (denied(error)) revoked();
+      if (authorizationLost(error)) revoked();
       else retry();
     }
   }

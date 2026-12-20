@@ -1,3 +1,4 @@
+import { inboxText } from './inbox/labels';
 import { kitchenText } from './kitchen/labels';
 import { translator, problemText } from './orders/labels';
 import { useState } from 'react';
@@ -143,7 +144,13 @@ export function Dashboard({
           }}
         >
           {stats.map((item, i) => (
-            <View
+            <Pressable
+              disabled={item.key !== 'bell' || !session.inbox}
+              accessibilityRole={item.key === 'bell' && session.inbox ? 'button' : 'text'}
+              accessibilityLabel={
+                item.key === 'bell' ? [inboxText(locale)('title'), item.name, item.value].join(', ') : undefined
+              }
+              onPress={() => session.openInbox()}
               key={item.name}
               testID={`stat-${item.key}`}
               style={{
@@ -161,8 +168,9 @@ export function Dashboard({
               </Text>
               <Text style={{ color: '#daf6e6', fontSize: 13, lineHeight: 22, textAlign: 'center' }}>
                 {item.name}
+                {item.key === 'bell' && session.inbox ? '  ›' : ''}
               </Text>
-            </View>
+            </Pressable>
           ))}
         </View>
         {session.hasKitchen ? (

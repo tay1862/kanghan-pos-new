@@ -1,3 +1,4 @@
+import { Inbox } from './inbox/inbox';
 import { Board } from './kitchen/board';
 import { Desk } from './orders/desk';
 import { type Assignment, type MobileIdentity, signedSession } from '@kanghan/contracts';
@@ -14,6 +15,7 @@ export type Home = {
   active: Assignment;
   overview: Overview;
   board?: Board;
+  showInbox?: boolean;
 };
 export type Screen =
   | { page: 'login'; problem?: Problem }
@@ -49,6 +51,62 @@ function restrict(data: Overview, me: MobileIdentity, active: Assignment): Overv
 // No password or bearer belongs in React state. A later sign-out supersedes an in-flight read.
 // Serialize vault operations so a slow save can never land after a subsequent erase.
 export class Session {
+  private awake = true;
+  private messages?: Inbox;
+  get inbox() {
+    return this.state.page === 'home' ? this.messages : undefined;
+  }
+  private stopInbox() {
+    this.messages?.dispose();
+    this.messages = undefined;
+  }
+  foreground(active: boolean) {
+    if (active === this.awake) return;
+    this.awake = active;
+    if (!active) this.stopInbox();
+    else void this.refresh();
+  }
+  private startInbox(token: string, identity: MobileIdentity, active: Assignment) {
+    if (!this.awake || !this.api.inbox) return;
+    const inbox = new Inbox(
+      this.api.inbox(token, active, identity.userId),
+      (unreadCount, snapshot) => {
+        if (this.messages !== inbox || this.state.page !== 'home') return;
+        if (snapshot) void this.board?.refresh(true);
+        const overview = snapshot ? restrict(snapshot, identity, active) : this.state.overview;
+        if (snapshot || overview.unreadCount !== unreadCount)
+          this.show({ ...this.state, overview: { ...overview, unreadCount } });
+      },
+      () => {
+        if (this.messages === inbox) void this.erase('denied');
+      },
+    );
+    this.messages = inbox;
+  }
+  openInbox() {
+    if (!this.messages || this.state.page !== 'home' || this.state.showInbox) return;
+    const station = this.board?.snapshot(),
+      desk = this.desk?.snapshot();
+    if (
+      station &&
+      (station.busy || station.pending || station.product || station.selected.length || station.review)
+    )
+      return;
+    if (desk && (desk.page !== 'home' || desk.busy || desk.cart.lines.length || desk.pending)) return;
+    this.show({ ...this.state, showInbox: true });
+    void this.messages.refresh();
+  }
+  closeInbox() {
+    if (this.state.page !== 'home' || !this.state.showInbox) return;
+    this.messages?.collapse();
+    this.show({ ...this.state, showInbox: false });
+  }
+  openNotificationTicket(id: string) {
+    if (this.state.page !== 'home' || !this.state.showInbox || !this.desk || this.board) return;
+    if (!this.inbox?.snapshot().detail?.tickets.some((t) => t.ticketId === id)) return;
+    this.closeInbox();
+    void this.desk.detail(id);
+  }
   private board?: Board;
   get hasKitchen() {
     return !!this.api.kitchen && this.state.page === 'home' && this.state.active.role !== 'STAFF';
@@ -160,6 +218,7 @@ export class Session {
     await this.load();
   }
   private async load(fresh = false) {
+    this.stopInbox();
     const revision = ++this.revision;
     this.show({ page: 'pending' });
     try {
@@ -213,7 +272,9 @@ export class Session {
         }
       }
       this.selected = active;
+      this.startInbox(token, identity, active);
       this.show({ page: 'home', identity, active, overview, ...(this.board ? { board: this.board } : {}) });
+      this.messages?.start();
     } catch (e) {
       if (revision !== this.revision) return;
       const problem = issue(e);
@@ -225,6 +286,7 @@ export class Session {
   private async erase(problem?: Problem) {
     if (this.erasing) return;
     this.erasing = true;
+    this.stopInbox();
     this.board?.dispose();
     this.board = undefined;
     this.resetDesk();

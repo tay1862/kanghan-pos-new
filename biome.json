@@ -12,7 +12,8 @@
     {
       "includes": [
         "apps/mobile/src/orders/*.tsx",
-        "apps/mobile/src/kitchen/*.tsx"
+        "apps/mobile/src/kitchen/*.tsx",
+        "apps/mobile/src/inbox/*.tsx"
       ],
       "linter": {
         "rules": {

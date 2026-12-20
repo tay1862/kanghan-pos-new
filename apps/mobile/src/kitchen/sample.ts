@@ -17,6 +17,7 @@ export class SampleKitchen {
     private tickets: () => Detail[],
     private dishes: MenuProduct[],
     private totals: (ticket: Detail) => void,
+    private ready?: (ticket: Detail, station: string) => void,
   ) {}
   seed(u: Portion, age: number, started?: number, finished?: number) {
     const before = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
@@ -123,6 +124,7 @@ export class SampleKitchen {
       });
     }
     this.totals(ticket);
+    if (!start) this.ready?.(ticket, change.stationId);
   }
   access(owner: boolean): StationApi {
     const stations = owner ? [kitchen, bar] : [kitchen];

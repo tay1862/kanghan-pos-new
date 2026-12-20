@@ -1,3 +1,4 @@
+import { SampleInbox } from '../inbox/sample';
 import { SampleKitchen } from '../kitchen/sample';
 import type { MenuProduct, SubmitOrder } from '@kanghan/contracts';
 import type { Overview } from '../api';
@@ -72,13 +73,20 @@ function totals(ticket: Detail) {
 export class SampleRestaurant implements OrdersApi {
   private records: Detail[] = [];
   private dishes = dishes.slice();
-  readonly kitchen = new SampleKitchen(() => this.current(), this.dishes, totals);
+  readonly inbox: SampleInbox;
+  readonly kitchen = new SampleKitchen(
+    () => this.current(),
+    this.dishes,
+    totals,
+    (ticket, station) => this.inbox.emit('production.ready', ticket, [station]),
+  );
   private saved = new Map<string, Receipt>();
   private day: Tickets['businessDay'] = null;
   constructor(
-    private garden: boolean,
+    garden: boolean,
     private uuid: () => string,
   ) {
+    this.inbox = new SampleInbox(uuid);
     if (!garden) return;
     this.start();
     for (const position of ['ສວນ 5', 'ລິມນ້ຳ 12', 'ສວນ 8', 'ລະບຽງ 3'])
@@ -96,6 +104,12 @@ export class SampleRestaurant implements OrdersApi {
     this.kitchen.seed(this.records[2].portions[0], 23, 20, 13);
     this.kitchen.seed(this.records[3].portions[0], 3);
     totals(this.records[2]);
+    this.inbox.emit('order.submitted', this.records[2], ['kitchen'], 23, true);
+    this.inbox.emit('production.rerouted', this.records[2], ['bar', 'kitchen'], 21, true);
+    this.inbox.emit('production.ready', this.records[2], ['kitchen'], 13);
+    this.inbox.emit('order.submitted', this.records[0], ['kitchen'], 11, true);
+    this.inbox.emit('order.submitted', this.records[1], ['kitchen'], 4);
+    this.inbox.emit('ticket.bill_requested', this.records[0], [], 2);
   }
   private start() {
     this.day = { id: this.uuid(), date: now().slice(0, 10), status: 'OPEN', openedAt: now() };
@@ -166,7 +180,7 @@ export class SampleRestaurant implements OrdersApi {
     if (!row) throw new OrderIssue('NOT_FOUND');
     return row;
   }
-  overview(): Overview {
+  overview(unreadCount = 0): Overview {
     const tickets = this.current().map(({ id, ticketNo, position, status, version }) => ({
       id,
       ticketNo,
@@ -195,7 +209,7 @@ export class SampleRestaurant implements OrdersApi {
       units: units.slice(0, 50),
       ticketsTruncated: tickets.length > 50,
       unitsTruncated: units.length > 50,
-      unreadCount: this.garden ? 2 : 0,
+      unreadCount,
       watermark: 0,
     };
   }
@@ -238,6 +252,14 @@ export class SampleRestaurant implements OrdersApi {
     if (saved) return saved;
     const result = this.apply(change);
     this.saved.set(key, result);
+    if (change.kind === 'bill') this.inbox.emit('ticket.bill_requested', this.find(change.ticket), []);
+    if (change.kind === 'send') {
+      const ticket = this.find(change.ticket);
+      const stations = new Set(
+        ticket.portions.filter((u) => u.batchId === result.batch).map((u) => u.stationId),
+      );
+      this.inbox.emit('order.submitted', ticket, [...stations]);
+    }
     return result;
   }
   private apply(change: Change): Receipt {

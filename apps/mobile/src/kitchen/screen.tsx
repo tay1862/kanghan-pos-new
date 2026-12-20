@@ -1,3 +1,4 @@
+import { inboxText } from '../inbox/labels';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -11,7 +12,7 @@ import {
 import type { Locale } from '../copy';
 import { Label, Panel, Tap } from '../orders/components';
 import type { Home, Session } from '../session';
-import { Action, Badge, Icon, Language, Top } from '../ui';
+import { Action, Icon, Language, Top } from '../ui';
 import type { Board } from './board';
 import { Cards, Queue } from './cards';
 import { StationContext, useStation } from './context';
@@ -19,7 +20,7 @@ import { Products, StockEdit } from './stock';
 import { Filters, Tabs } from './toolbar';
 
 type Props = { home: Home; session: Session; board: Board; locale: Locale; select: (locale: Locale) => void };
-function Header({ home }: { home: Home }) {
+function Header({ home, session, locale }: Pick<Props, 'home' | 'session' | 'locale'>) {
   const { s, p, board, c, demo, t } = useStation();
   const [choose, show] = useState(false);
   const locked = s.selected.length > 0 || !!s.pending || !!s.product;
@@ -67,7 +68,33 @@ function Header({ home }: { home: Home }) {
               {home.active.locationName}
             </Label>
           </Pressable>
-          {demo ? <Badge gold text={c.demo} /> : null}
+          {session.inbox && !locked && !s.busy ? (
+            <Pressable
+              accessibilityRole="button"
+              testID="station-notices"
+              accessibilityLabel={[inboxText(locale)('title'), c.unread, home.overview.unreadCount].join(', ')}
+              style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}
+              onPress={() => session.openInbox()}
+            >
+              <Icon name="bell" color={p.accent} size={24} />
+              {home.overview.unreadCount ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 0,
+                    paddingHorizontal: 5,
+                    borderRadius: 10,
+                    backgroundColor: p.sand,
+                  }}
+                >
+                  <Label size={12} tone={p.warning} bold>
+                    {home.overview.unreadCount > 99 ? '99+' : home.overview.unreadCount}
+                  </Label>
+                </View>
+              ) : null}
+            </Pressable>
+          ) : null}
           {s.busy ? (
             <ActivityIndicator color={p.accent} style={{ width: 44 }} />
           ) : !locked ? (
@@ -311,7 +338,7 @@ function Surface({ home, session, locale, select }: Omit<Props, 'board'>) {
       <Top>
         <Language locale={locale} select={select} />
       </Top>
-      <Header home={home} />
+      <Header home={home} session={session} locale={locale} />
       <Body session={session} />
       <Footer />
     </View>

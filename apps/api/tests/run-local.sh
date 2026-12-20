@@ -19,3 +19,4 @@ node probes/payments.mjs
 node probes/mobile.mjs
 node probes/mobile.mjs --orders
 node probes/mobile.mjs --kitchen
+node probes/mobile.mjs --inbox

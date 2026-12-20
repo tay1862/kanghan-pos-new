@@ -18,8 +18,8 @@ export function registerInbox(app: Hono<Env>) {
     const row = await statement(
       c.get('db'),
       `WITH ${scoped},
-      page AS (SELECT * FROM inbox WHERE (?5 IS NULL OR sequence<?5) AND (?6=0 OR read_at IS NULL)
-        ORDER BY sequence DESC LIMIT ?7)
+      page AS (SELECT * FROM inbox WHERE (?6 IS NULL OR sequence<?6) AND (?7=0 OR read_at IS NULL)
+        ORDER BY sequence DESC LIMIT ?8)
       SELECT ${unread} AS unreadCount,
         (SELECT json_group_array(json_object('id',event_id,'sequence',sequence,'type',event_type,
           'occurredAt',created_at,'readAt',read_at) ORDER BY sequence DESC) FROM page) AS records
@@ -45,7 +45,7 @@ export function registerInbox(app: Hono<Env>) {
     const row = await statement(
       c.get('db'),
       `WITH ${scoped},
-      chosen AS (SELECT * FROM inbox WHERE event_id=?5),
+      chosen AS (SELECT * FROM inbox WHERE event_id=?6),
       relevant AS (
         SELECT w.ticket_id,p.to_station_id AS station_id
         FROM chosen n JOIN production_events p ON p.location_id=?1 AND p.command_id=n.correlation_id AND p.actor_id=n.command_actor_id
@@ -83,8 +83,8 @@ export function registerInbox(app: Hono<Env>) {
     const result = await statement(
       c.get('db'),
       `WITH ${scoped}
-      UPDATE notifications SET read_at=COALESCE(read_at,?6)
-      WHERE location_id=?1 AND recipient_id=?2 AND event_id=?5 AND EXISTS(SELECT 1 FROM inbox WHERE event_id=?5)
+      UPDATE notifications SET read_at=COALESCE(read_at,?7)
+      WHERE location_id=?1 AND recipient_id=?2 AND event_id=?6 AND EXISTS(SELECT 1 FROM inbox WHERE event_id=?6)
       RETURNING event_id AS id,read_at AS readAt`,
       ...values,
       noticeId(c),

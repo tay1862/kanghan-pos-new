@@ -1,3 +1,5 @@
+import type { Checkpoints } from './inbox/cursor';
+import { notificationApi, type InboxFactory } from './inbox/gateway';
 import { stationApi, type StationFactory } from './kitchen/gateway';
 import {
   type Assignment,
@@ -13,6 +15,7 @@ import { endpoint, OrderIssue, type OrdersFactory } from './orders/gateway';
 
 export type Overview = ReturnType<typeof syncSnapshot.parse>;
 export interface SessionApi {
+  inbox?: InboxFactory;
   orders?: OrdersFactory;
   kitchen?: StationFactory;
   login(username: string, password: string): Promise<string>;
@@ -66,7 +69,8 @@ export function createApi(
   base: string,
   transport: Transport,
   timeoutMs = 12000,
-): SessionApi & { orders: OrdersFactory; kitchen: StationFactory } {
+  storage?: Checkpoints,
+): SessionApi & { orders: OrdersFactory; kitchen: StationFactory; inbox: InboxFactory } {
   const origin = httpsOrigin(base);
   async function request<T>(
     path: string,
@@ -106,7 +110,7 @@ export function createApi(
       if (result.status === 401) throw new ClientError(token ? 'expired' : 'invalid');
       if (result.status === 403) throw new ClientError('denied');
       if (result.status >= 500) throw new ClientError('offline');
-      if (result.status !== 200 && !(key && result.status === 201)) {
+      if (result.status !== 200 && !((key || path === '/realtime/grant') && result.status === 201)) {
         if (assignment && [400, 404, 409, 413, 422].includes(result.status)) {
           const payload = await result.json().catch(() => null);
           const code = payload?.error?.code,
@@ -126,6 +130,23 @@ export function createApi(
     }
   }
   return {
+    inbox: (token, scope, userId) =>
+      notificationApi(
+        (path, method) =>
+          request(
+            path,
+            (data) => data,
+            token,
+            method === 'GET' ? undefined : {},
+            scope,
+            undefined,
+            method === 'PATCH' ? 'PATCH' : 'POST',
+          ),
+        origin,
+        scope,
+        userId,
+        storage,
+      ),
     kitchen: (token, scope) =>
       stationApi(async (path, body, key, method) => {
         if (scope.role === 'STAFF') throw new ClientError('denied');

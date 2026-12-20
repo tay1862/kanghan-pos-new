@@ -36,8 +36,9 @@ export function createDemo(uuid = sampleId) {
     },
     kitchen: (_, active) => venue(active).kitchen.access(active.role === 'OWNER'),
     orders: (_, active) => venue(active),
-    async snapshot(_, active) {
-      return venue(active).overview();
+    inbox: (user, active) => venue(active).inbox.access(user, active, () => venue(active).overview()),
+    async snapshot(user, active) {
+      return venue(active).overview(venue(active).inbox.count(user, active));
     },
     async logout() {},
   };

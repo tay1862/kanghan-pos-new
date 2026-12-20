@@ -13,7 +13,8 @@ import { notificationFixture } from './notification-fixture.mjs';
 
 const orders = process.argv[2] === '--orders';
 const stationTest = process.argv[2] === '--kitchen';
-const seedBundle = orders || stationTest ? process.argv[3] : process.argv[2];
+const inboxTest = process.argv[2] === '--inbox';
+const seedBundle = orders || stationTest || inboxTest ? process.argv[3] : process.argv[2];
 const dir = await mkdtemp(join(tmpdir(), 'kanghan-mobile-'));
 const state = join(dir, 'db');
 const tables = [
@@ -97,7 +98,7 @@ async function loopback() {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   await new Promise((resolve) => server.close(resolve));
-  return localApi({ state, tls: { key, cert, port } });
+  return localApi({ state, realtime: inboxTest, tls: { key, cert, port } });
 }
 let api;
 try {
@@ -180,7 +181,16 @@ try {
   assert.equal((await client.snapshot(bar, multi.roles[0])).units.length, 0);
   assert.equal((await client.snapshot(bar, multi.roles[1])).units.length, 1);
   console.log('PASS: owner, staff and production, role narrowing, station routing and cross-location denial');
-  if (stationTest) {
+  if (inboxTest) {
+    assert.deepEqual(await capture(db), before);
+    console.log(seedBundle
+      ? 'PASS: T19 → T20 preserved all rows in 12 operational tables before inbox writes'
+      : 'PASS: T20 restart preserved existing operational rows');
+    const { verifyInbox } = await import('./mobile-inbox.mjs');
+    await verifyInbox({ db, client, origin, staff, kitchen, bar, owner, me, chef, multi, call });
+    assert.deepEqual((await capture(db))[6], before[6]);
+    console.log('PASS: the original payment ledger remains byte-for-byte unchanged after inbox activity');
+  } else if (stationTest) {
     assert.deepEqual(await capture(db), before);
     console.log(
       seedBundle

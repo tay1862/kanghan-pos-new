@@ -1,3 +1,5 @@
+import { openDatabaseAsync } from 'expo-sqlite';
+import { checkpoints } from './src/inbox/cursor';
 import { randomUUID } from 'expo-crypto';
 import { registerRootComponent } from 'expo';
 import { fetch } from 'expo/fetch';
@@ -21,7 +23,12 @@ function configuredSession() {
     const key = storeKey(origin);
     const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
     return new Session(
-      createApi(origin, fetch),
+      createApi(
+        origin,
+        fetch,
+        undefined,
+        checkpoints(() => openDatabaseAsync('replay.db')),
+      ),
       {
         read: () => SecureStore.getItemAsync(key, options),
         save: (token) => SecureStore.setItemAsync(key, token, options),
@@ -39,12 +46,16 @@ const session = configuredSession();
 function Root() {
   const [active, setActive] = useState(AppState.currentState === 'active');
   useEffect(() => {
+    session?.foreground(AppState.currentState === 'active');
     void session?.start();
     const listener = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void session?.refresh();
+      session?.foreground(state === 'active');
       setActive(state === 'active');
     });
-    return () => listener.remove();
+    return () => {
+      session?.foreground(false);
+      listener.remove();
+    };
   }, []);
   return (
     <SafeAreaProvider>
