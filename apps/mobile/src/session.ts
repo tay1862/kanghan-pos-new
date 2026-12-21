@@ -78,6 +78,8 @@ export class Session {
       view.busy ||
       view.pending ||
       view.cart.lines.length ||
+      view.cachedAt ||
+      view.simulated ||
       !view.ticket?.portionCount
     )
       return;
@@ -88,6 +90,7 @@ export class Session {
       (home) => {
         if (this.till !== cashier || this.state.page !== 'home') return;
         this.stopCheckout();
+        desk.invalidate();
         this.show({ ...this.state, cashier: undefined });
         if (home) desk.home();
         else void desk.detail(id);
@@ -189,6 +192,7 @@ export class Session {
   }
   private desk?: Desk;
   private deskScope?: Assignment;
+  private deskUser?: string;
   get ordering() {
     return this.state.page === 'home' ? this.desk : undefined;
   }
@@ -196,6 +200,7 @@ export class Session {
     this.desk?.dispose();
     this.desk = undefined;
     this.deskScope = undefined;
+    this.deskUser = undefined;
   }
   private state: Screen = { page: 'pending' };
   private token: string | null = null;
@@ -282,6 +287,7 @@ export class Session {
       this.token = token;
       const identity = await this.api.me(token);
       if (revision !== this.revision) return;
+      if (this.deskUser && identity.userId !== this.deskUser) throw new ClientError('denied');
       const desired = this.selected;
       const active = desired ? identity.roles.find((a) => matches(a, desired)) : identity.roles[0];
       // Never silently switch to another location when a grant is withdrawn.
@@ -301,9 +307,11 @@ export class Session {
             if (this.desk === desk) void this.erase(code);
           },
           active.role === 'OWNER',
+          this.api.localOrders?.(identity.userId, active),
         );
         this.desk = desk;
         this.deskScope = active;
+        this.deskUser = identity.userId;
       }
       if (this.board) {
         const current = this.board.snapshot().active;

@@ -1,3 +1,5 @@
+import { archive } from './offline/archive';
+import { memoryStorage } from './offline/storage';
 import { SampleRestaurant, sampleId } from './orders/sample';
 import type { Assignment, VenueRole } from '@kanghan/contracts';
 import { ClientError, type SessionApi } from './api';
@@ -14,7 +16,9 @@ export function createDemo(uuid = sampleId) {
   const restaurant = new SampleRestaurant(true, uuid),
     river = new SampleRestaurant(false, uuid);
   const venue = (active: Assignment) => (active.locationId === 'river' ? river : restaurant);
+  const local = archive(memoryStorage(), Date.now, true);
   const api: SessionApi = {
+    localOrders: (user, role) => local.scope('demo', user, role),
     async login(username) {
       if (!Object.values(profiles).some((p) => p.username === username)) throw new ClientError('invalid');
       return username;

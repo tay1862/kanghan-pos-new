@@ -1,5 +1,31 @@
 import { type Locale, copy } from '../copy';
 const words = {
+  draft: ['ຮ່າງອໍເດີ', 'ร่างออเดอร์', 'Draft orders'],
+  unsent: ['ຍັງບໍ່ໄດ້ສົ່ງ', 'ยังไม่ได้ส่ง', 'Unsent'],
+  uncertain: ['ລໍຖ້າກວດຜົນ', 'รอตรวจผล', 'Check receipt'],
+  park: ['ເກັບຮ່າງໄວ້ກ່ອນ', 'เก็บร่างไว้ก่อน', 'Save for later'],
+  resume: ['ເປີດຮ່າງ', 'เปิดร่าง', 'Resume'],
+  checkDraft: ['ກວດບິນ ແລະ ລາຄາລ່າສຸດ', 'ตรวจบิลและราคาล่าสุด', 'Check ticket and prices'],
+  writing: ['ກຳລັງເກັບຮ່າງ…', 'กำลังบันทึกร่าง…', 'Saving draft…'],
+  saved: ['ເກັບຮ່າງແລ້ວ', 'บันทึกร่างแล้ว', 'Draft saved'],
+  failed: ['ເກັບຮ່າງບໍ່ສຳເລັດ ຢ່າຟ້າວອອກ', 'บันทึกไม่สำเร็จ อย่าเพิ่งออก', 'Draft not saved. Stay on this screen.'],
+  localError: ['ກວດພື້ນທີ່ເກັບຂໍ້ມູນໃນເຄື່ອງ', 'ตรวจพื้นที่เก็บข้อมูลบนเครื่อง', 'Check storage on this device.'],
+  offlineMode: ['ອອຟລາຍ', 'ออฟไลน์', 'Offline'],
+  snapshot: ['ຂໍ້ມູນທີ່ເກັບໄວ້', 'ข้อมูลที่บันทึกไว้', 'Saved copy'],
+  noPage: ['ບໍ່ມີສຳເນົາໃນ 24 ຊົ່ວໂມງ', 'ไม่มีข้อมูลใน 24 ชั่วโมง', 'No copy from the last 24 hours'],
+  now: ['ຫາກໍເກັບ', 'เมื่อสักครู่', 'Just now'],
+  minutes: ['ນາທີກ່ອນ', 'นาทีที่แล้ว', 'min ago'],
+  hours: ['ຊົ່ວໂມງກ່ອນ', 'ชั่วโมงที่แล้ว', 'h ago'],
+  tryOffline: ['ລອງຕັດເນັດ', 'ลองตัดเน็ต', 'Try offline'],
+  reconnect: ['ຕໍ່ເນັດຄືນ', 'ต่อเน็ตอีกครั้ง', 'Reconnect'],
+  restoreHint: ['ໃຫ້ກວດບິນກ່ອນສົ່ງເຂົ້າຄົວ', 'ตรวจบิลก่อนส่งเข้าครัว', 'Check the ticket before sending to the kitchen.'],
+  unavailableTicket: [
+    'ຍັງກວດບິນນີ້ບໍ່ໄດ້ ຮ່າງຍັງຢູ່',
+    'ตรวจบิลนี้ไม่ได้ ร่างยังอยู่',
+    'Cannot verify this ticket. Your draft is safe.',
+  ],
+  removeDraft: ['ລຶບຮ່າງ', 'ลบร่าง', 'Delete draft'],
+
   board: ['ຈັດການບິນ', 'จัดการบิล', 'Tickets'],
   all: ['ທັງໝົດ', 'ทั้งหมด', 'All'],
   ready: ['ພ້ອມແລ້ວ', 'พร้อมแล้ว', 'Ready'],
@@ -94,6 +120,7 @@ export const money = (n: number) => `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g
 export const number = (n: number) => `#${String(n).padStart(4, '0')}`;
 export function problemText(l: Locale, code: string, review?: boolean) {
   const t = translator(l);
+  if (code === 'storage') return t('localError');
   if (review) return t('update');
   if (code === 'REVIEW') return t('updated');
   if (code === 'LIMIT') return t('limit');

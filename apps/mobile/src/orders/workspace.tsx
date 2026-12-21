@@ -1,3 +1,4 @@
+import { LocalStatus, SaveLater } from '../offline/panels';
 import { useEffect, useSyncExternalStore } from 'react';
 import { ActivityIndicator, BackHandler, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { Locale } from '../copy';
@@ -88,9 +89,12 @@ function Content() {
     case 'cart':
       return (
         <>
-          <CartLines />
-          {s.cart.lines.length ? (
+          <CartLines readonly={!s.ticket} />
+          {s.cart.lines.length && s.ticket ? (
             <Tap id="continue" label={t('stay')} icon="plus" press={() => desk.back()} />
+          ) : null}
+          {!s.ticket ? (
+            <Tap id="remove-draft" icon="trash" warn label={t('removeDraft')} press={() => desk.home()} />
           ) : null}
           <CartFooter />
         </>
@@ -103,6 +107,7 @@ function Content() {
           <Label size={19} bold>
             {t('cart')} · {count(s.cart)} · {money(amount(s.cart))}
           </Label>
+          <SaveLater />
           <Action testID="keep" label={t('stay')} icon="basket" onPress={() => desk.back()} />
           <Tap id="discard" label={t('discard')} warn icon="trash" press={() => desk.discard()} />
         </Panel>
@@ -180,7 +185,9 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
   const scope =
     ticket && !['new', 'day', 'tickets', 'success'].includes(page)
       ? `${ticket.position} · ${number(ticket.ticketNo)}`
-      : home.active.locationName;
+      : s.record && page !== 'tickets'
+        ? `${s.record.position} · ${number(s.record.no)}`
+        : home.active.locationName;
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -227,6 +234,7 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
           {demo ? <Badge text={c.demo} gold /> : null}
           <Tap id="home" icon="home" iconOnly label={c.welcome} press={() => desk.home()} />
         </View>
+        <LocalStatus />
         {busy ? <ActivityIndicator color={p.accent} style={{ paddingVertical: 4 }} /> : null}
         {s.pending && s.problem ? (
           <ScrollView contentContainerStyle={{ padding: 18, gap: 16 }}>
@@ -235,7 +243,12 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
                 {t('unknown')}
               </Label>
               <Label>{s.pending.key}</Label>
-              <Action testID="retry-write" icon="refresh" label={c.retry} onPress={() => void desk.retry()} />
+              <Action
+                testID="retry-write"
+                icon="refresh"
+                label={s.simulated ? t('reconnect') : c.retry}
+                onPress={() => void desk.retry()}
+              />
               <Tap id="sign-out" icon="logout" label={c.signOut} press={session.logout} />
             </Panel>
           </ScrollView>

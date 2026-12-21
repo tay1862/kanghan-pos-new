@@ -12,6 +12,7 @@
       "bundleIdentifier": "org.kanghan.pos.preview"
     },
     "android": {
+      "allowBackup": false,
       "package": "org.kanghan.pos.preview"
     },
     "plugins": [

@@ -1,3 +1,4 @@
+import { SaveLater } from '../offline/panels';
 import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { TextInput } from '../native-typography';
 import { Action, Icon } from '../ui';
@@ -306,9 +307,24 @@ export function CartFooter({ compact = false }: { compact?: boolean }) {
           {sum}
         </Label>
       </View>
-      {!s.needsReview && cart.lines.every((l) => orderable(l.product)) ? (
+      {!s.needsReview && (s.cachedAt || s.simulated || s.checkDraft) ? (
+        <>
+          <Label size={14} tone={p.muted}>
+            {s.ticket ? t('restoreHint') : t('unavailableTicket')}
+          </Label>
+          {s.simulated ? null : (
+            <Action
+              testID="check-draft"
+              label={t('checkDraft')}
+              icon="refresh"
+              onPress={() => void desk.review()}
+            />
+          )}
+        </>
+      ) : !s.needsReview && cart.lines.every((l) => orderable(l.product)) ? (
         <Action testID="review" label={t('review')} icon="arrow" onPress={() => desk.preview('send')} />
       ) : null}
+      <SaveLater />
     </View>
   );
 }

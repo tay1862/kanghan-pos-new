@@ -1,3 +1,5 @@
+import { archive } from './src/offline/archive';
+import { sqliteStorage } from './src/offline/storage';
 import { openDatabaseAsync } from 'expo-sqlite';
 import { checkpoints } from './src/inbox/cursor';
 import { randomUUID } from 'expo-crypto';
@@ -28,6 +30,7 @@ function configuredSession() {
         fetch,
         undefined,
         checkpoints(() => openDatabaseAsync('replay.db')),
+        archive(sqliteStorage(() => openDatabaseAsync('kanghan-orders-v1.db'))),
       ),
       {
         read: () => SecureStore.getItemAsync(key, options),

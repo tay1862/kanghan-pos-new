@@ -38,6 +38,9 @@ export const dark = {
 export const Colors = createContext(light);
 export const useColors = () => useContext(Colors);
 const paths = {
+  bookmark: 'M5 4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v18l-7-5-7 5z',
+  wifi: 'M2 8Q12-1 22 8M5 12Q12 5 19 12M8 16Q12 12 16 16M12 20h.01',
+  offline:'M2 2l20 20M2 8q1-1 3-2M9 4q7-2 13 4M5 12q2-2 4-2.6M14 9.3q3 .7 5 2.7M8 16q2-2 5-1.8M12 20h.01',
   wallet: 'M20 8V5H5a2 2 0 0 0 0 4h16v11H5a2 2 0 0 1-2-2V7M21 12h-5a2 2 0 0 0 0 4h5M16 14h.1',
   cash: 'M2 5h20v14H2zM2 9q4 0 4-4M2 15q4 0 4 4M22 9q-4 0-4-4M22 15q-4 0-4 4M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   split: 'M12 21v-5L4 8V3m0 0v6M4 3h6M12 16l8-8V3m0 0h-6',

@@ -28,7 +28,8 @@ This recovery branch starts at T05. Earlier local work on T06–T10 could not be
 | T19 | Ready for review (local recovery) | Mobile kitchen and bar queues, station history, guarded single and same-ticket bulk actions, stock changes with reasons and trilingual preview. Local HTTPS, races, rollback and populated T18 upgrade tested. Native field acceptance, background delivery and durable offline commands pending. |
 | T20 | Ready for review (local recovery) | Trilingual inbox, ticket and queue navigation, selected role checks, read receipts and scoped SQLite replay cursors. Local signed HTTPS, WSS, offline demo and populated T19 upgrade verified. Device storage, background push and physical UAT pending. |
 | T21 | Ready for review (local recovery) | Owner checkout, split by portion, partial and mixed payments, change, confirmation retry, closure and method-specific refunds integrated in three languages. Local HTTPS, synthetic D1 upgrade and offline demo tested. Bank operations, physical UAT, receipt printing and policy approval pending. |
-| T22–T24 | Not started | Offline cache, queue and administration. |
+| T22 | Ready for review (local recovery) | SQLite order drafts, 24-hour ticket and menu snapshots, scoped reads and live price review, explicit receipt recovery. File reopen, local signed HTTPS, populated T21 upgrade and three-language demo tested. Phone and tablet validation, disconnected sign-in and automatic dispatch pending. |
+| T23–T24 | Not started | Offline queue and administration. |
 | T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
 | T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |
 | T33–T37 | Not started | Signed builds, store distribution, staff UAT, pilot and production handoff. |

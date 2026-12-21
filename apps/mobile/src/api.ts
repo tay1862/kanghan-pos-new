@@ -1,3 +1,4 @@
+import type { Archive, LocalFactory } from './offline/archive';
 import { checkoutApi, type CheckoutFactory, PendingWork } from './checkout/gateway';
 import type { Checkpoints } from './inbox/cursor';
 import { notificationApi, type InboxFactory } from './inbox/gateway';
@@ -16,6 +17,7 @@ import { endpoint, OrderIssue, type OrdersFactory } from './orders/gateway';
 
 export type Overview = ReturnType<typeof syncSnapshot.parse>;
 export interface SessionApi {
+  localOrders?: LocalFactory;
   checkout?: CheckoutFactory;
   inbox?: InboxFactory;
   orders?: OrdersFactory;
@@ -72,6 +74,7 @@ export function createApi(
   transport: Transport,
   timeoutMs = 12000,
   storage?: Checkpoints,
+  local?: Archive,
 ): SessionApi & {
   orders: OrdersFactory;
   kitchen: StationFactory;
@@ -150,6 +153,7 @@ export function createApi(
     }
   }
   return {
+    localOrders: local ? (user, role) => local.scope(origin, user, role) : undefined,
     checkout: (token, scope, id) =>
       checkoutApi(id, async (path, body, key) => {
         if (scope.role !== 'OWNER') throw new ClientError('denied');

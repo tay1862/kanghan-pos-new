@@ -183,7 +183,7 @@ test('explicit discard, cancel discard and preserve cart on app revalidation, ki
   await session.refresh();
   expect(count(session.ordering?.snapshot().cart ?? empty())).toBe(1);
   desk.back();
-  desk.discard();
+  await desk.discard();
   expect(count(desk.snapshot().cart)).toBe(0);
   desk.add(p);
   await session.logout();

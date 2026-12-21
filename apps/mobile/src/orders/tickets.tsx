@@ -1,3 +1,4 @@
+import { Drafts, MissingList } from '../offline/panels';
 import { cashText } from '../checkout/labels';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
@@ -11,28 +12,40 @@ export function TicketList() {
   const { desk, s, t, c, p } = useDesk();
   const merge = s.page === 'merge';
   const list = s.list;
-  if (!list?.businessDay)
+  if (!list)
     return (
-      <Panel>
-        <Label>{t('closed')}</Label>
-        {desk.owner ? (
-          <Action testID="day" icon="branch" label={t('day')} onPress={() => desk.show('day')} />
-        ) : null}
-        <Tap id="reload" label={c.refresh} icon="refresh" press={() => void desk.tickets()} />
-      </Panel>
+      <>
+        <Drafts />
+        <MissingList />
+      </>
+    );
+  const offline = !!(s.cachedAt || s.simulated);
+  if (!list.businessDay)
+    return (
+      <>
+        <Drafts />
+        <Panel>
+          <Label>{t('closed')}</Label>
+          {desk.owner && !offline ? (
+            <Action testID="day" icon="branch" label={t('day')} onPress={() => desk.show('day')} />
+          ) : null}
+          <Tap id="reload" label={c.refresh} icon="refresh" press={() => void desk.tickets()} />
+        </Panel>
+      </>
     );
   const options: Filter[] = ['OPEN', 'READY', 'BILL_REQUESTED', 'CHECKOUT'];
-  if (desk.owner && !merge) options.push('CLOSED');
+  if (desk.owner && !merge && !offline) options.push('CLOSED');
   const rows = merge
     ? list.tickets.filter((ticket) => ticket.id !== s.ticket?.id && ticket.status !== 'CHECKOUT')
     : list.tickets;
   return (
     <>
+      <Drafts />
       {merge ? (
         <Label bold size={18}>
           {t('destination')}
         </Label>
-      ) : (
+      ) : offline ? null : (
         <Action testID="create" icon="plus" label={t('new')} onPress={() => desk.create()} />
       )}
       <Search
@@ -212,6 +225,7 @@ export function Ticket() {
         />
       </Panel>
     );
+  const live = !s.cachedAt && !s.simulated;
   const open = row.status === 'OPEN' || row.status === 'BILL_REQUESTED';
   return (
     <>
@@ -245,7 +259,7 @@ export function Ticket() {
             .join(' · ') || row.position}
         </Label>
       </View>
-      {checkout && row.portionCount > 0 && row.status !== 'CANCELLED' ? (
+      {live && checkout && row.portionCount > 0 && row.status !== 'CANCELLED' ? (
         <Action
           testID="checkout"
           secondary={open && row.status === 'OPEN'}
@@ -311,7 +325,7 @@ export function Ticket() {
               }
               gold={unit.status === 'PENDING'}
             />
-            {open && unit.status === 'PENDING' ? (
+            {live && open && unit.status === 'PENDING' ? (
               <Tap
                 id={`void-${index}`}
                 icon="trash"
@@ -323,7 +337,7 @@ export function Ticket() {
           </View>
         </Panel>
       ))}
-      {open ? (
+      {open && live ? (
         <View style={{ gap: 12 }}>
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <View style={{ flexGrow: 1 }}>

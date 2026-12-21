@@ -1,10 +1,10 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering, kitchen/bar work, a foreground inbox and Owner checkout, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering with local drafts, kitchen/bar work, a foreground inbox and Owner checkout, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
-This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T21 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
+This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T22 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
 
 ## Development
 
@@ -252,7 +252,7 @@ The [order workspace](apps/mobile/src/orders/) keeps one basket per active ticke
 
 All location-scoped calls honor an optional `X-Kanghan-Role` header. Mobile always supplies the selected role. The Worker checks current grants before narrowing permissions. `GET /api/v1/products` supports `search`, `category`, `after` and `limit`. Cart review sends `ids` as a URL-encoded JSON array of up to 12 product IDs. The client combines pages only when their catalog versions match. The T17 schema needs no new migration.
 
-If a response is lost, the app freezes that command and retries with the same UUID and body. Drafts and unconfirmed commands stay in memory only. If the process exits or the session ends before confirmation, inspect the ticket and production work before entering the order again. Durable offline submission remains pending.
+If a response is lost, the app freezes that command and retries with the same UUID and body. T22 preserves unsent order drafts and the exact request for an uncertain order on configured devices. Other commands remain in memory. Check ticket and production work before re-entering any order whose receipt is unknown. Offline dispatch remains pending.
 
 ### Local verification
 
@@ -326,4 +326,28 @@ Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [signed ch
 node spikes/t01/worker/probes/mobile.mjs --checkout /absolute/path/to/t20/apps/api/dist/local/local-test-worker.js
 bun run --cwd apps/mobile demo /tmp/kanghan-t21.html
 python3 spikes/t21/check_demo.py /tmp/kanghan-t21.html /tmp/kanghan-t21-screens
+```
+
+## T22 · Local order drafts
+
+In the ticket list open an existing ticket and add food. The app saves each change to the basket, including quantities and separate notes for the same dish. Select Save for later to return to the ticket list. Resume from the draft card or by opening the same ticket. A saved draft has no production effect. Review the current prices and confirm before sending.
+
+In the standalone demo, sign in as Staff and open ticket #0043 and its menu. Choose Try offline, add dishes, save the draft and open it again. Choose Reconnect to check the current ticket and prices. The demo uses isolated in-memory storage in one tab. Refreshing the browser resets the example.
+
+### Storage and recovery
+
+- The configured app opens `kanghan-orders-v1.db` through Expo SQLite. [Local storage](apps/mobile/src/offline/) scopes each row to the HTTPS origin, signed-in account, branch and selected role. Each draft uses a ticket ID and carries its business day. The draft contains the position, ticket number and unsent lines with their prices and notes. The SQLite database contains no sign-in credentials. Android automatic backup is disabled. Device encryption and backup behavior still need physical checks.
+- While signed in, a network failure can show previously loaded active-ticket lists, details and menu pages less than 24 hours old. Each copy displays its local time and age. Queries and page cursors must match. At most 80 pages per scope are retained. Guest names, ticket notes, portion notes and move history are omitted from the copies. Authentication, role and protocol errors cannot enable fallback. A fresh session still needs a server response.
+- Loaded drafts survive sign-out for the same account, branch and role. Leaving a scope clears its cached pages. Discard explicitly removes the selected draft. If saving fails, keep the screen open and retry after addressing the device storage issue.
+- Rechecking a draft uses an online ticket detail and a fresh query for all basket products. A moved or changed ticket shows the updated information. A locked, merged or different-day ticket blocks submission. Missing dishes stay visible for removal. Changed prices show the old and new amounts. Cached screens cannot authorize ticket creation, moves, merges, checkout or kitchen submission.
+- Before sending an order, the client persists its exact body and idempotency key. If the response is lost, reopen the ticket or draft and retry manually. The server returns the original receipt for an already committed request. A confirmed business rejection unlocks the draft for correction. An uncertain request remains locked until a confirmed result. No background queue dispatch, offline ticket creation, offline payment or offline sign-in is included.
+
+### Verification
+
+Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [local client tests](apps/mobile/tests/offline.test.ts) exercise SQLite, isolation, expiry, failed storage and command recovery. The [signed probe](spikes/t01/worker/probes/mobile-drafts.mjs) uses Node 24 SQLite, a local TLS Worker and a synthetic D1 database. The optional upgrade command requires a T21 test Worker built at `1d58823`. Run the [offline demo check](spikes/t22/check_demo.py) with Python Playwright and Chromium.
+
+```sh
+node spikes/t01/worker/probes/mobile.mjs --drafts /absolute/path/to/t21/apps/api/dist/local/local-test-worker.js
+bun run --cwd apps/mobile demo /tmp/kanghan-t22.html
+python3 spikes/t22/check_demo.py /tmp/kanghan-t22.html /tmp/kanghan-t22-screens
 ```
