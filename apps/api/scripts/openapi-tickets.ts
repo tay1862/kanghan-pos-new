@@ -451,6 +451,20 @@ const mobileHeaders = [
 ];
 const mobileErrors = { ...writeErrors, 429:failure('Wait before trying again.', 'RATE_LIMITED') };
 const mobilePaths = {
+  '/commands/{key}': {
+    get: {
+      operationId: 'getCommandReceipt', summary: 'Look up a committed command for this account and location',
+      description: 'Read only. Result has the original command response shape. A missing receipt is not proof of rejection. A client must verify the result before removing a pending order.',
+      parameters: [location, selectedRole, { ...ticketId, name: 'key', example: requestId }],
+      responses: { ...common, 404: reference('NotFound'),
+        200: success('Persisted command receipt', z.object({state:z.literal('COMMITTED'), result:z.record(z.string(),z.unknown())}), {
+          state:'COMMITTED', result: {ticketId:ticket.id,batchId:'51000000-0000-4000-8000-000000000001',
+            ticketVersion:2,totalLak:25000,items:[{id:'52000000-0000-4000-8000-000000000001',quantity:1,stationId:'kitchen',
+              unitIds:['53000000-0000-4000-8000-000000000001']}]},
+        }),
+      },
+    },
+  },
   '/products': {
     get: {
       operationId: 'listMenuProducts', summary: 'Browse the active menu for one location as Owner or Staff',
@@ -499,7 +513,7 @@ const mobilePaths = {
 
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.9.0' },
+  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.10.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }, { signedSession: [] }],
   components: { securitySchemes: { session: {
@@ -595,7 +609,7 @@ const api = {
     '/tickets/{id}/orders': {
       post: {
         operationId: 'submitOrder', summary: 'Owner or Staff appends a batch to an active ticket',
-        description: 'Use the current catalogVersion. Independent appends can share an earlier expectedVersion. The server rechecks membership, open day, eligible ticket state and catalog at commit. It determines each price and station. Retry a lost response with the same key and body. A changed draft requires review and a new key.',
+        description: 'Use the current catalogVersion. Independent online appends can share an earlier expectedVersion. With queued=true, expectedVersion is mandatory and must still match exactly at commit. The server rechecks membership, open day, eligible ticket state and catalog at commit. It determines each price and station. Retry a lost response with the same key and body. A changed draft requires review and a new key.',
         parameters: [...mutationHeaders, ticketId],
         requestBody: body(submitOrderInput, {
           catalogVersion: 12, expectedVersion: 1,

@@ -115,8 +115,10 @@ export class Session {
   foreground(active: boolean) {
     if (active === this.awake) return;
     this.awake = active;
-    if (!active) this.stopInbox();
-    else void this.refresh();
+    if (!active) {
+      this.desk?.foreground(false);
+      this.stopInbox();
+    } else void this.refresh();
   }
   private startInbox(token: string, identity: MobileIdentity, active: Assignment) {
     if (!this.awake || !this.api.inbox) return;
@@ -273,6 +275,7 @@ export class Session {
     await this.load();
   }
   private async load(fresh = false) {
+    this.desk?.foreground(false);
     this.stopInbox();
     const revision = ++this.revision;
     this.show({ page: 'pending' });
@@ -344,6 +347,7 @@ export class Session {
         ...(this.board ? { board: this.board } : {}),
       });
       this.messages?.start();
+      void this.desk?.foreground(this.awake);
     } catch (e) {
       if (revision !== this.revision) return;
       const problem = issue(e);

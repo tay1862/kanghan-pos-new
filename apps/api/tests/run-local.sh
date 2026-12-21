@@ -23,3 +23,4 @@ node probes/mobile.mjs --kitchen
 node probes/mobile.mjs --inbox
 node probes/mobile.mjs --checkout
 node probes/mobile.mjs --drafts
+node probes/mobile.mjs --queue

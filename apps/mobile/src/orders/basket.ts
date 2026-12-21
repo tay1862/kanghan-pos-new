@@ -1,7 +1,13 @@
 import { type MenuPage, type MenuProduct, submitOrderInput } from '@kanghan/contracts';
 import { OrderIssue } from './gateway';
 
-export type Line = { id: number; product: MenuProduct; quantity: number; note: string; previousPrice?: number };
+export type Line = {
+  id: number;
+  product: MenuProduct;
+  quantity: number;
+  note: string;
+  previousPrice?: number;
+};
 export type Basket = { version: number; lines: Line[] };
 export const empty = (): Basket => ({ version: 0, lines: [] });
 export const count = (cart: Basket) => cart.lines.reduce((n, row) => n + row.quantity, 0);
@@ -13,13 +19,14 @@ export function amount(cart: Basket) {
 export function orderable(p: MenuProduct) {
   return p.available === 1 && p.orderable && Boolean(p.destinationStationId);
 }
-export function makeBody(cart: Basket, expectedVersion: number) {
+export function makeBody(cart: Basket, expectedVersion: number, queued = false) {
   if (!cart.lines.length || cart.lines.some((line) => !orderable(line.product)))
     throw new OrderIssue('PRODUCT_UNAVAILABLE');
   amount(cart);
   return submitOrderInput.parse({
     catalogVersion: cart.version,
     expectedVersion,
+    ...(queued ? { queued: true } : {}),
     items: cart.lines.map(({ product, quantity, note }) => ({ productId: product.id, quantity, note })),
   });
 }

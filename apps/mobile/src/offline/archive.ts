@@ -20,16 +20,38 @@ const cartSchema = z.object({
     .min(1)
     .max(12),
 });
+export const maxAttempts = 3;
+const dispatch = z.strictObject({
+  at: positive,
+  attempts: z.number().int().min(0).max(maxAttempts),
+  next: positive,
+  hold: z.enum(['ticket', 'catalog', 'expired', 'unknown', 'mismatch']).optional(),
+});
 const schema = z.object({
   id: z.uuid(),
   day: z.string().min(1).max(80),
   position: ticketPosition,
   no: positive,
   cart: cartSchema,
+  dispatch: dispatch.optional(),
+  reviewRequired: z.literal(true).optional(),
   command: z.object({ key: z.uuid(), body: submitOrderInput }).optional(),
 });
 export type SavedOrder = z.infer<typeof schema>;
 export type DraftRecord = SavedOrder & { saved: number };
+export type Job = DraftRecord & {
+  command: NonNullable<SavedOrder['command']>;
+  dispatch: z.infer<typeof dispatch>;
+};
+export function queued(row: DraftRecord): row is Job {
+  return !!row.command && !!row.dispatch;
+}
+// Compare the saved attempt and state as well as the key. An obsolete worker cannot unlock a newer attempt.
+export function lockOf(row: SavedOrder) {
+  const { dispatch: job, command } = row;
+  if (!command) return '';
+  return job ? [command.key, job.attempts, job.hold ?? ''].join('/') : command.key;
+}
 export type LocalFactory = (user: string, role: Assignment) => Shelf;
 export type Shelf = {
   list(): Promise<DraftRecord[]>;
@@ -57,9 +79,15 @@ function checked(input: unknown) {
   amount(cart);
   if (count(cart) > 30 || new Set(cart.lines.map((l) => l.id)).size !== cart.lines.length)
     throw Error('Invalid order size');
+  if (!!draft.dispatch !== !!command?.body.queued || (draft.reviewRequired && command))
+    throw Error('Invalid queued order');
+  if (draft.dispatch && draft.dispatch.next < draft.dispatch.at) throw Error('Invalid schedule');
   if (command) {
     const { body } = command;
-    if (!body.expectedVersion || JSON.stringify(makeBody(cart, body.expectedVersion)) !== JSON.stringify(body))
+    if (
+      !body.expectedVersion ||
+      JSON.stringify(makeBody(cart, body.expectedVersion, body.queued)) !== JSON.stringify(body)
+    )
       throw Error('Original command mismatch');
   }
   return draft;
@@ -68,7 +96,7 @@ function decodeDraft(row: Row): DraftRecord {
   const order = checked(JSON.parse(row.value));
   if (
     order.id !== row.name ||
-    (order.command?.key ?? '') !== row.lock ||
+    lockOf(order) !== row.lock ||
     !Number.isSafeInteger(row.saved) ||
     row.saved < 1
   )
@@ -108,7 +136,7 @@ export function archive(storage: Storage, clock: () => number = Date.now, demo =
             await storage.write(
               scope,
               'draft',
-              { name: draft.id, value: JSON.stringify(draft), saved, lock: draft.command?.key ?? '' },
+              { name: draft.id, value: JSON.stringify(draft), saved, lock: lockOf(draft) },
               unlock,
             );
             return saved;
@@ -125,7 +153,12 @@ export function archive(storage: Storage, clock: () => number = Date.now, demo =
           }),
         cache: (name, value) =>
           serial(() =>
-            storage.write(scope, 'page', { name, value: JSON.stringify(value), lock: '', saved: clock() }, ''),
+            storage.write(
+              scope,
+              'page',
+              { name, value: JSON.stringify(value), lock: '', saved: clock() },
+              '',
+            ),
           ),
         clear: () => serial(() => storage.clear(scope)),
       };

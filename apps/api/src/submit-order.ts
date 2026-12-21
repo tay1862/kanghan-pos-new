@@ -14,12 +14,12 @@ function ticketState(cmd: Command, id: string) {
     cmd.location, id).first<TicketState>();
 }
 
-async function eligibilityError(cmd: Command, id: string, ticket: TicketState | null, expectedVersion?: number) {
+async function eligibilityError(cmd: Command, id: string, ticket: TicketState | null, expectedVersion?: number, queued = false) {
   if (!ticket) return new ApiError('NOT_FOUND', 404);
   if (ticket.dayStatus !== 'OPEN') return new ApiError('DAY_CLOSED', 409);
   if (ticket.status === 'MERGED') return mergedTicketError(cmd, id);
   if (ticket.status !== 'OPEN' && ticket.status !== 'BILL_REQUESTED') return new ApiError('TICKET_CONFLICT', 409);
-  if (ticket.version >= Number.MAX_SAFE_INTEGER || (expectedVersion && expectedVersion > ticket.version)) {
+  if (ticket.version >= Number.MAX_SAFE_INTEGER || (expectedVersion && expectedVersion > ticket.version) || (queued && expectedVersion !== ticket.version)) {
     return new ApiError('TICKET_CONFLICT', 409);
   }
 }
@@ -47,7 +47,7 @@ const activeSubtotal = `SELECT COALESCE(SUM(a.base_lak),0) FROM bills b
 
 async function prepareBatch(cmd: Command, ticketId: string, order: SubmitOrder) {
   const ticket = await ticketState(cmd, ticketId);
-  const error = await eligibilityError(cmd, ticketId, ticket, order.expectedVersion);
+  const error = await eligibilityError(cmd, ticketId, ticket, order.expectedVersion, order.queued);
   if (error) throw error;
   const lines = await prepareLines(cmd, order.items);
   if (ticket?.catalogVersion !== order.catalogVersion) throw new ApiError('PRICE_CHANGED', 409);
@@ -68,11 +68,11 @@ function orderPlan(cmd: Command, ticketId: string, order: SubmitOrder, batch: Aw
 
   return {
     writes: [
-      // Independent appends may both commit. Recheck mutable state without demanding equal content versions.
+      // A queued order must still target the reviewed ticket revision, even if another write races this batch.
       guard(cmd, `EXISTS (SELECT 1 FROM tickets t JOIN business_days d ON d.location_id=t.location_id AND d.id=t.business_day_id
         JOIN business_locations l ON l.id=t.location_id WHERE t.location_id=? AND t.id=?
         AND t.status IN ('OPEN','BILL_REQUESTED') AND d.status='OPEN' AND l.catalog_version=?
-        AND t.version>=? AND t.version<?)`,
+        AND t.version${order.queued ? '=' : '>='}? AND t.version<?)`,
         location, ticketId, order.catalogVersion, order.expectedVersion ?? 1, Number.MAX_SAFE_INTEGER),
       guard(cmd, `(${activeSubtotal})<=?`, location, ticketId, Number.MAX_SAFE_INTEGER - totalLak),
       statement(db, "UPDATE tickets SET version=version+1,status='OPEN' WHERE location_id=? AND id=?", location, ticketId),
@@ -136,7 +136,7 @@ export async function submitOrder(c: C) {
     return orderPlan(cmd, ticketId, order, batch);
   }, async () => {
     const ticket = await ticketState(cmd, ticketId);
-    const conflict = await eligibilityError(cmd, ticketId, ticket, order.expectedVersion);
+    const conflict = await eligibilityError(cmd, ticketId, ticket, order.expectedVersion, order.queued);
     if (conflict) return conflict;
     if (ticket?.catalogVersion !== order.catalogVersion) return new ApiError('PRICE_CHANGED', 409);
     const overflow = await statement(cmd.db, `SELECT 1 WHERE (${activeSubtotal})>?`,

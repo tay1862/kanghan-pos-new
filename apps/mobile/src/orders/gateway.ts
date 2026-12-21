@@ -35,11 +35,13 @@ export type Change =
   | { kind: 'bill'; ticket: string; body: ReturnType<typeof requestBillInput.parse> }
   | { kind: 'send'; ticket: string; body: ReturnType<typeof submitOrderInput.parse> }
   | { kind: 'void'; item: string; body: ReturnType<typeof voidInput.parse> };
+export type Submission = Extract<Change, { kind: 'send' }>;
 export type Receipt = { ticket?: string; amount?: number; batch?: string };
 export interface OrdersApi {
   tickets(query: TicketSearch): Promise<Tickets>;
   detail(id: string): Promise<Detail>;
   menu(query: MenuSearch): Promise<MenuPage>;
+  lookup?(change: Submission, key: string): Promise<Receipt | undefined>;
   commit(change: Change, key: string): Promise<Receipt>;
 }
 export type OrdersFactory = (token: string, scope: Assignment) => OrdersApi;
@@ -64,6 +66,18 @@ function params(data: Record<string, string | number | undefined>) {
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join('&');
 }
+function orderReceipt(change: Submission, data: unknown): Receipt {
+  const row = orderSubmitted.parse(data);
+  if (
+    row.ticketId !== change.ticket ||
+    row.items.length !== change.body.items.length ||
+    row.items.some((line, i) => line.quantity !== change.body.items[i].quantity) ||
+    (change.body.queued && row.ticketVersion !== (change.body.expectedVersion ?? 0) + 1)
+  )
+    throw new Error('Invalid order receipt');
+  return { ticket: row.ticketId, amount: row.totalLak, batch: row.batchId };
+}
+
 export function endpoint(call: Call): OrdersApi {
   return {
     async tickets({ after, search, status }) {
@@ -80,6 +94,16 @@ export function endpoint(call: Call): OrdersApi {
           `/products?${params({ limit: 12, after, search, category, ids: ids ? JSON.stringify(ids) : undefined })}`,
         ),
       );
+    },
+    async lookup(change, key) {
+      try {
+        const data = (await call(`/commands/${pathId(key)}`)) as { state?: unknown; result?: unknown };
+        if (data?.state !== 'COMMITTED') throw new Error('Invalid command state');
+        return orderReceipt(change, data.result);
+      } catch (error) {
+        if (error instanceof OrderIssue && error.code === 'NOT_FOUND') return;
+        throw error;
+      }
     },
     async commit(change, key) {
       pathId(key);
@@ -121,16 +145,10 @@ export function endpoint(call: Call): OrdersApi {
           return { ticket: row.ticketId, amount: row.voidedLak };
         }
         case 'send': {
-          const row = orderSubmitted.parse(
+          return orderReceipt(
+            change,
             await send(`/tickets/${pathId(change.ticket)}/orders`, submitOrderInput.parse(change.body)),
           );
-          if (
-            row.ticketId !== change.ticket ||
-            row.items.length !== change.body.items.length ||
-            row.items.some((line, i) => line.quantity !== change.body.items[i].quantity)
-          )
-            throw new Error('Invalid order receipt');
-          return { ticket: row.ticketId, amount: row.totalLak, batch: row.batchId };
         }
       }
     },

@@ -257,6 +257,11 @@ export class SampleRestaurant implements OrdersApi {
       nextCursor: found.length > 12 ? found[11].id : null,
     };
   }
+  async lookup(change: Extract<Change, { kind: 'send' }>, key: string) {
+    const result = this.saved.get(key);
+    if (result && result.ticket !== change.ticket) throw new Error('Unexpected receipt');
+    return result;
+  }
   async commit(change: Change, key: string) {
     const saved = this.saved.get(key);
     if (saved) return saved;
@@ -303,6 +308,8 @@ export class SampleRestaurant implements OrdersApi {
     const row = this.find(change.kind === 'merge' ? change.body.sourceId : change.ticket);
     if (!selectable(row)) throw new OrderIssue('TICKET_LOCKED');
     if (change.kind === 'send') {
+      if (change.body.queued && change.body.expectedVersion !== row.version)
+        throw new OrderIssue('TICKET_CONFLICT');
       if (change.body.catalogVersion !== this.kitchen.version) throw new OrderIssue('PRICE_CHANGED');
       return this.append(row, change.body.items);
     }

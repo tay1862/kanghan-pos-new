@@ -1,6 +1,15 @@
+import { QueuePanel } from '../offline/queue-panel';
 import { LocalStatus, SaveLater } from '../offline/panels';
-import { useEffect, useSyncExternalStore } from 'react';
-import { ActivityIndicator, BackHandler, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Platform,
+  ScrollView,
+  type ScrollViewInstance,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import type { Locale } from '../copy';
 import { Dashboard } from '../home';
 import type { Home, Session } from '../session';
@@ -78,7 +87,39 @@ function Content() {
   switch (page) {
     case 'tickets':
     case 'merge':
-      return <TicketList />;
+      return (
+        <>
+          {page === 'tickets' ? <QueuePanel /> : null}
+          <TicketList />
+        </>
+      );
+    case 'queueReview':
+      return (
+        <>
+          <View style={{ backgroundColor: p.sand, borderRadius: 16, padding: 16, gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Icon name="timer" color={p.warning} />
+              <Label bold size={18} tone={p.warning}>
+                {t('queueWaiting')}
+              </Label>
+            </View>
+            <Label tone={p.warning}>{t('queueHint')}</Label>
+          </View>
+          <CartLines readonly />
+          <Panel>
+            <Label bold size={19} tone={p.accent}>
+              {t('total')} ({count(s.cart)}) · {money(amount(s.cart))}
+            </Label>
+            <Action
+              testID="queue-confirm"
+              icon="queue"
+              label={t('queueOrder')}
+              onPress={() => void desk.enqueue()}
+            />
+            <Tap id="queue-back" icon="back" label={c.back} press={() => desk.back()} />
+          </Panel>
+        </>
+      );
     case 'new':
     case 'move':
     case 'void':
@@ -172,6 +213,11 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
   const { page, ticket } = s;
   const wide = width >= 900 && width / fontScale >= 790;
   const busy = s.busy;
+  const list = useRef<ScrollViewInstance>(null);
+  const latestReceipt = s.outbox?.sent[0]?.batch;
+  useEffect(() => {
+    if (page === 'tickets' && latestReceipt) list.current?.scrollTo({ y: 0, animated: false });
+  }, [page, latestReceipt]);
   const title =
     page === 'tickets'
       ? t('board')
@@ -299,6 +345,7 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
               </View>
             ) : (
               <ScrollView
+                ref={list}
                 key={page}
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{

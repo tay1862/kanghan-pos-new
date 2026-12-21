@@ -45,18 +45,29 @@ export function sqliteStorage(open: () => Promise<Database>): Storage {
     async write(scope, kind, { name, value, saved, lock }, unlock) {
       const sql = await db();
       // Ordinary autosaves can never overwrite an order whose receipt is outstanding.
-      const result = await sql.runAsync(
-        `INSERT INTO order_local_v1(scope,kind,name,value,saved,lock)
+      const result = unlock
+        ? await sql.runAsync(
+            'UPDATE order_local_v1 SET value=?,saved=?,lock=? WHERE scope=? AND kind=? AND name=? AND lock=?',
+            value,
+            saved,
+            lock,
+            scope,
+            kind,
+            name,
+            unlock,
+          )
+        : await sql.runAsync(
+            `INSERT INTO order_local_v1(scope,kind,name,value,saved,lock)
         VALUES(?,?,?,?,?,?) ON CONFLICT(scope,kind,name) DO UPDATE SET
         value=excluded.value,saved=excluded.saved,lock=excluded.lock WHERE order_local_v1.lock=?`,
-        scope,
-        kind,
-        name,
-        value,
-        saved,
-        lock,
-        unlock,
-      );
+            scope,
+            kind,
+            name,
+            value,
+            saved,
+            lock,
+            unlock,
+          );
       if (result.changes !== 1) throw Error('Outstanding order');
       if (kind === 'page')
         await sql.runAsync(
@@ -105,7 +116,7 @@ export function memoryStorage(): Storage {
     async write(scope, kind, row, unlock) {
       const bucket = rows(scope, kind);
       const old = bucket.get(row.name);
-      if (old && old.lock !== unlock) throw Error('Outstanding order');
+      if ((old?.lock ?? '') !== unlock) throw Error('Outstanding order');
       bucket.delete(row.name);
       bucket.set(row.name, row);
       if (kind === 'page')

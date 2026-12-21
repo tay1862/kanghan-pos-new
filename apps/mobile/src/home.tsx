@@ -27,6 +27,7 @@ export function Dashboard({
     p = useColors();
   const desk = session.ordering,
     labels = translator(locale);
+  const waiting = desk?.snapshot().outbox?.jobs.length ?? 0;
   const production = active.role === 'PRODUCTION',
     owner = active.role === 'OWNER';
   const stations = identity.stations.filter((row) => row.locationId === active.locationId);
@@ -148,7 +149,9 @@ export function Dashboard({
               disabled={item.key !== 'bell' || !session.inbox}
               accessibilityRole={item.key === 'bell' && session.inbox ? 'button' : 'text'}
               accessibilityLabel={
-                item.key === 'bell' ? [inboxText(locale)('title'), item.name, item.value].join(', ') : undefined
+                item.key === 'bell'
+                  ? [inboxText(locale)('title'), item.name, item.value].join(', ')
+                  : undefined
               }
               onPress={() => session.openInbox()}
               key={item.name}
@@ -196,6 +199,15 @@ export function Dashboard({
               <Action testID="new" label={labels('new')} icon="plus" onPress={() => desk.create()} />
             </View>
           </View>
+        ) : null}
+        {desk && waiting ? (
+          <Action
+            testID="queue-link"
+            label={`${labels('orderQueue')} · ${waiting}`}
+            icon="queue"
+            onPress={() => void desk.tickets()}
+            secondary
+          />
         ) : null}
         {desk?.snapshot().problem ? (
           <Text accessibilityRole="alert" style={{ color: p.alert }}>

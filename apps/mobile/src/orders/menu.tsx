@@ -152,7 +152,8 @@ export function CartLines({ readonly = false }: { readonly?: boolean }) {
                   {name}
                 </Label>
                 <Label size={13} tone={p.muted}>
-                  {quantity} × {money(product.priceLak)} · {product.destinationStationName ?? t('unavailable')}
+                  {quantity} × {money(product.priceLak)} ·{' '}
+                  {product.destinationStationName ?? t('unavailable')}
                 </Label>
               </View>
               {readonly ? null : (
@@ -307,11 +308,23 @@ export function CartFooter({ compact = false }: { compact?: boolean }) {
           {sum}
         </Label>
       </View>
+      {desk.canQueue &&
+      cart.lines.every((l) => orderable(l.product)) &&
+      (s.cachedAt || s.simulated || s.checkDraft || s.problem === 'offline') ? (
+        <Action
+          testID="queue-review"
+          label={t('queueReview')}
+          icon="queue"
+          onPress={() => desk.previewQueue()}
+        />
+      ) : null}
       {!s.needsReview && (s.cachedAt || s.simulated || s.checkDraft) ? (
         <>
-          <Label size={14} tone={p.muted}>
-            {s.ticket ? t('restoreHint') : t('unavailableTicket')}
-          </Label>
+          {!desk.canQueue ? (
+            <Label size={14} tone={p.muted}>
+              {s.ticket ? t('restoreHint') : t('unavailableTicket')}
+            </Label>
+          ) : null}
           {s.simulated ? null : (
             <Action
               testID="check-draft"
@@ -323,6 +336,14 @@ export function CartFooter({ compact = false }: { compact?: boolean }) {
         </>
       ) : !s.needsReview && cart.lines.every((l) => orderable(l.product)) ? (
         <Action testID="review" label={t('review')} icon="arrow" onPress={() => desk.preview('send')} />
+      ) : null}
+      {desk.canQueue &&
+      !s.cachedAt &&
+      !s.simulated &&
+      !s.checkDraft &&
+      s.problem !== 'offline' &&
+      cart.lines.every((l) => orderable(l.product)) ? (
+        <Tap id="queue-review" label={t('queueReview')} icon="queue" press={() => desk.previewQueue()} />
       ) : null}
       <SaveLater />
     </View>

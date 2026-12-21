@@ -13,7 +13,8 @@ export const submitOrderInput = z.strictObject({
   items: z.array(line).min(1).max(12).refine(items => items.reduce((sum, item) => sum + item.quantity, 0) <= 30)
     .describe('Up to 12 lines and 30 portions in the batch. Preserve separate lines for different notes.'),
   expectedVersion: version.optional().describe('Observed ticket version. Independent appends may share an earlier version.'),
-});
+  queued: z.literal(true).optional().describe('A reviewed offline order. Requires the exact expectedVersion at commit.'),
+}).refine(order => !order.queued || order.expectedVersion !== undefined);
 
 const submittedItem = z.strictObject({
   id: z.uuid(),

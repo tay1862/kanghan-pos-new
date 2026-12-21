@@ -1,10 +1,10 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering with local drafts, kitchen/bar work, a foreground inbox and Owner checkout, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering with local drafts and a foreground order queue, kitchen/bar work, a foreground inbox and Owner checkout, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
 
 ## Scope of this recovery branch
 
-This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T22 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
+This branch starts at `dd66152` (T05). It reconstructs order submission and the command, menu and ticket code it needs. The original local T06–T10 commits were unavailable. T17 through T23 extend the mobile and authentication baseline from T05. Compare any recovered migrations against this branch before combining them. Migration number 0006 remains reserved. Run the checks on synthetic local databases only.
 
 ## Development
 
@@ -252,7 +252,7 @@ The [order workspace](apps/mobile/src/orders/) keeps one basket per active ticke
 
 All location-scoped calls honor an optional `X-Kanghan-Role` header. Mobile always supplies the selected role. The Worker checks current grants before narrowing permissions. `GET /api/v1/products` supports `search`, `category`, `after` and `limit`. Cart review sends `ids` as a URL-encoded JSON array of up to 12 product IDs. The client combines pages only when their catalog versions match. The T17 schema needs no new migration.
 
-If a response is lost, the app freezes that command and retries with the same UUID and body. T22 preserves unsent order drafts and the exact request for an uncertain order on configured devices. Other commands remain in memory. Check ticket and production work before re-entering any order whose receipt is unknown. Offline dispatch remains pending.
+If a response is lost, the app freezes that command and retries with the same UUID and body. T22 preserves unsent order drafts and the exact request for an uncertain order on configured devices. Other commands remain in memory. Check ticket and production work before re-entering any order whose receipt is unknown. T23 dispatches orders that were separately reviewed and confirmed for the queue.
 
 ### Local verification
 
@@ -294,7 +294,7 @@ An account can have several roles. Mobile sends `X-Kanghan-Role` on scoped calls
 
 The [inbox](apps/mobile/src/inbox/) uses foreground WebSocket hints and a 15-second HTTP poll. On resumption the app verifies the session and reads a snapshot before showing business data. The native SQLite table stores only origin, account, location, role and sequence. A stale sequence falls back to a full snapshot. A storage error leaves in-memory recovery available. Changing roles, changing branches, signing out or suspending the app disposes the current feed. A bulk Ready creates one notice per eligible account. Separate commands remain distinct.
 
-The standalone demo uses only in-memory fixtures. It does not call a provider. Device push, system notification links, durable offline order submission, real device checks and production rollout remain pending.
+The standalone demo uses only in-memory fixtures. It does not call a provider. Device push, system notification links, real device checks and production rollout remain pending.
 
 ### Local verification
 
@@ -350,4 +350,38 @@ Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [local cli
 node spikes/t01/worker/probes/mobile.mjs --drafts /absolute/path/to/t21/apps/api/dist/local/local-test-worker.js
 bun run --cwd apps/mobile demo /tmp/kanghan-t22.html
 python3 spikes/t22/check_demo.py /tmp/kanghan-t22.html /tmp/kanghan-t22-screens
+```
+
+## T23 · Foreground order queue
+
+Sign in as Staff or Owner and open an existing active ticket. In the [demo](spikes/t23/check_demo.py), use Staff, #0043, Add food and Try offline. Select dishes, open the cart, choose **Review for queue**, check the position, amounts and notes, then choose **Confirm and queue**. The ticket still shows its previous total. Choose **Reconnect** and wait for the green **Sent from queue** receipt before assuming that production has the order. Open the receipt to check the ticket. Saving an ordinary draft keeps it outside the queue.
+
+### Delivery and recovery
+
+- The [mobile desk](apps/mobile/src/orders/desk.ts) stores one confirmed request per ticket in the existing SQLite draft row. It includes the items, separate notes, catalog revision, ticket revision, command UUID and retry state. The previous manual receipt workflow remains available for ordinary online commands. Existing T22 drafts stay unsent.
+- The [worker](apps/mobile/src/offline/queue.ts) runs for the signed-in account, selected role, location and HTTPS origin while the app is active. It pauses during session verification and in the background. After a restart it requires online authentication. Cached reads alone cannot send orders. A cold offline start, offline ticket creation, kitchen changes, payment and refund queues are outside this workflow.
+- Eligible jobs are considered oldest first. A business conflict on one ticket leaves other tickets eligible. Before the first attempt the worker reads the live ticket and products, checks the business day, position, availability, destination and prices, and persists the attempt. A saved order remains removable to a draft until the first attempt. A changed ticket or catalog requires fresh review. Original notes and quantities remain available.
+- A newly reviewed queue entry expires after 24 hours. If the clock moves behind its creation time it is also held. An untouched entry can return to a draft. A potentially submitted entry needs a receipt. Do not enter a second order when the result is unknown.
+- The client schedules receipt checks after 5, 15 and 30 seconds with up to three automatic POST attempts including the first. Connection and rate-limit failures back off to at most 60 seconds. The server must confirm a matching order before the queue entry clears. A missing receipt alone cannot authorize removing a potentially submitted item. After the automatic limit, **Check receipt** only reads. **Retry original request** first looks for the receipt and can replay the identical command while it is still valid. Inconsistent keys or totals remain locked for reconciliation.
+- The last five confirmations are temporary notices for the current desk. The committed ticket on the server remains the record. The standalone HTML uses memory and resets on reload.
+
+### API compatibility
+
+OpenAPI 1.10.0 covers the existing `GET /api/v1/commands/{key}` and the optional `queued: true` field on `POST /api/v1/tickets/{id}/orders`. An order marked as queued must supply `expectedVersion`. The [server](apps/api/src/submit-order.ts) enforces exact equality at commit along with its existing catalog and permission checks. This closes the race between online validation and a concurrent move. Existing online orders still allow independent appends. The command key and body are unchanged on retries. There is no database migration. Use the compatible Worker for the new mobile flow.
+
+### Local evidence
+
+[Queue tests](apps/mobile/tests/queue.test.ts) cover timing, receipt recovery, cancellation, denied sessions, malformed input, storage and scope isolation. The [HTTPS probe](spikes/t01/worker/probes/mobile-queue.mjs) uses a temporary D1 database, synthetic accounts and file-backed SQLite on Linux. No handset or production connection is required.
+
+```sh
+bun run check
+bun run --cwd apps/api check:local-api
+bun run --cwd apps/mobile demo /tmp/kanghan-t23.html
+python3 spikes/t23/check_demo.py /tmp/kanghan-t23.html /tmp/kanghan-t23-screens
+```
+
+For the populated upgrade, run `check:local-api` in a separate T22 checkout at `3c55195`. Keep its `local-client.mjs` beside the previous Worker. From the T23 checkout run the command below with the absolute Worker path.
+
+```sh
+node spikes/t01/worker/probes/mobile.mjs --queue /absolute/path/to/t22/apps/api/dist/local/local-test-worker.js
 ```

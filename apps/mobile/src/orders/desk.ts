@@ -1,5 +1,6 @@
+import { OrderQueue, type QueueView } from '../offline/queue';
 import { maxAge } from '../offline/storage';
-import { orderFor, type DraftRecord, type Shelf } from '../offline/archive';
+import { orderFor, queued, type DraftRecord, type Job, type Shelf } from '../offline/archive';
 import { OrderReads, type Page as PageResult } from '../offline/reads';
 import {
   type MenuPage,
@@ -35,6 +36,7 @@ type Page =
   | 'move'
   | 'merge'
   | 'void'
+  | 'queueReview'
   | 'confirm'
   | 'success'
   | 'discard';
@@ -60,6 +62,7 @@ export type DeskState = {
   checkDraft?: boolean;
   simulated?: boolean;
   drafts?: DraftRecord[];
+  outbox?: QueueView;
   record?: DraftRecord;
   savedAt?: number;
   saving?: 'writing' | 'saved' | 'failed';
@@ -76,6 +79,8 @@ export class Desk {
   private state = initial();
   private listeners = new Set<() => void>();
   private disposed = false;
+  private foregrounded = false;
+  private readonly queue?: OrderQueue;
   constructor(
     private api: OrdersApi,
     private uuid: () => string,
@@ -85,6 +90,19 @@ export class Desk {
     readonly shelf?: Shelf,
   ) {
     this.reads = new OrderReads(api, shelf);
+    if (shelf)
+      this.queue = new OrderQueue(
+        api,
+        shelf,
+        (outbox) => this.set({ outbox }),
+        denied,
+        () => {
+          if (this.disposed) return;
+          this.invalidate();
+          if (this.foregrounded && this.state.page === 'tickets' && !this.blocked)
+            void this.tickets(this.state.query);
+        },
+      );
   }
   snapshot = () => this.state;
   subscribe = (fn: () => void) => {
@@ -95,6 +113,7 @@ export class Desk {
   };
   dispose() {
     this.disposed = true;
+    this.foreground(false);
     this.invalidate();
     this.state = initial();
     this.listeners.clear();
@@ -143,8 +162,8 @@ export class Desk {
       return;
     }
     if (this.state.saving === 'failed') return this.set({ problem: 'storage' });
-    this.reads.disconnected = false;
-    this.state = initial();
+    if (!this.state.outbox?.jobs.length) this.reads.disconnected = false;
+    this.state = { ...initial(), simulated: this.reads.disconnected, outbox: this.state.outbox };
     this.set({});
     this.leave();
   }
@@ -164,7 +183,9 @@ export class Desk {
     if (!ticket || !this.shelf || this.disposed) return;
     const revision = ++this.saveRevision;
     this.set({ saving: 'writing' });
-    const finished = cart.lines.length ? this.shelf.save(orderFor(ticket, cart)) : this.shelf.remove(ticket.id);
+    const finished = cart.lines.length
+      ? this.shelf.save({ ...orderFor(ticket, cart), reviewRequired: this.state.record?.reviewRequired })
+      : this.shelf.remove(ticket.id);
     this.lastSave = finished
       .then((saved) => {
         if (this.saveRevision === revision)
@@ -196,12 +217,114 @@ export class Desk {
     });
     await this.tickets();
   }
+  foreground(active: boolean) {
+    this.foregrounded = active && !this.disposed;
+    return this.queue?.foreground(this.foregrounded && !this.reads.disconnected);
+  }
+  syncQueue() {
+    if (!this.disposed && this.foregrounded) return this.queue?.sync();
+  }
+  async manageJob(job: Job, mode: 'check' | 'retry' | 'cancel' | 'review') {
+    if (!this.queue || this.blocked || this.state.page !== 'tickets' || !this.foregrounded) return;
+    this.set({ busy: true });
+    await this.queue.sync({ job, mode });
+    this.set({ busy: false });
+    if (this.disposed) return;
+    if (mode === 'review' && !this.state.outbox?.jobs.some((row) => row.id === job.id)) {
+      await this.detail(job.id);
+      if (this.state.record?.reviewRequired && !this.reads.disconnected) await this.review();
+    } else if (mode === 'cancel' || mode === 'retry' || mode === 'check')
+      await this.tickets(this.state.query);
+  }
+  get canQueue() {
+    const { ticket, cart, needsReview, record, cachedAt, checkDraft, simulated, problem, saving } =
+      this.state;
+    if (
+      !this.shelf ||
+      !this.queue ||
+      !ticket ||
+      !editable(ticket) ||
+      ticket.mergedInto ||
+      !cart.lines.length ||
+      needsReview ||
+      record?.reviewRequired ||
+      saving === 'failed'
+    )
+      return false;
+    if (cachedAt && (Date.now() < cachedAt || Date.now() - cachedAt >= maxAge)) return false;
+    return !!(cachedAt || simulated || problem === 'offline' || (!this.shelf.demo && !checkDraft));
+  }
+  previewQueue() {
+    const { ticket, cart, page } = this.state;
+    if (this.blocked || !this.canQueue || !ticket || !['cart', 'menu'].includes(page)) return;
+    try {
+      const body = makeBody(cart, ticket.version, true);
+      this.visit('queueReview', { confirm: { kind: 'send', ticket: ticket.id, body } });
+    } catch (e) {
+      this.error(e);
+    }
+  }
+  async enqueue() {
+    const { ticket, cart, confirm, page, cachedAt } = this.state;
+    if (
+      this.blocked ||
+      page !== 'queueReview' ||
+      !ticket ||
+      !this.shelf ||
+      !this.queue ||
+      confirm?.kind !== 'send' ||
+      !confirm.body.queued ||
+      confirm.ticket !== ticket.id ||
+      this.state.record?.reviewRequired ||
+      !this.foregrounded
+    )
+      return;
+    this.set({ busy: true });
+    await this.lastSave;
+    if (this.disposed) return;
+    const at = Date.now();
+    if (
+      !this.foregrounded ||
+      this.state.saving === 'failed' ||
+      (cachedAt && (at < cachedAt || at - cachedAt >= maxAge))
+    ) {
+      this.set({ busy: false });
+      this.visit('cart');
+      this.expirePages(at);
+      return;
+    }
+    try {
+      const command = { key: this.uuid(), body: confirm.body };
+      await this.shelf.save({ ...orderFor(ticket, cart, command), dispatch: { at, attempts: 0, next: at } });
+    } catch {
+      this.visit('cart', { busy: false, saving: 'failed', problem: 'storage' });
+      return;
+    }
+    if (this.disposed) return;
+    this.saveRevision++;
+    this.visit('tickets', {
+      ticket: undefined,
+      record: undefined,
+      menu: undefined,
+      cart: empty(),
+      filter: {},
+      busy: false,
+      checkDraft: false,
+      saving: undefined,
+      needsReview: false,
+      success: undefined,
+    });
+    await this.queue.sync();
+    if (!this.disposed && this.state.page === 'tickets') await this.tickets();
+  }
   expirePages(now: number) {
     const { cachedAt, cart, record, ticket, savedAt } = this.state;
     if (this.blocked || !cachedAt || (now >= cachedAt && now - cachedAt < maxAge)) return;
     // Expiration must never silently erase an unsent basket, including one still being saved.
     if (cart.lines.length) {
-      const draft = ticket ? { ...orderFor(ticket, cart), saved: savedAt ?? now } : record;
+      const draft = ticket
+        ? { ...orderFor(ticket, cart), reviewRequired: record?.reviewRequired, saved: savedAt ?? now }
+        : record;
       this.visit('cart', {
         list: undefined,
         ticket: undefined,
@@ -227,7 +350,7 @@ export class Desk {
     if (page === 'menu' && ticket) return this.detail(ticket.id, true);
     if (ticket) return this.detail(ticket.id);
   }
-  toggleConnection() {
+  async toggleConnection() {
     if (!this.shelf?.demo || this.blocked || !['menu', 'detail', 'cart', 'tickets'].includes(this.state.page))
       return;
     this.reads.disconnected = !this.reads.disconnected;
@@ -237,6 +360,8 @@ export class Desk {
       problem: undefined,
       checkDraft: this.state.checkDraft || !!cart.lines.length,
     });
+    await this.foreground(this.foregrounded);
+    if (this.disposed) return;
     if (page === 'tickets') return this.tickets(query);
     if (page === 'detail' && ticket) return this.detail(ticket.id);
     if (page === 'menu' && !this.reads.disconnected && !cart.lines.length && ticket)
@@ -270,10 +395,13 @@ export class Desk {
     const previous = this.state.list;
     if (more && !previous?.nextCursor) return;
     await this.read(async () => {
-      const drafts = await this.shelf?.list().catch(() => {
-        this.set({ cacheFailed: true });
-        return [];
-      });
+      const drafts = await this.shelf
+        ?.list()
+        .then((rows) => rows.filter((row) => !queued(row)))
+        .catch(() => {
+          this.set({ cacheFailed: true });
+          return [];
+        });
       if (this.disposed) return;
       const request = { ...query, after: more ? (previous?.nextCursor ?? undefined) : undefined };
       let result: PageResult<Tickets>;
@@ -324,6 +452,11 @@ export class Desk {
         throw new ClientError('storage');
       });
       if (this.disposed) return;
+      if (record && queued(record)) {
+        this.visit('tickets', { ticket: undefined, menu: undefined });
+        await this.syncQueue();
+        return;
+      }
       if (record?.command) return this.restore(record);
       let result: PageResult<Detail>;
       try {
@@ -421,6 +554,7 @@ export class Desk {
       const next = reprice(cart, page);
       this.visit('cart', {
         ticket: current,
+        record: undefined,
         menu: undefined,
         filter: {},
         cart: next,
@@ -490,6 +624,8 @@ export class Desk {
       case 'new':
       case 'detail':
         return void this.tickets();
+      case 'queueReview':
+        return this.visit('cart');
       case 'confirm':
         if (confirm?.kind === 'merge') return this.visit('merge');
         if (confirm?.kind === 'send') return this.visit('cart');
@@ -599,7 +735,10 @@ export class Desk {
         },
       });
     } else if (action === 'void' && unit?.status === 'PENDING') {
-      const row = voidInput.safeParse({ units: [{ id: unit.unitId, expectedVersion: unit.version }], reason });
+      const row = voidInput.safeParse({
+        units: [{ id: unit.unitId, expectedVersion: unit.version }],
+        reason,
+      });
       if (!row.success) return this.bad();
       this.visit('confirm', { confirm: { kind: action, item: unit.itemId, body: row.data } });
     }
