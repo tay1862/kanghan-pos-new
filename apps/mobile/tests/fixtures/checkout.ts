@@ -1,6 +1,6 @@
 import type { BillSummary, PaymentInput, RefundInput, SplitInput } from '@kanghan/contracts';
 import { billBalance, quoteTender, settlementTotals, previewPortionSplit } from '@kanghan/domain';
-import { type Detail, OrderIssue } from '../orders/gateway';
+import { type Detail, OrderIssue } from '../../src/orders/gateway';
 import {
   type Account,
   type CheckoutApi,
@@ -11,7 +11,7 @@ import {
   pendingCount,
   PendingWork,
   validateAccount,
-} from './gateway';
+} from '../../src/checkout/gateway';
 
 type Partition = { billId: string; unitIds: string[] };
 type Sale = {
@@ -125,7 +125,7 @@ export class SampleCheckout {
       const version = ticket.version + 1;
       const entryId = this.uuid(),
         ticketId = ticket.id;
-      const base = { version, entryId, createdAt: new Date().toISOString(), actorId: 'owner.demo' };
+      const base = { version, entryId, createdAt: new Date().toISOString(), actorId: 'owner.test' };
       if (change.kind === 'payments') {
         const result = quote(change.body);
         const reference = ref(change.body);

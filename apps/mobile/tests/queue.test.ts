@@ -3,11 +3,12 @@ import { submitOrderInput } from '@kanghan/contracts';
 import { ClientError } from '../src/api';
 import { archive, lockOf, orderFor, queued, type Job } from '../src/offline/archive';
 import { OrderQueue, type QueueView } from '../src/offline/queue';
-import { maxAge, memoryStorage } from '../src/offline/storage';
+import { memoryStorage } from './fixtures/storage';
+import { maxAge } from '../src/offline/storage';
 import { add, edit, empty, makeBody } from '../src/orders/basket';
 import { Desk } from '../src/orders/desk';
 import { endpoint, OrderIssue, type Submission, type Receipt } from '../src/orders/gateway';
-import { SampleRestaurant, sampleId } from '../src/orders/sample';
+import { SampleRestaurant, sampleId } from './fixtures/orders';
 
 async function fixture() {
   let now = Date.now();

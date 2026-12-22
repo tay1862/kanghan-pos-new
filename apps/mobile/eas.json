@@ -1,0 +1,13 @@
+{
+  "build": {
+    "pilot": {
+      "distribution": "internal",
+      "environment": "preview",
+      "android": {
+        "buildType": "apk"
+      },
+      "bun": "1.4.5",
+      "node": "24.22.3"
+    }
+  }
+}

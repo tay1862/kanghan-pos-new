@@ -1,6 +1,6 @@
 # Kanghan POS
 
-A mobile-first restaurant POS under development. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering with local drafts and a foreground order queue, kitchen/bar work, a foreground inbox and Owner checkout, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. It does not yet accept real restaurant orders or payments.
+A mobile-first restaurant POS with a configured pilot build. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering with local drafts and a foreground order queue, kitchen/bar work, a foreground inbox and Owner checkout, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. Use the pilot deployment and device verification guide to connect a dedicated shop trial. [Lao pilot guide](docs/pos-pilot.md)
 
 ## Scope of this recovery branch
 
@@ -31,6 +31,16 @@ bun run --cwd apps/mobile export:smoke
 
 Worker bundle checks use `--dry-run`. The environment check migrates two separate local D1 databases and verifies their isolation. CI checks mobile dependencies against the compatibility catalog shipped with the locked Expo SDK. Run `bun run --cwd apps/mobile check:deps` with network access when reviewing new Expo patch recommendations. Mobile export produces iOS and Android JavaScript bundles. Local proofs for D1 and reconnect live in [spikes/t01](spikes/t01/README.md). See [task status](TASKS.md) for verified scope and dependencies.
 
+### Pilot UI verification
+
+Use a dedicated local Worker/D1 and temporary test accounts. After `check:local-api`, run the browser checks with Python Playwright and Chromium installed. The tool writes PNGs to your selected directory.
+
+```sh
+node spikes/t01/worker/probes/pilot-ui.mjs /tmp/kanghan-pilot-screens
+```
+
+For a populated T24 migration check, build the local fixture Worker in a separate checkout at `2146780` and supply its absolute path to `node spikes/t01/worker/probes/pilot.mjs`. The probe checks compatibility before and after migration 0018. The [pilot guide](docs/pos-pilot.md) covers a dedicated hosted database, first Owner account, HTTPS Worker and signed internal builds.
+
 ## Worker environments
 
 | Profile | D1 and configuration |
@@ -48,7 +58,7 @@ bunx --no-install wrangler dev --env development --env-file .dev.vars.developmen
 
 For a local staging run, supply its own `.dev.vars.staging` with `--env-file .dev.vars.staging`. The checked-in Worker config uses reserved D1 IDs and disables public preview URLs. When staging is approved, set its own hosted D1 ID, HTTPS auth origin and Cloudflare `BETTER_AUTH_SECRET` binding. Keep local variable files and signing credentials outside Git.
 
-GitHub Actions runs validation jobs with read-only access. A production release requires Owner approval of the commit and target at G5, with backup and rollback verified. Configure deployment through manual dispatch and a protected `production` environment with a required reviewer before adding production credentials.
+GitHub Actions runs validation jobs with read-only access. For internal distribution, build with the `pilot` profile against a dedicated HTTPS Worker. Production rollout follows the project’s G5 approval, backup and rollback checks. Configure deployment through manual dispatch and a protected `production` environment with a required reviewer before adding production credentials.
 
 ## Local restaurant workflow
 
@@ -56,11 +66,11 @@ The integration probe bundles the actual API plus a separate loopback-only fixtu
 
 The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Item subtotals exclude tax and discounts. Owners can record synthetic payments and refunds. Live payment integration, printed receipts and daily close remain pending. Local tests exercise per-account inboxes, WSS refresh, HTTP replay and simulated push delivery.
 
-Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Do not deploy or use for shop orders until the remaining release gates are met.
+Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Use a dedicated D1 for the pilot. Physical device acceptance, settlement policy and printing remain release gates.
 
 ## Ticket and order API
 
-Generate the 37 OpenAPI 3.1 operations with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts), [production](packages/contracts/src/production.ts), [notification](packages/contracts/src/notifications.ts), [billing](packages/contracts/src/billing.ts) and [payment](packages/contracts/src/payments.ts) schemas.
+Generate the OpenAPI 3.1 specification with `bun run --cwd apps/api openapi:tickets > tickets.openapi.json`. The [generator](apps/api/scripts/openapi-tickets.ts) uses shared [ticket](packages/contracts/src/tickets.ts), [order](packages/contracts/src/orders.ts), [production](packages/contracts/src/production.ts), [notification](packages/contracts/src/notifications.ts), [billing](packages/contracts/src/billing.ts) and [payment](packages/contracts/src/payments.ts) schemas.
 
 After the Owner opens a business day, load `GET /api/v1/tickets`. Save the open day ID with a new ticket draft and send it as `businessDayId`. Use a stable `clientTicketId` UUID. A duplicate position returns the first matching ticket ID and number. Open that ticket or confirm a separate group with `confirmDuplicate` and a new command key.
 
@@ -173,9 +183,7 @@ A single root on an open day may split from OPEN, BILL_REQUESTED or CHECKOUT. Re
 
 The [calculator](packages/domain/src/split-snapshot.ts) groups stored portion amounts. Existing order data supplies the original base price, including zero. Current item subtotals exclude tax and discounts. Equal monetary shares, partial portions and nested splits are outside this workflow.
 
-### Reproduce the demo and checks
-
-Run `bun spikes/t15/build.ts /tmp/kanghan-t15.html` to build a standalone Lao, Thai and English sample. It uses the same calculator on four synthetic portions, supports two to four bills and keeps state in memory. It sends no orders or payments. With Python Playwright and Chromium available, run `python3 spikes/t15/check_demo.py /tmp/kanghan-t15.html /tmp/kanghan-t15-screens` to exercise the HTML in memory at seven widths.
+### Reproduce the local checks
 
 `check:local-api` runs the [billing probe](spikes/t01/worker/probes/billing.mjs). To verify migration from a populated T14 database, build the local fixture Worker with that command in a separate checkout of `5227123` and on this branch. Run `node spikes/t01/worker/probes/billing-upgrade.mjs /absolute/path/to/t14/apps/api/dist/local/local-test-worker.js` here.
 
@@ -201,7 +209,7 @@ Start with the existing checkout or split command. Read the current bill and ver
   "expectedVersion": 3,
   "billId": "56000000-0000-4000-8000-000000000001",
   "tenders": [
-    { "method": "TRANSFER", "verifiedByOwner": true, "reference": "DEMO-001", "amountLak": 35000 },
+    { "method": "TRANSFER", "verifiedByOwner": true, "reference": "TX-2026-001", "amountLak": 35000 },
     { "method": "CASH", "tenderedLak": 20000 }
   ]
 }
@@ -219,11 +227,9 @@ Start with the existing checkout or split command. Read the current bill and ver
 
 The [payment probe](spikes/t01/worker/probes/payments.mjs) runs in `check:local-api`. For the populated upgrade, build that fixture Worker here and in a separate checkout of T15 `faaa2be`. Run `node spikes/t01/worker/probes/payments-upgrade.mjs /absolute/path/to/t15/apps/api/dist/local/local-test-worker.js` here.
 
-Build the [standalone demo](spikes/t16/) with `bun spikes/t16/build.ts /tmp/kanghan-t16.html`. It exercises the same arithmetic on three sample tickets in memory. It has no bank or server connection. With Python Playwright and Chromium installed, run `python3 spikes/t16/check_demo.py /tmp/kanghan-t16.html /tmp/kanghan-t16-screens` to verify three languages across seven screen widths.
-
 ## T17 · Mobile session and role home
 
-The [Expo entry point](apps/mobile/index.tsx) defaults to a labeled, in-memory demo when `EXPO_PUBLIC_KANGHAN_API_ORIGIN` is absent or empty. The demo has three synthetic account selectors and no editable credentials. A nonempty invalid value blocks sign-in. For the [API client](apps/mobile/src/api.ts), supply one bare HTTPS origin at bundle time matching the Worker's `BETTER_AUTH_URL`. Use a trusted certificate, no path (including `/api/v1`), query, fragment or embedded credentials. Rebuild after switching origins. Public Expo variables are visible to anyone with the bundle. Keep secrets on the Worker.
+Set `EXPO_PUBLIC_KANGHAN_API_ORIGIN` to the HTTPS origin matching the Worker’s `BETTER_AUTH_URL` before bundling. The [Expo entry point](apps/mobile/index.tsx) shows a configuration message if the origin is missing or invalid. Use a trusted certificate and an origin ending at the hostname or port. Rebuild after switching origins. Keep secrets on the Worker.
 
 The native flow takes a username and password. It needs an existing active account with at least one location role. It offers no signup. [Auth handlers](apps/api/src/auth/routes.ts) keep cookies and bearer sessions separate. See the generated OpenAPI document for the native variant.
 
@@ -234,15 +240,13 @@ The native flow takes a username and password. It needs an existing active accou
 
 ### Local verification
 
-The [loopback probe](spikes/t01/worker/probes/mobile.mjs) runs in `check:local-api` with a disposable certificate, temporary accounts and a local Worker/D1. Pass the path to a T16 fixture Worker built at `366b53d` to check an upgrade on existing split bills and partial settlement. The desktop preview renders the same [views](apps/mobile/src/app.tsx) with React Native Web, SVG elements, embedded Noto fonts and a network-blocking content policy.
+The [loopback probe](spikes/t01/worker/probes/mobile.mjs) runs in `check:local-api` with a disposable certificate, temporary accounts and a local Worker/D1. Pass the path to a T16 fixture Worker built at `366b53d` to check an upgrade on existing split bills and partial settlement.
 
 ```sh
 node spikes/t01/worker/probes/mobile.mjs /absolute/path/to/t16/apps/api/dist/local/local-test-worker.js
-bun run --cwd apps/mobile demo /tmp/kanghan-t17.html
-python3 spikes/t17/check_demo.py /tmp/kanghan-t17.html /tmp/kanghan-t17-screens
 ```
 
-The final command needs Python Playwright and Chromium. Expo exports check the four font assets by digest on both platforms. Native installation, keyboard and lifecycle behavior, protected storage, TLS on a handset and physical UAT still require Android and iOS devices.
+Expo exports check the four font assets by digest on both platforms. Native installation, keyboard and lifecycle behavior, protected storage, TLS on a handset and physical UAT still require Android and iOS devices.
 
 ## T18 · Mobile tickets and orders
 
@@ -250,23 +254,21 @@ Sign in as Staff or Owner. A location needs an open business day before staff ca
 
 The [order workspace](apps/mobile/src/orders/) keeps one basket per active ticket. Search and page through the menu, adjust quantities, or separate a dish to give it another note. Review up to 12 lines and 30 portions before sending. The server prices the order in whole LAK and assigns production stations. If the catalog changes, refresh the cart, check previous and current prices and remove unavailable products before confirming again. Earlier orders retain their recorded prices.
 
-All location-scoped calls honor an optional `X-Kanghan-Role` header. Mobile always supplies the selected role. The Worker checks current grants before narrowing permissions. `GET /api/v1/products` supports `search`, `category`, `after` and `limit`. Cart review sends `ids` as a URL-encoded JSON array of up to 12 product IDs. The client combines pages only when their catalog versions match. The T17 schema needs no new migration.
+All location-scoped calls honor an optional `X-Kanghan-Role` header. Mobile always supplies the selected role. The Worker checks current grants before narrowing permissions. `GET /api/v1/products` supports `search`, `category`, `after` and `limit`. Cart review sends `ids` as a URL-encoded JSON array of up to 12 product IDs. The client combines pages only when their catalog versions match. The pilot client requests `images=1` for menu pages and `ordinals=1` for ticket detail and station work. Apply migration 0018 before deploying the pilot Worker.
 
 If a response is lost, the app freezes that command and retries with the same UUID and body. T22 preserves unsent order drafts and the exact request for an uncertain order on configured devices. Other commands remain in memory. Check ticket and production work before re-entering any order whose receipt is unknown. T23 dispatches orders that were separately reviewed and confirmed for the queue.
 
 ### Local verification
 
-The [orders probe](spikes/t01/worker/probes/mobile-orders.mjs) runs with disposable accounts as part of `check:local-api`. For the populated upgrade, build a separate T17 fixture Worker from `693e487`. The standalone browser demo uses fictional dishes, prices, illustrations and accounts. Opening the file needs no server. Reloading resets demo data.
+The [orders probe](spikes/t01/worker/probes/mobile-orders.mjs) runs with disposable accounts as part of `check:local-api`. For the populated upgrade, build a separate T17 fixture Worker from `693e487`.
 
 ```sh
 node spikes/t01/worker/probes/mobile.mjs --orders /absolute/path/to/t17/apps/api/dist/local/local-test-worker.js
-bun run --cwd apps/mobile demo /tmp/kanghan-t18.html
-python3 spikes/t18/check_demo.py /tmp/kanghan-t18.html /tmp/kanghan-t18-screens
 ```
 
 ## T19 · Mobile kitchen and bar queues
 
-Sign in as Production or Owner, then open the kitchen and bar queue. Owners can switch between active stations. Production accounts can access only active assignments. A narrow screen stacks the two work states. Wider screens show waiting and preparing columns. Cards group portions by ticket, submission batch and state. The number next to each dish identifies its portion within that line. Timers use the server time and either submission or preparation start. Update and history clocks display Vientiane time (UTC+7).
+Sign in as Production or Owner, then open the kitchen and bar queue. Owners can switch between active stations. Production accounts can access only active assignments. Each visible ticket and submission round has one header, with compact portion rows below it. Filter waiting and preparing work by status. The number next to a dish identifies its original position within the round and stays visible after a status change. Timers use the server time and either submission or preparation start. Update and history clocks display Vientiane time (UTC+7).
 
 - Find a position or ticket number such as `#0046`. Station counts include work outside the search results. Refresh returns to the first page. The first queue page polls every 15 seconds while visible. Paging, a pending write, selection, an error, a history view or a menu edit pauses polling.
 - Tap Start on a waiting portion, then Ready when finished. For a group, use the selection icon and check the portions before confirming. Up to 25 units can share the action when they belong to the same ticket, station and current state. History shows completed or cancelled portions over 24 hours, seven days or all time.
@@ -278,12 +280,10 @@ If confirmation is lost, retry with the frozen request and key while the app sta
 
 ### Local verification
 
-The [HTTPS probe](spikes/t01/worker/probes/mobile-kitchen.mjs) runs in `check:local-api`. The populated upgrade takes a T18 fixture Worker built in a separate checkout of `7035adc`. The [browser test](spikes/t19/check_demo.py) needs Python Playwright and Chromium and runs on embedded demo data.
+The [HTTPS probe](spikes/t01/worker/probes/mobile-kitchen.mjs) runs in `check:local-api`. The populated upgrade takes a T18 fixture Worker built in a separate checkout of `7035adc`.
 
 ```sh
 node spikes/t01/worker/probes/mobile.mjs --kitchen /absolute/path/to/t18/apps/api/dist/local/local-test-worker.js
-bun run --cwd apps/mobile demo /tmp/kanghan-t19.html
-python3 spikes/t19/check_demo.py /tmp/kanghan-t19.html /tmp/kanghan-t19-screens
 ```
 
 ## T20 · Mobile notifications
@@ -294,16 +294,14 @@ An account can have several roles. Mobile sends `X-Kanghan-Role` on scoped calls
 
 The [inbox](apps/mobile/src/inbox/) uses foreground WebSocket hints and a 15-second HTTP poll. On resumption the app verifies the session and reads a snapshot before showing business data. The native SQLite table stores only origin, account, location, role and sequence. A stale sequence falls back to a full snapshot. A storage error leaves in-memory recovery available. Changing roles, changing branches, signing out or suspending the app disposes the current feed. A bulk Ready creates one notice per eligible account. Separate commands remain distinct.
 
-The standalone demo uses only in-memory fixtures. It does not call a provider. Device push, system notification links, real device checks and production rollout remain pending.
+Device push, system notification links, real device checks and production rollout remain pending.
 
 ### Local verification
 
-Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [signed inbox probe](spikes/t01/worker/probes/mobile-inbox.mjs) runs against a disposable local Worker and D1 with TLS and a Durable Object. The optional upgrade command below needs the previous local test Worker from a separate checkout of `4e7b241`. The [offline browser test](spikes/t20/check_demo.py) uses Python Playwright and Chromium.
+Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [signed inbox probe](spikes/t01/worker/probes/mobile-inbox.mjs) runs against a disposable local Worker and D1 with TLS and a Durable Object. The optional upgrade command below needs the previous local test Worker from a separate checkout of `4e7b241`.
 
 ```sh
 node spikes/t01/worker/probes/mobile.mjs --inbox /absolute/path/to/t19/apps/api/dist/local/local-test-worker.js
-bun run --cwd apps/mobile demo /tmp/kanghan-t20.html
-python3 spikes/t20/check_demo.py /tmp/kanghan-t20.html /tmp/kanghan-t20-screens
 ```
 
 ## T21 · Owner checkout
@@ -320,19 +318,15 @@ The [mobile checkout](apps/mobile/src/checkout/) uses the existing billing and p
 
 ### Local verification
 
-Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [signed checkout probe](spikes/t01/worker/probes/mobile-checkout.mjs) uses a local TLS Worker and synthetic D1 data. The optional upgrade command below reads a separate T20 test Worker built at `f3d119d`. The [browser test](spikes/t21/check_demo.py) needs Python Playwright and Chromium. The standalone HTML runs entirely in memory.
+Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [signed checkout probe](spikes/t01/worker/probes/mobile-checkout.mjs) uses a local TLS Worker and synthetic D1 data. The optional upgrade command below reads a separate T20 test Worker built at `f3d119d`.
 
 ```sh
 node spikes/t01/worker/probes/mobile.mjs --checkout /absolute/path/to/t20/apps/api/dist/local/local-test-worker.js
-bun run --cwd apps/mobile demo /tmp/kanghan-t21.html
-python3 spikes/t21/check_demo.py /tmp/kanghan-t21.html /tmp/kanghan-t21-screens
 ```
 
 ## T22 · Local order drafts
 
 In the ticket list open an existing ticket and add food. The app saves each change to the basket, including quantities and separate notes for the same dish. Select Save for later to return to the ticket list. Resume from the draft card or by opening the same ticket. A saved draft has no production effect. Review the current prices and confirm before sending.
-
-In the standalone demo, sign in as Staff and open ticket #0043 and its menu. Choose Try offline, add dishes, save the draft and open it again. Choose Reconnect to check the current ticket and prices. The demo uses isolated in-memory storage in one tab. Refreshing the browser resets the example.
 
 ### Storage and recovery
 
@@ -344,17 +338,15 @@ In the standalone demo, sign in as Staff and open ticket #0043 and its menu. Cho
 
 ### Verification
 
-Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [local client tests](apps/mobile/tests/offline.test.ts) exercise SQLite, isolation, expiry, failed storage and command recovery. The [signed probe](spikes/t01/worker/probes/mobile-drafts.mjs) uses Node 24 SQLite, a local TLS Worker and a synthetic D1 database. The optional upgrade command requires a T21 test Worker built at `1d58823`. Run the [offline demo check](spikes/t22/check_demo.py) with Python Playwright and Chromium.
+Run `bun run check` and `bun run --cwd apps/api check:local-api`. The [local client tests](apps/mobile/tests/offline.test.ts) exercise SQLite, isolation, expiry, failed storage and command recovery. The [signed probe](spikes/t01/worker/probes/mobile-drafts.mjs) uses Node 24 SQLite, a local TLS Worker and a synthetic D1 database. The optional upgrade command requires a T21 test Worker built at `1d58823`.
 
 ```sh
 node spikes/t01/worker/probes/mobile.mjs --drafts /absolute/path/to/t21/apps/api/dist/local/local-test-worker.js
-bun run --cwd apps/mobile demo /tmp/kanghan-t22.html
-python3 spikes/t22/check_demo.py /tmp/kanghan-t22.html /tmp/kanghan-t22-screens
 ```
 
 ## T23 · Foreground order queue
 
-Sign in as Staff or Owner and open an existing active ticket. In the [demo](spikes/t23/check_demo.py), use Staff, #0043, Add food and Try offline. Select dishes, open the cart, choose **Review for queue**, check the position, amounts and notes, then choose **Confirm and queue**. The ticket still shows its previous total. Choose **Reconnect** and wait for the green **Sent from queue** receipt before assuming that production has the order. Open the receipt to check the ticket. Saving an ordinary draft keeps it outside the queue.
+Sign in as Staff or Owner and open an existing active ticket. Select dishes, open the cart, choose **Review for queue**, check the position, amounts and notes, then choose **Confirm and queue**. The ticket still shows its previous total. Restore the connection with the app in the foreground and wait for the **Sent from queue** receipt before assuming that production has the order. Open the receipt to check the ticket. Saving an ordinary draft keeps it outside the queue.
 
 ### Delivery and recovery
 
@@ -363,7 +355,7 @@ Sign in as Staff or Owner and open an existing active ticket. In the [demo](spik
 - Eligible jobs are considered oldest first. A business conflict on one ticket leaves other tickets eligible. Before the first attempt the worker reads the live ticket and products, checks the business day, position, availability, destination and prices, and persists the attempt. A saved order remains removable to a draft until the first attempt. A changed ticket or catalog requires fresh review. Original notes and quantities remain available.
 - A newly reviewed queue entry expires after 24 hours. If the clock moves behind its creation time it is also held. An untouched entry can return to a draft. A potentially submitted entry needs a receipt. Do not enter a second order when the result is unknown.
 - The client schedules receipt checks after 5, 15 and 30 seconds with up to three automatic POST attempts including the first. Connection and rate-limit failures back off to at most 60 seconds. The server must confirm a matching order before the queue entry clears. A missing receipt alone cannot authorize removing a potentially submitted item. After the automatic limit, **Check receipt** only reads. **Retry original request** first looks for the receipt and can replay the identical command while it is still valid. Inconsistent keys or totals remain locked for reconciliation.
-- The last five confirmations are temporary notices for the current desk. The committed ticket on the server remains the record. The standalone HTML uses memory and resets on reload.
+- The last five confirmations are temporary notices for the current desk. The committed ticket on the server remains the record.
 
 ### API compatibility
 
@@ -376,8 +368,6 @@ OpenAPI 1.10.0 covers the existing `GET /api/v1/commands/{key}` and the optional
 ```sh
 bun run check
 bun run --cwd apps/api check:local-api
-bun run --cwd apps/mobile demo /tmp/kanghan-t23.html
-python3 spikes/t23/check_demo.py /tmp/kanghan-t23.html /tmp/kanghan-t23-screens
 ```
 
 For the populated upgrade, run `check:local-api` in a separate T22 checkout at `3c55195`. Keep its `local-client.mjs` beside the previous Worker. From the T23 checkout run the command below with the absolute Worker path.
@@ -388,7 +378,7 @@ node spikes/t01/worker/probes/mobile.mjs --queue /absolute/path/to/t22/apps/api/
 
 ## T24 · Owner administration
 
-Sign in as Owner, select the branch and open **Manage restaurant**. The same screen has Products, Categories, Stations and Staff. Search the current list or open a record to edit it. Review the change before saving. The standalone demo uses the same screen against sample data, including the effects of prices and routes on the sample Staff menu.
+Sign in as Owner, select the branch and open **Manage restaurant**. The same screen has Products, Categories, Stations and Staff. Search the current list or open a record to edit it. Review the change before saving.
 
 - Products have whole-kip prices, a main label with optional Thai and English labels, a category, an effective primary station and ordered fallback stations. Archive a product to remove it from the order menu. Open its archived record to restore it with reviewed settings. Order items already on bills retain their original names, prices and destinations.
 - Categories can set a default station and display order. Move or archive their live products before archiving the category. Each station has a code, label and active state. Resolve pending or preparing portions before pausing a station. New orders use the first available configured route. A sold-out product stays unavailable even if it has a fallback.
@@ -400,8 +390,6 @@ OpenAPI 1.11.0 documents `GET /admin/entries`, `POST /admin/changes` and `GET /a
 ```sh
 bun run check
 bun run --cwd apps/api check:local-api
-bun run --cwd apps/mobile demo /tmp/kanghan-t24.html
-python3 spikes/t24/check_demo.py /tmp/kanghan-t24.html /tmp/kanghan-t24-screens
 ```
 
-To run the [populated upgrade probe](spikes/t01/worker/probes/admin.mjs), first generate the local Worker in a separate T23 checkout at `a3bddcf` with `bun run --cwd apps/api check:local-api`. Then run `node spikes/t01/worker/probes/admin.mjs /absolute/path/to/t23/apps/api/dist/local/local-test-worker.js` from T24 after generating the current test Worker. The probe uses a temporary D1 database and synthetic accounts. The browser review and export checks run locally. Device acceptance and Owner sign-off remain pending.
+To run the [populated upgrade probe](spikes/t01/worker/probes/admin.mjs), first generate the local Worker in a separate T23 checkout at `a3bddcf` with `bun run --cwd apps/api check:local-api`. Then run `node spikes/t01/worker/probes/admin.mjs /absolute/path/to/t23/apps/api/dist/local/local-test-worker.js` from T24 after generating the current test Worker. The probe uses a temporary D1 database and synthetic accounts. Device acceptance and Owner sign-off remain pending.

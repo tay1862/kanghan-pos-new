@@ -11,7 +11,7 @@ export function Label({ children, tone = 'ink' }: { children: ReactNode; tone?: 
   return <Text style={{ color: p[tone], fontSize: 14, lineHeight: 23, flexShrink: 1 }}>{children}</Text>;
 }
 
-export function Title({ children, size = 20 }: { children: ReactNode; size?: number }) {
+export function Title({ children, size = 18 }: { children: ReactNode; size?: number }) {
   const p = useColors();
   return (
     <Text
@@ -56,15 +56,15 @@ export function Button({
       disabled={disabled || busy}
       onPress={press}
       style={({ pressed }) => ({
-        minHeight: 46,
+        minHeight: 48,
         maxWidth: '100%',
-        paddingHorizontal: small ? 10 : 14,
+        paddingHorizontal: small ? 7 : 9,
         paddingVertical: 9,
         flexDirection: 'row',
         gap: 8,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 12,
+        borderRadius: 9,
         backgroundColor: primary ? p.primary : selected ? p.tint : p.paper,
         borderWidth: 1,
         borderColor: primary ? p.primary : selected ? p.accent : p.line,
@@ -110,7 +110,7 @@ export function Field({
   value: string;
   change: (value: string) => void;
   max: number;
-  keyboard?: 'default' | 'number-pad';
+  keyboard?: 'default' | 'number-pad' | 'url';
   editable?: boolean;
   secure?: boolean;
   hint?: string;
@@ -142,7 +142,7 @@ export function Field({
           fontSize: 16,
           borderWidth: 1,
           borderColor: p.line,
-          borderRadius: 12,
+          borderRadius: 9,
           backgroundColor: p.canvas,
         }}
       />
@@ -165,7 +165,7 @@ export function Feedback({ children, tone }: { children: ReactNode; tone: 'warn'
     <View
       style={{
         padding: 12,
-        borderRadius: 12,
+        borderRadius: 9,
         gap: 8,
         flexDirection: 'row',
         alignItems: 'flex-start',

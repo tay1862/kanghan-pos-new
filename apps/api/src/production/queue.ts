@@ -1,6 +1,7 @@
 import { stationQuery } from '@kanghan/contracts';
 import { ApiError, statement } from '../commands';
 import { type C, json, requireRole } from '../http';
+import { batchOrdinal } from '../portion-labels';
 import { productionRoles } from './events';
 
 type Task = { id: string; sortAt: string };
@@ -13,7 +14,7 @@ export async function stationQueue(c: C) {
   if (!stationId || stationId.length > 80) throw new ApiError('NOT_FOUND', 404);
   const query = stationQuery.safeParse(c.req.query());
   if (!query.success) throw new ApiError('INVALID_INPUT', 400);
-  const { limit, status, after, search, window } = query.data;
+  const { limit, status, after, search, window, ordinals } = query.data;
   const history = status === 'READY' || status === 'CANCELLED';
   if (!history && window !== 'all') throw new ApiError('INVALID_INPUT', 400);
   // Accept the zero-padded numbers printed on the station cards, e.g. #0046.
@@ -27,6 +28,7 @@ export async function stationQueue(c: C) {
   const loc = c.get('location');
   const work = "day_status='OPEN' AND ticket_status NOT IN ('MERGED','CANCELLED')";
   const order = legacy ? 'id' : history ? 'sortAt DESC,id' : 'sortAt,id';
+  const label = ordinals ? `,${batchOrdinal('w.location_id', 'w.batch_id', 'w.item_id', 'w.ordinal')} AS batchOrdinal` : '';
   const [access, counts, page] = await db.batch([
     statement(db, `SELECT s.id,s.name,EXISTS(SELECT 1 FROM active_roles r JOIN session ss ON ss.user_id=r.user_id
       WHERE r.location_id=s.location_id AND r.user_id=? AND ss.id=? AND ss.expires_at>?
@@ -39,7 +41,7 @@ export async function stationQueue(c: C) {
       FROM production_work WHERE location_id=? AND station_id=? AND status IN ('PENDING','PREPARING') AND ${work}`,
       loc, stationId),
     statement(db, `WITH tasks AS (
-      SELECT w.id,w.ordinal,w.status,w.version,w.item_id AS itemId,w.batch_id AS batchId,w.name_snapshot AS name,w.note,
+      SELECT w.id,w.ordinal${label},w.status,w.version,w.item_id AS itemId,w.batch_id AS batchId,w.name_snapshot AS name,w.note,
         w.ticket_id AS ticketId,w.ticket_no AS ticketNo,w.position,w.submitted_at AS submittedAt,
         (SELECT e.created_at FROM production_events e WHERE e.location_id=w.location_id AND e.unit_id=w.id
           AND e.next_status='PREPARING' ORDER BY e.version LIMIT 1) AS startedAt,

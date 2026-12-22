@@ -6,7 +6,6 @@ import type { Shelf } from './archive';
 export type Page<T> = { value: T; cachedAt?: number; cacheFailed?: boolean };
 export class OrderReads {
   private generation = 0;
-  disconnected = false;
   constructor(
     private api: OrdersApi,
     private shelf?: Shelf,
@@ -14,10 +13,6 @@ export class OrderReads {
   invalidate() {
     this.generation++;
     return this.shelf?.clear();
-  }
-  live<T>(job: () => Promise<T>): Promise<T> {
-    if (this.disconnected) throw new ClientError('offline');
-    return job();
   }
   private async read<T>(
     key: string,
@@ -29,7 +24,7 @@ export class OrderReads {
     const generation = this.generation;
     let value: T;
     try {
-      value = await this.live(query);
+      value = await query();
     } catch (e) {
       // Authentication failures, stale writes and invalid responses must never fall back to local data.
       if (

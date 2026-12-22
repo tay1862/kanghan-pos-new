@@ -29,10 +29,10 @@ function Choice({
       onPress={onPress}
       style={({ pressed }) => ({
         flex: 1,
-        minHeight: 46,
+        minHeight: 48,
         paddingVertical: 7,
         paddingHorizontal: 4,
-        borderRadius: tab ? 0 : 13,
+        borderRadius: tab ? 0 : 8,
         borderBottomWidth: tab ? 3 : 0,
         borderBottomColor: chosen ? p.accent : 'transparent',
         backgroundColor: tab ? 'transparent' : chosen ? p.primary : p.paper,
@@ -44,7 +44,7 @@ function Choice({
       })}
     >
       {icon ? <Icon name={icon} color={tone} size={19} /> : null}
-      <Label bold tone={tone} size={tab ? 16 : 14}>
+      <Label bold tone={tone} size={13}>
         {text}
       </Label>
     </Pressable>
@@ -75,9 +75,11 @@ export function Filters() {
   const { filters: f, readAt } = s,
     history = f.view === 'history';
   const time = s.page?.asOf ?? readAt;
+  const pending = s.page?.counts.pending ?? 0;
+  const preparing = s.page?.counts.preparing ?? 0;
   return (
-    <View style={{ gap: 10 }}>
-      <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: 'stretch', gap: 12 }}>
+    <View style={{ gap: 5 }}>
+      <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: 'stretch', gap: 6 }}>
         <View style={{ flex: wide ? 1 : undefined }}>
           <Search
             key={f.view + String(s.active?.id) + f.search}
@@ -93,7 +95,7 @@ export function Filters() {
               flex: wide ? 1.2 : undefined,
               gap: 3,
               backgroundColor: p.paper,
-              borderRadius: 15,
+              borderRadius: 9,
               borderColor: p.line,
               borderWidth: 1,
               padding: 2,
@@ -114,7 +116,7 @@ export function Filters() {
                     key={status ?? 'all'}
                     id={`filter-${status ?? 'all'}`}
                     chosen={f.status === status}
-                    text={status ? c[status] : order('all')}
+                    text={`${status ? c[status] : order('all')} ${status === 'PENDING' ? pending : status === 'PREPARING' ? preparing : pending + preparing}`}
                     onPress={() => void board.filter({ status })}
                   />
                 ))}
@@ -139,7 +141,6 @@ export function Filters() {
           <Icon name="refresh" color={p.muted} size={14} />
           <Label size={13} tone={p.muted}>
             {t('updated')} {clock(time)}
-            {!s.paged && f.view === 'queue' && !s.selected.length ? ` · ${t('auto')}` : ''}
           </Label>
         </View>
       ) : null}

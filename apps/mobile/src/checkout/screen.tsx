@@ -3,7 +3,7 @@ import { ActivityIndicator, BackHandler, Platform, ScrollView, View, useWindowDi
 import { type Locale, copy } from '../copy';
 import { Label, Panel, Tap } from '../orders/components';
 import type { Home, Session } from '../session';
-import { Action, Badge, Language, Top, useColors } from '../ui';
+import { Action, Language, Top, useColors } from '../ui';
 import type { Cashier } from './cashier';
 import { Problem, TillContext, line, useTill } from './controls';
 import { Payment, Refund, Split } from './forms';
@@ -83,18 +83,17 @@ export function Checkout({ cashier, session, home, locale, select }: Props) {
             <Tap id="cash-back" icon="back" iconOnly label={c.back} press={() => cashier.back()} />
           ) : null}
           <View style={{ flex: 1 }}>
-            <Label size={20} bold testID="cash-title">
+            <Label size={18} bold testID="cash-title">
               {t('title')}
             </Label>
             <Label size={13} tone={p.muted}>
               {home.active.locationName} · {c.OWNER}
             </Label>
           </View>
-          {session.demo ? <Badge gold text={c.demo} /> : null}
           {s.busy ? (
             <ActivityIndicator color={p.accent} />
           ) : !s.pending ? (
-            <Tap id="cash-home" icon="home" iconOnly label={c.welcome} press={() => cashier.home()} />
+            <Tap id="cash-home" icon="home" iconOnly label={c.home} press={() => cashier.home()} />
           ) : null}
         </View>
         <ScrollView

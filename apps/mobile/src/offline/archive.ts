@@ -61,7 +61,6 @@ export type Shelf = {
   read<T>(key: string, decode: (input: unknown) => T): Promise<{ value: T; saved: number } | undefined>;
   cache(key: string, value: unknown): Promise<void>;
   clear(): Promise<void>;
-  readonly demo: boolean;
 };
 export function orderFor(ticket: Detail, cart: Basket, command?: SavedOrder['command']): SavedOrder {
   return {
@@ -104,7 +103,7 @@ function decodeDraft(row: Row): DraftRecord {
   return { ...order, saved: row.saved };
 }
 
-export function archive(storage: Storage, clock: () => number = Date.now, demo = false) {
+export function archive(storage: Storage, clock: () => number = Date.now) {
   // Serialize edits, removals, receipt locks and reads even across role changes or a quick sign-out/sign-in.
   let tail = Promise.resolve();
   const serial = <T>(job: () => Promise<T>) => {
@@ -122,7 +121,6 @@ export function archive(storage: Storage, clock: () => number = Date.now, demo =
         throw Error('Invalid order scope');
       const scope = JSON.stringify([origin, user, locationId, role]);
       return {
-        demo,
         list: () => serial(async () => (await storage.get(scope, 'draft')).map(decodeDraft)),
         draft: (id) =>
           serial(async () => {

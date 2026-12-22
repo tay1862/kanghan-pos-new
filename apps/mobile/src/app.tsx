@@ -11,13 +11,50 @@ import { Dashboard } from './home';
 import { Login } from './login';
 import { Text } from './native-typography';
 import type { Session } from './session';
-import { Action, Colors, Language, Top, dark, light } from './ui';
+import { Action, Colors, Icon, Language, Top, dark, light } from './ui';
 
 type AppProps = {
   session: Session;
   active?: boolean;
   onLocaleChange?: (language: Locale) => void;
 };
+export function Configuration() {
+  const [locale, select] = useState<Locale>('lo');
+  const p = useColorScheme() === 'dark' ? dark : light;
+  const t = copy[locale];
+  return (
+    <Colors.Provider value={p}>
+      <View style={{ flex: 1, backgroundColor: p.canvas }}>
+        <Top>
+          <Language locale={locale} select={select} openByDefault />
+        </Top>
+        <View
+          style={{
+            alignSelf: 'center',
+            margin: 14,
+            padding: 15,
+            width: '90%',
+            maxWidth: 440,
+            gap: 8,
+            backgroundColor: p.paper,
+            borderColor: p.line,
+            borderWidth: 1,
+            borderRadius: 11,
+          }}
+        >
+          <Icon name="offline" color={p.accent} />
+          <Text
+            testID="server-configuration"
+            accessibilityRole="alert"
+            style={{ color: p.ink, fontSize: 16, lineHeight: 25 }}
+          >
+            {t.config}
+          </Text>
+        </View>
+      </View>
+    </Colors.Provider>
+  );
+}
 export function App({ session, active = true, onLocaleChange }: AppProps) {
   const [locale, setLocale] = useState<Locale>('lo');
   const [notices, showNotices] = useState(false);
@@ -34,8 +71,13 @@ export function App({ session, active = true, onLocaleChange }: AppProps) {
   if (screen.page === 'home' && screen.administration)
     return (
       <Colors.Provider value={p}>
-        <Administration access={screen.administration} location={screen.active.locationName}
-          locale={locale} select={select} leave={session.closeAdmin} demo={session.demo} />
+        <Administration
+          access={screen.administration}
+          location={screen.active.locationName}
+          locale={locale}
+          select={select}
+          leave={session.closeAdmin}
+        />
       </Colors.Provider>
     );
   if (screen.page === 'home' && screen.cashier)

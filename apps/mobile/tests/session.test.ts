@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { Assignment, MobileIdentity } from '@kanghan/contracts';
 import { ClientError, type Overview, type SessionApi } from '../src/api';
-import { createDemo } from '../src/demo';
+import { testSession } from './fixtures/session';
 import { Session, type Vault } from '../src/session';
 
 const row: Assignment = { locationId: 'a', locationName: 'ສວນ', role: 'STAFF' };
@@ -171,21 +171,21 @@ test('malformed local entry is erased before any network call', async () => {
   expect(f.session.snapshot().page).toBe('login');
 });
 test('demo supports only its assigned branches and roles, no tickets or bar in kitchen mode', async () => {
-  const demo = createDemo();
-  await demo.start();
-  await demo.login('kitchen.demo', '');
-  const kitchen = demo.snapshot();
+  const session = testSession();
+  await session.start();
+  await session.login('kitchen.test', '');
+  const kitchen = session.snapshot();
   if (kitchen.page !== 'home') throw new Error('kitchen unavailable');
   expect(kitchen.overview.tickets).toHaveLength(0);
   expect(kitchen.overview.units.map((u) => u.stationId)).toEqual(['kitchen', 'kitchen']);
-  await demo.logout();
-  await demo.login('owner.demo', '');
-  const owner = demo.snapshot();
+  await session.logout();
+  await session.login('owner.test', '');
+  const owner = session.snapshot();
   if (owner.page !== 'home') throw new Error('owner unavailable');
-  await demo.refresh(owner.identity.roles[1]);
-  expect(demo.snapshot()).toMatchObject({ active: { role: 'STAFF' }, overview: { units: [] } });
-  await demo.refresh(owner.identity.roles[2]);
-  expect(demo.snapshot()).toMatchObject({
+  await session.refresh(owner.identity.roles[1]);
+  expect(session.snapshot()).toMatchObject({ active: { role: 'STAFF' }, overview: { units: [] } });
+  await session.refresh(owner.identity.roles[2]);
+  expect(session.snapshot()).toMatchObject({
     active: { locationId: 'river' },
     overview: { tickets: [], units: [] },
   });

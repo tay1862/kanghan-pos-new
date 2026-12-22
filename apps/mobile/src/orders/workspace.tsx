@@ -13,12 +13,12 @@ import {
 import type { Locale } from '../copy';
 import { Dashboard } from '../home';
 import type { Home, Session } from '../session';
-import { Action, Badge, Icon, Language, Top } from '../ui';
+import { Action, Icon, Language, Top } from '../ui';
 import { amount, count } from './basket';
 import { Context, Label, Panel, Tap, useDesk } from './components';
 import type { Desk } from './desk';
 import { money, number, problemText } from './labels';
-import { CartFooter, CartLines, Catalog } from './menu';
+import { CartFooter, CartLines, Catalog, OrderAlternatives } from './menu';
 import { Entry, Ticket, TicketList } from './tickets';
 
 function Confirm() {
@@ -26,6 +26,7 @@ function Confirm() {
   const change = s.confirm,
     ticket = s.ticket;
   if (!change || !ticket) return null;
+  if (change.kind === 'send') return <CartLines readonly />;
   return (
     <>
       <Panel>
@@ -57,22 +58,13 @@ function Confirm() {
             </Label>
             <Label>{t('notify')}</Label>
           </>
-        ) : (
-          <Label bold size={19} tone={p.accent}>
-            {t('total')} ({count(s.cart)}) · {money(amount(s.cart))}
-          </Label>
-        )}
+        ) : null}
       </Panel>
-      {change.kind === 'send' ? <CartLines readonly /> : null}
       {!s.problem ? (
         <Action
           testID="confirm"
-          icon={change.kind === 'send' ? 'send' : 'check'}
-          label={
-            change.kind === 'send'
-              ? t('order')
-              : `${t('confirm')} · ${t(change.kind === 'create' ? 'new' : change.kind)}`
-          }
+          icon="check"
+          label={`${t('confirm')} · ${t(change.kind === 'create' ? 'new' : change.kind)}`}
           onPress={() => void desk.confirm()}
         />
       ) : null}
@@ -96,7 +88,7 @@ function Content() {
     case 'queueReview':
       return (
         <>
-          <View style={{ backgroundColor: p.sand, borderRadius: 16, padding: 16, gap: 6 }}>
+          <View style={{ backgroundColor: p.sand, borderRadius: 10, padding: 10, gap: 6 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Icon name="timer" color={p.warning} />
               <Label bold size={18} tone={p.warning}>
@@ -106,18 +98,6 @@ function Content() {
             <Label tone={p.warning}>{t('queueHint')}</Label>
           </View>
           <CartLines readonly />
-          <Panel>
-            <Label bold size={19} tone={p.accent}>
-              {t('total')} ({count(s.cart)}) · {money(amount(s.cart))}
-            </Label>
-            <Action
-              testID="queue-confirm"
-              icon="queue"
-              label={t('queueOrder')}
-              onPress={() => void desk.enqueue()}
-            />
-            <Tap id="queue-back" icon="back" label={c.back} press={() => desk.back()} />
-          </Panel>
         </>
       );
     case 'new':
@@ -137,7 +117,8 @@ function Content() {
           {!s.ticket ? (
             <Tap id="remove-draft" icon="trash" warn label={t('removeDraft')} press={() => desk.home()} />
           ) : null}
-          <CartFooter />
+          <OrderAlternatives />
+          <SaveLater />
         </>
       );
     case 'confirm':
@@ -155,22 +136,22 @@ function Content() {
       );
     case 'success':
       return (
-        <View testID="success" style={{ gap: 16, paddingTop: 32 }}>
+        <View testID="success" style={{ gap: 9, paddingTop: 18 }}>
           <Panel>
-            <View style={{ alignItems: 'center', paddingVertical: 18, gap: 12 }}>
+            <View style={{ alignItems: 'center', paddingVertical: 11, gap: 7 }}>
               <View
                 style={{
-                  width: 76,
-                  height: 76,
-                  borderRadius: 38,
+                  width: 51,
+                  height: 51,
+                  borderRadius: 25.5,
                   backgroundColor: p.tint,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
-                <Icon name="check" size={39} color={p.accent} />
+                <Icon name="check" size={26} color={p.accent} />
               </View>
-              <Label bold size={23}>
+              <Label bold size={19}>
                 {success?.action === 'send' ? t('sent') : t('success')}
               </Label>
               {success?.action === 'send' ? (
@@ -179,7 +160,7 @@ function Content() {
                 </Label>
               ) : null}
               {success?.receipt.amount !== undefined ? (
-                <Label bold size={25} tone={p.accent}>
+                <Label bold size={20} tone={p.accent}>
                   {money(success.receipt.amount)}
                 </Label>
               ) : null}
@@ -209,9 +190,18 @@ function Content() {
 }
 function Layout({ home, session, select }: { home: Home; session: Session; select: (v: Locale) => void }) {
   const { width, fontScale } = useWindowDimensions();
-  const { p, desk, s, locale, t, c, demo } = useDesk();
+  const { p, desk, s, locale, t, c } = useDesk();
   const { page, ticket } = s;
   const wide = width >= 900 && width / fontScale >= 790;
+  const pinned =
+    page === 'cart' || page === 'queueReview' || (page === 'confirm' && s.confirm?.kind === 'send');
+  const footer = {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    backgroundColor: p.paper,
+    borderTopWidth: 1,
+    borderColor: p.line,
+  } as const;
   const busy = s.busy;
   const list = useRef<ScrollViewInstance>(null);
   const latestReceipt = s.outbox?.sent[0]?.batch;
@@ -222,7 +212,7 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
     page === 'tickets'
       ? t('board')
       : page === 'home'
-        ? c.welcome
+        ? c.home
         : page === 'discard'
           ? t('cart')
           : page === 'confirm' && s.confirm?.kind === 'send'
@@ -270,15 +260,14 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
         >
           <Tap id="back" icon="back" label={c.back} iconOnly press={() => desk.back()} />
           <View style={{ flex: 1 }}>
-            <Label size={20} bold>
+            <Label size={18} bold>
               {title}
             </Label>
             <Label size={13} tone={p.muted}>
               {scope}
             </Label>
           </View>
-          {demo ? <Badge text={c.demo} gold /> : null}
-          <Tap id="home" icon="home" iconOnly label={c.welcome} press={() => desk.home()} />
+          <Tap id="home" icon="home" iconOnly label={c.home} press={() => desk.home()} />
         </View>
         <LocalStatus />
         {busy ? <ActivityIndicator color={p.accent} style={{ paddingVertical: 4 }} /> : null}
@@ -289,12 +278,7 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
                 {t('unknown')}
               </Label>
               <Label>{s.pending.key}</Label>
-              <Action
-                testID="retry-write"
-                icon="refresh"
-                label={s.simulated ? t('reconnect') : c.retry}
-                onPress={() => void desk.retry()}
-              />
+              <Action testID="retry-write" icon="refresh" label={c.retry} onPress={() => void desk.retry()} />
               <Tap id="sign-out" icon="logout" label={c.signOut} press={session.logout} />
             </Panel>
           </ScrollView>
@@ -311,53 +295,56 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
               </View>
             ) : null}
             {page === 'menu' ? (
-              <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column' }}>
+              <View style={{ flex: 1, minHeight: 0, flexDirection: wide ? 'row' : 'column' }}>
                 <Catalog />
                 {wide ? (
                   <View
-                    style={{
-                      width: 366,
-                      borderLeftWidth: 1,
-                      borderColor: p.line,
-                      backgroundColor: p.paper,
-                      padding: 16,
-                      gap: 12,
-                    }}
+                    style={{ width: 345, borderLeftWidth: 1, borderColor: p.line, backgroundColor: p.paper }}
                   >
-                    <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                      <Icon name="basket" color={p.accent} />
-                      <Label size={19} bold>
-                        {t('cart')} · {count(s.cart)}
-                      </Label>
-                    </View>
-                    <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+                    <ScrollView
+                      style={{ flex: 1 }}
+                      contentContainerStyle={{ paddingHorizontal: 9 }}
+                      keyboardShouldPersistTaps="handled"
+                    >
                       <CartLines />
+                      <OrderAlternatives />
+                      <SaveLater />
                     </ScrollView>
-                    {s.cart.lines.length ? <CartFooter /> : null}
+                    <View style={footer}>
+                      <CartFooter />
+                    </View>
                   </View>
-                ) : s.cart.lines.length ? (
-                  <View
-                    style={{ padding: 12, borderTopWidth: 1, borderColor: p.line, backgroundColor: p.paper }}
-                  >
+                ) : (
+                  <View style={footer}>
                     <CartFooter compact />
                   </View>
-                ) : null}
+                )}
               </View>
             ) : (
-              <ScrollView
-                ref={list}
-                key={page}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{
-                  width: '100%',
-                  maxWidth: 670,
-                  padding: 15,
-                  gap: 13,
-                  alignSelf: 'center',
-                }}
-              >
-                <Content />
-              </ScrollView>
+              <>
+                <ScrollView
+                  ref={list}
+                  key={page}
+                  testID={page === 'cart' ? 'cart-scroll' : undefined}
+                  style={{ flex: 1, minHeight: 0 }}
+                  keyboardShouldPersistTaps="handled"
+                  keyboardDismissMode="on-drag"
+                  contentContainerStyle={{
+                    width: '100%',
+                    maxWidth: 670,
+                    padding: 9,
+                    gap: 8,
+                    alignSelf: 'center',
+                  }}
+                >
+                  <Content />
+                </ScrollView>
+                {pinned ? (
+                  <View style={footer}>
+                    <CartFooter />
+                  </View>
+                ) : null}
+              </>
             )}
           </>
         )}
@@ -369,9 +356,7 @@ type Props = { home: Home; session: Session; desk: Desk; locale: Locale; select:
 export function Workspace({ home, session, desk, locale, select }: Props) {
   const s = useSyncExternalStore(desk.subscribe, desk.snapshot);
   return (
-    <Context.Provider
-      value={{ desk, s, locale, demo: session.demo, checkout: desk.owner ? session.openCheckout : undefined }}
-    >
+    <Context.Provider value={{ desk, s, locale, checkout: desk.owner ? session.openCheckout : undefined }}>
       <Layout home={home} session={session} select={select} />
     </Context.Provider>
   );

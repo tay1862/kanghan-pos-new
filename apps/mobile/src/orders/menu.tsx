@@ -1,351 +1,456 @@
-import { SaveLater } from '../offline/panels';
-import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { useState } from 'react';
+import { Image, Pressable, ScrollView, View } from 'react-native';
 import { TextInput } from '../native-typography';
-import { Action, Icon } from '../ui';
+import { Icon, IconButton, type IconName, touch, useColors } from '../ui';
 import { amount, count, orderable } from './basket';
-import { Filters, Label, Panel, Search, Tap, useDesk } from './components';
-import { Food } from './food';
+import { Filters, Label, Search, Tap, useDesk } from './components';
 import { money } from './labels';
 
+function Thumbnail({ uri }: { uri?: string | null }) {
+  const p = useColors();
+  const [failed, fail] = useState(false);
+  return (
+    <View
+      style={{
+        width: 50,
+        height: 47,
+        borderRadius: 9,
+        overflow: 'hidden',
+        backgroundColor: p.mutedSurface,
+        justifyContent: 'center',
+        alignItems: 'center',
+      }}
+    >
+      {uri && !failed ? (
+        <Image
+          source={{ uri }}
+          resizeMode="cover"
+          accessible={false}
+          onError={() => fail(true)}
+          style={{ width: '100%', height: '100%' }}
+        />
+      ) : (
+        <Icon name="image" size={18} color={p.muted} />
+      )}
+    </View>
+  );
+}
+
 export function Catalog() {
-  const { p, t, desk, s, locale, demo } = useDesk();
-  const { width, fontScale } = useWindowDimensions();
-  const space = width >= 900 && width / fontScale >= 790 ? Math.min(width, 1300) - 366 : width;
-  const cols = Math.max(1, Math.min(4, Math.floor((space - 12) / (144 * fontScale))));
+  const { p, t, desk, s, locale } = useDesk();
   const products = s.menu;
   if (!products) return null;
-  const categories = products.categories.map((row) => ({
-    id: row.id,
-    name:
-      demo && ['rice', 'dish', 'drink'].includes(row.id) ? t(row.id as 'rice' | 'dish' | 'drink') : row.name,
-  }));
   return (
-    <ScrollView
-      keyboardShouldPersistTaps="handled"
-      style={{ flex: 1 }}
-      contentContainerStyle={{ gap: 13, paddingHorizontal: 14, paddingVertical: 14 }}
-    >
-      <Search
-        label={t('findFood')}
-        value={s.filter.search}
-        go={(search) => void desk.menu({ ...s.filter, search })}
-      />
-      <Filters
-        options={categories}
-        active={s.filter.category}
-        choose={(category) => void desk.menu({ ...s.filter, category })}
-      />
-      {products.products.length === 0 ? (
-        <Panel>
-          <Label>{t('noMatch')}</Label>
-        </Panel>
-      ) : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5 }}>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={{ paddingHorizontal: 9, paddingTop: 6, gap: 2 }}>
+        <Search
+          label={t('findFood')}
+          value={s.filter.search}
+          go={(search) => void desk.menu({ ...s.filter, search, after: undefined })}
+        />
+        <Filters
+          options={products.categories}
+          active={s.filter.category}
+          choose={(category) => void desk.menu({ ...s.filter, category, after: undefined })}
+        />
+      </View>
+      <ScrollView
+        testID="menu-list"
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        style={{ flex: 1, minHeight: 0 }}
+        contentContainerStyle={{ paddingHorizontal: 9, paddingBottom: 8 }}
+      >
+        {!products.products.length ? (
+          <View style={{ paddingVertical: 20 }}>
+            <Label tone={p.muted}>{t('noMatch')}</Label>
+          </View>
+        ) : null}
         {products.products.map((product) => {
           const name = product.names[locale] || product.name;
           const qty = s.cart.lines.reduce((n, l) => (l.product.id === product.id ? n + l.quantity : n), 0);
           const allowed = orderable(product);
           return (
-            <View key={product.id} style={{ width: `${100 / cols}%`, padding: 5 }}>
-              <Pressable
-                testID={`add-${product.id}`}
-                accessibilityRole="button"
-                accessibilityLabel={`${name} ${money(product.priceLak)}`}
-                disabled={!allowed || s.needsReview}
-                onPress={() => desk.add(product)}
-                style={({ pressed }) => ({
-                  flex: 1,
-                  padding: 7,
-                  borderRadius: 19,
-                  borderWidth: 1.5,
-                  borderColor: qty ? p.accent : p.line,
-                  backgroundColor: p.paper,
-                  opacity: pressed ? 0.75 : allowed ? 1 : 0.67,
-                })}
+            <Pressable
+              key={product.id}
+              testID={`add-${product.id}`}
+              accessibilityRole="button"
+              accessibilityLabel={`${name} · ${money(product.priceLak)}${qty ? ` · ${qty} ${t('portions')}` : ''}`}
+              accessibilityState={{ disabled: !allowed || s.needsReview || s.busy }}
+              disabled={!allowed || s.needsReview || s.busy}
+              onPress={() => desk.add(product)}
+              style={({ pressed }) => ({
+                minHeight: 61,
+                paddingVertical: 6,
+                borderBottomWidth: 1,
+                borderColor: p.line,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                opacity: pressed ? 0.72 : 1,
+              })}
+            >
+              <Thumbnail key={product.imageUrl ?? product.id} uri={product.imageUrl} />
+              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                <Label size={15} bold>
+                  {name}
+                </Label>
+                <Label size={14} bold tone={allowed ? p.ink : p.muted}>
+                  {money(product.priceLak)}
+                  {qty ? ` · ${qty}×` : ''}
+                </Label>
+                {allowed ? null : (
+                  <Label size={12} bold tone={p.alert}>
+                    {t('unavailable')}
+                  </Label>
+                )}
+              </View>
+              <View
+                style={{ width: touch, minHeight: touch, alignItems: 'center', justifyContent: 'center' }}
               >
-                <Food id={demo ? product.id : undefined} />
-                {qty ? (
+                {allowed ? (
                   <View
                     style={{
-                      position: 'absolute',
-                      top: 13,
-                      left: 13,
-                      backgroundColor: p.primary,
-                      paddingHorizontal: 9,
-                      borderRadius: 10,
-                      paddingVertical: 2,
+                      width: 34,
+                      height: 34,
+                      backgroundColor: p.tint,
+                      borderRadius: 9,
+                      alignItems: 'center',
+                      justifyContent: 'center',
                     }}
                   >
-                    <Label bold size={14} tone={p.onPrimary}>
-                      ×{qty}
-                    </Label>
+                    <Icon name="plus" color={p.accent} size={18} />
                   </View>
                 ) : null}
-                <View style={{ paddingHorizontal: 4, paddingTop: 8, gap: 2, flexGrow: 1 }}>
-                  <Label size={16} bold>
-                    {name}
-                  </Label>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: 3,
-                      marginTop: 'auto',
-                      justifyContent: 'space-between',
-                      minHeight: 40,
-                    }}
-                  >
-                    <Label size={15} bold tone={p.accent}>
-                      {money(product.priceLak)}
-                    </Label>
-                    {allowed ? (
-                      <View
-                        style={{
-                          width: 34,
-                          height: 34,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          borderRadius: 12,
-                          backgroundColor: qty ? p.primary : p.tint,
-                        }}
-                      >
-                        <Icon name="plus" size={20} color={qty ? p.onPrimary : p.accent} />
-                      </View>
-                    ) : (
-                      <Label size={13} tone={p.alert}>
-                        {t(product.available ? 'unavailable' : 'sold')}
-                      </Label>
-                    )}
-                  </View>
-                </View>
-              </Pressable>
-            </View>
+              </View>
+            </Pressable>
           );
         })}
-      </View>
-      {products.nextCursor ? (
-        <Tap id="more" label={t('more')} icon="down" press={() => void desk.menu(s.filter, true)} />
-      ) : null}
-    </ScrollView>
+        {products.nextCursor ? (
+          <Tap
+            id="more-menu"
+            icon="down"
+            label={t('more')}
+            press={() => void desk.menu({ ...s.filter, after: products.nextCursor ?? undefined })}
+          />
+        ) : null}
+      </ScrollView>
+    </View>
   );
 }
 
 export function CartLines({ readonly = false }: { readonly?: boolean }) {
-  const { s, p, t, desk, locale, demo } = useDesk();
-  const { cart } = s;
+  const { s, p, t, desk, locale } = useDesk();
+  const [editing, choose] = useState<number>();
+  let ordinal = 0;
+  if (!s.cart.lines.length) return <Label tone={p.muted}>{t('emptyCart')}</Label>;
   return (
-    <View style={{ gap: 12 }}>
-      {!cart.lines.length ? (
-        <Panel>
-          <Label tone={p.muted}>{t('empty')}</Label>
-        </Panel>
-      ) : null}
-      {cart.lines.map(({ id, product, quantity, note, previousPrice }, i) => {
+    <View testID="cart-lines">
+      {s.cart.lines.map(({ product, quantity, note, id, previousPrice }, index) => {
         const name = product.names[locale] || product.name;
+        const first = ordinal + 1;
+        ordinal += quantity;
+        const plate = quantity > 1 ? `${first}–${ordinal}` : String(first).padStart(2, '0');
+        const tagged = editing === id && !readonly;
         return (
-          <Panel key={id}>
-            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-              <Food small id={demo ? product.id : undefined} />
-              <View style={{ flex: 1 }}>
-                <Label bold size={16}>
-                  {name}
-                </Label>
-                <Label size={13} tone={p.muted}>
-                  {quantity} × {money(product.priceLak)} ·{' '}
-                  {product.destinationStationName ?? t('unavailable')}
+          <View
+            key={id}
+            testID={`cart-line-${index}`}
+            style={{ paddingVertical: 7, gap: 3, borderBottomWidth: 1, borderColor: p.line }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+              <View
+                style={{
+                  backgroundColor: p.mutedSurface,
+                  borderRadius: 6,
+                  paddingHorizontal: 6,
+                  paddingVertical: 2,
+                }}
+              >
+                <Label size={12} bold tone={p.ink}>
+                  {plate}
                 </Label>
               </View>
-              {readonly ? null : (
-                <Tap
-                  id={`remove-${i}`}
-                  label={t('remove')}
-                  icon="trash"
-                  iconOnly
-                  warn
-                  press={() => desk.edit(i, 0)}
-                />
-              )}
+              <View style={{ flex: 1, minWidth: 80 }}>
+                <Label size={15} bold>
+                  {name}
+                  {quantity > 1 ? ` × ${quantity}` : ''}
+                </Label>
+              </View>
+              <Label size={15} bold>
+                {money(product.priceLak * quantity)}
+              </Label>
             </View>
-            {previousPrice !== undefined ? (
-              <Label tone={p.warning}>
-                {money(previousPrice)} → {money(product.priceLak)}
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <Label size={13} tone={p.muted}>
+                {product.destinationStationName ?? t('unavailable')}
               </Label>
-            ) : null}
-            {!orderable(product) ? (
-              <Label tone={p.alert} bold>
-                {t('unavailable')}
-              </Label>
-            ) : null}
-            {readonly ? (
-              note ? (
-                <Label tone={p.muted}>{note}</Label>
-              ) : null
-            ) : (
-              <>
-                <View
-                  style={{
-                    backgroundColor: p.canvas,
-                    borderRadius: 12,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 7,
-                    paddingHorizontal: 10,
-                  }}
-                >
-                  <Icon name="note" color={p.muted} size={17} />
-                  <TextInput
-                    value={note}
-                    onChangeText={(v) => desk.edit(i, quantity, v)}
-                    maxLength={250}
-                    accessibilityLabel={`${t('note')} ${name}`}
-                    testID={`note-${i}`}
-                    style={{ fontSize: 15, color: p.ink, paddingVertical: 9, flex: 1, minHeight: 46 }}
-                    placeholderTextColor={p.muted}
-                    placeholder={t('itemNote')}
-                  />
-                </View>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    gap: 8,
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-                    <Tap
-                      id={`minus-${i}`}
-                      icon="minus"
-                      label={t('minus')}
-                      press={() => desk.edit(i, quantity - 1)}
-                      iconOnly
-                    />
-                    <Label size={17} bold>
-                      {quantity}
-                    </Label>
-                    <Tap
-                      id={`plus-${i}`}
-                      icon="plus"
-                      label={t('plus')}
-                      press={() => desk.edit(i, quantity + 1)}
-                      iconOnly
-                    />
-                  </View>
-                  <Label tone={p.accent} bold size={17}>
-                    {money(product.priceLak * quantity)}
+              {previousPrice !== undefined ? (
+                <Label size={13} tone={p.warning}>
+                  {money(previousPrice)} → {money(product.priceLak)}
+                </Label>
+              ) : null}
+              {!orderable(product) ? (
+                <Label size={13} bold tone={p.alert}>
+                  {t('unavailable')}
+                </Label>
+              ) : null}
+              {note ? (
+                <View style={{ backgroundColor: p.sand, borderRadius: 6, padding: 4 }}>
+                  <Label size={14} bold tone={p.warning}>
+                    {note}
                   </Label>
                 </View>
-                {orderable(product) ? (
-                  <Tap
-                    id={`separate-${i}`}
-                    label={t('separate')}
-                    icon="plus"
-                    press={() => desk.add(product, true)}
+              ) : null}
+            </View>
+            {!readonly ? (
+              <>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                  <IconButton
+                    id={`minus-${index}`}
+                    label={`${t('minus')} · ${name}`}
+                    name="minus"
+                    filled
+                    disabled={s.busy}
+                    press={() => desk.edit(index, quantity - 1)}
                   />
+                  <Label size={15} bold>
+                    {quantity}
+                  </Label>
+                  <IconButton
+                    id={`plus-${index}`}
+                    label={`${t('plus')} · ${name}`}
+                    name="plus"
+                    filled
+                    disabled={s.busy || s.needsReview || !orderable(product)}
+                    press={() => desk.edit(index, quantity + 1)}
+                  />
+                  {quantity > 1 ? (
+                    <Tap
+                      id={`split-one-${index}`}
+                      label={t('splitOne')}
+                      icon="split"
+                      press={() => {
+                        const next = desk.splitPortion(id);
+                        if (next !== undefined) choose(next);
+                      }}
+                    />
+                  ) : null}
+                  <IconButton
+                    id={`edit-note-${index}`}
+                    name="note"
+                    label={`${t('note')} · ${name} · ${plate}`}
+                    disabled={s.busy}
+                    press={() => choose(tagged ? undefined : id)}
+                  />
+                  <View style={{ flex: 1 }} />
+                  <IconButton
+                    id={`remove-${index}`}
+                    label={`${t('remove')} · ${name}`}
+                    name="trash"
+                    disabled={s.busy}
+                    press={() => desk.edit(index, 0)}
+                  />
+                </View>
+                {tagged ? (
+                  <View style={{ gap: 4 }}>
+                    <TextInput
+                      testID={`note-${index}`}
+                      value={note}
+                      onChangeText={(value) => desk.edit(index, quantity, value)}
+                      accessibilityLabel={`${t('note')} · ${name} · ${plate}`}
+                      placeholder={t('itemNote')}
+                      maxLength={250}
+                      placeholderTextColor={p.muted}
+                      editable={!s.busy}
+                      style={{
+                        color: p.ink,
+                        fontSize: 15,
+                        padding: 9,
+                        minHeight: touch,
+                        borderColor: p.line,
+                        borderWidth: 1,
+                        borderRadius: 9,
+                        backgroundColor: p.paper,
+                      }}
+                    />
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
+                      <Tap
+                        id={`note-mild-${index}`}
+                        label={t('noSpice')}
+                        icon="note"
+                        press={() => desk.edit(index, quantity, t('noSpice'))}
+                      />
+                      <Tap
+                        id={`note-sauce-${index}`}
+                        label={t('sideSauce')}
+                        icon="note"
+                        press={() => desk.edit(index, quantity, t('sideSauce'))}
+                      />
+                      <Tap
+                        id={`note-done-${index}`}
+                        label={t('doneNote')}
+                        icon="check"
+                        press={() => choose(undefined)}
+                      />
+                    </View>
+                  </View>
                 ) : null}
               </>
-            )}
-          </Panel>
+            ) : null}
+          </View>
         );
       })}
     </View>
   );
 }
-export function CartFooter({ compact = false }: { compact?: boolean }) {
-  const { s, p, t, desk } = useDesk();
-  const { cart } = s;
-  if (!cart.lines.length)
-    return compact ? null : (
-      <Action testID="continue" label={t('addFood')} icon="plus" onPress={() => desk.back()} />
-    );
-  const sum = money(amount(cart));
-  if (compact)
-    return (
-      <Pressable
-        testID="cart"
-        accessibilityRole="button"
-        onPress={() => desk.show('cart')}
-        style={({ pressed }) => ({
-          backgroundColor: p.primary,
-          opacity: pressed ? 0.8 : 1,
-          paddingHorizontal: 18,
-          paddingVertical: 13,
-          flexDirection: 'row',
-          alignItems: 'center',
-          borderRadius: 17,
-          gap: 10,
-          flexWrap: 'wrap',
-        })}
-      >
-        <Icon name="basket" color={p.onPrimary} />
-        <Label size={16} bold tone={p.onPrimary}>
-          {t('cart')} · {count(cart)}
-        </Label>
-        <View style={{ flexGrow: 1 }} />
-        <Label size={17} testID="cart-total" bold tone={p.onPrimary}>
-          {sum}
-        </Label>
-        <Icon name="arrow" size={19} color={p.onPrimary} />
-      </Pressable>
-    );
+
+function SummaryBar({
+  id,
+  label,
+  icon,
+  disabled,
+  onPress,
+}: {
+  id: string;
+  label: string;
+  icon: IconName;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const { s, t, p } = useDesk();
+  const total = money(amount(s.cart));
+  const portions = count(s.cart);
+  const foreground = disabled ? p.muted : p.onPrimary;
   return (
-    <View style={{ gap: 12 }}>
+    <Pressable
+      testID={id}
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      accessibilityLabel={`${label}, ${portions} ${t('portions')}, ${total}`}
+      style={({ pressed }) => ({
+        minHeight: 52,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        paddingHorizontal: 9,
+        paddingVertical: 5,
+        gap: 5,
+        backgroundColor: disabled ? p.mutedSurface : p.primary,
+        borderRadius: 11,
+        opacity: pressed ? 0.82 : 1,
+      })}
+    >
       <View
         style={{
           flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
           gap: 6,
+          flexGrow: 1,
+          flexShrink: 1,
+          minWidth: 95,
         }}
       >
-        <Label size={15} bold>
-          {t('total')} ({count(cart)})
-        </Label>
-        <Label size={22} bold tone={p.accent} testID="cart-total">
-          {sum}
-        </Label>
+        <Icon name={icon} color={foreground} size={18} />
+        <View style={{ flexShrink: 1 }}>
+          <Label size={14} bold tone={foreground}>
+            {label}
+          </Label>
+          <Label size={12} tone={foreground}>
+            {portions} {t('portions')}
+          </Label>
+        </View>
       </View>
-      {desk.canQueue &&
-      cart.lines.every((l) => orderable(l.product)) &&
-      (s.cachedAt || s.simulated || s.checkDraft || s.problem === 'offline') ? (
-        <Action
-          testID="queue-review"
-          label={t('queueReview')}
-          icon="queue"
-          onPress={() => desk.previewQueue()}
-        />
-      ) : null}
-      {!s.needsReview && (s.cachedAt || s.simulated || s.checkDraft) ? (
-        <>
-          {!desk.canQueue ? (
-            <Label size={14} tone={p.muted}>
-              {s.ticket ? t('restoreHint') : t('unavailableTicket')}
-            </Label>
-          ) : null}
-          {s.simulated ? null : (
-            <Action
-              testID="check-draft"
-              label={t('checkDraft')}
-              icon="refresh"
-              onPress={() => void desk.review()}
-            />
-          )}
-        </>
-      ) : !s.needsReview && cart.lines.every((l) => orderable(l.product)) ? (
-        <Action testID="review" label={t('review')} icon="arrow" onPress={() => desk.preview('send')} />
-      ) : null}
-      {desk.canQueue &&
-      !s.cachedAt &&
-      !s.simulated &&
-      !s.checkDraft &&
-      s.problem !== 'offline' &&
-      cart.lines.every((l) => orderable(l.product)) ? (
-        <Tap id="queue-review" label={t('queueReview')} icon="queue" press={() => desk.previewQueue()} />
-      ) : null}
-      <SaveLater />
-    </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+        <Label size={17} bold tone={foreground} testID="cart-total">
+          {total}
+        </Label>
+        <Icon name="arrow" color={foreground} size={16} />
+      </View>
+    </Pressable>
   );
+}
+
+export function CartFooter({ compact = false }: { compact?: boolean }) {
+  const { s, t, desk } = useDesk();
+  const { cart, ticket, needsReview, busy, problem, page } = s;
+  const empty = !cart.lines.length;
+  const offline = !!s.cachedAt || problem === 'offline';
+  const canQueue = desk.canQueue && cart.lines.every((line) => orderable(line.product));
+  if (compact)
+    return (
+      <SummaryBar
+        id="cart"
+        label={t('cart')}
+        icon="basket"
+        disabled={empty || busy}
+        onPress={() => desk.show('cart')}
+      />
+    );
+  if (page === 'queueReview')
+    return (
+      <SummaryBar
+        id="queue-confirm"
+        label={t('queueOrder')}
+        icon="queue"
+        disabled={busy}
+        onPress={() => void desk.enqueue()}
+      />
+    );
+  if (page === 'confirm' && s.confirm?.kind === 'send')
+    return (
+      <SummaryBar
+        id="confirm"
+        label={t('sendConfirm')}
+        icon="send"
+        disabled={busy || !!problem}
+        onPress={() => void desk.confirm()}
+      />
+    );
+  if (offline && canQueue)
+    return (
+      <SummaryBar
+        id="queue-review"
+        label={t('queueReview')}
+        icon="queue"
+        disabled={busy}
+        onPress={() => desk.previewQueue()}
+      />
+    );
+  if (needsReview || (ticket && (s.checkDraft || offline)))
+    return (
+      <SummaryBar
+        id="check-draft"
+        label={t('checkDraft')}
+        icon="refresh"
+        disabled={empty || busy}
+        onPress={() => void desk.review()}
+      />
+    );
+  return (
+    <SummaryBar
+      id="review"
+      label={t('review')}
+      icon="basket"
+      disabled={empty || !ticket || busy || cart.lines.some((line) => !orderable(line.product))}
+      onPress={() => desk.preview('send')}
+    />
+  );
+}
+
+export function OrderAlternatives() {
+  const { s, t, desk } = useDesk();
+  if (
+    !s.ticket ||
+    s.cachedAt ||
+    s.checkDraft ||
+    !desk.canQueue ||
+    s.problem === 'offline' ||
+    !s.cart.lines.every((line) => orderable(line.product))
+  )
+    return null;
+  return <Tap id="queue-review" label={t('queueReview')} icon="queue" press={() => desk.previewQueue()} />;
 }

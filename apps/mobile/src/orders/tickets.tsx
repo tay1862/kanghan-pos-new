@@ -6,7 +6,6 @@ import { Action, Badge, Icon } from '../ui';
 import { Field, Filters, Label, Panel, Search, Tap, useDesk } from './components';
 import type { Filter } from './gateway';
 import { money, number } from './labels';
-import { Food } from './food';
 
 export function TicketList() {
   const { desk, s, t, c, p } = useDesk();
@@ -19,7 +18,7 @@ export function TicketList() {
         <MissingList />
       </>
     );
-  const offline = !!(s.cachedAt || s.simulated);
+  const offline = !!(s.cachedAt);
   if (!list.businessDay)
     return (
       <>
@@ -208,7 +207,7 @@ export function Entry() {
 }
 
 export function Ticket() {
-  const { desk, s, t, p, c, locale, demo, checkout } = useDesk();
+  const { desk, s, t, p, c, locale, checkout } = useDesk();
   const row = s.ticket;
   if (!row) return null;
   if (row.mergedInto)
@@ -225,11 +224,11 @@ export function Ticket() {
         />
       </Panel>
     );
-  const live = !s.cachedAt && !s.simulated;
+  const live = !s.cachedAt;
   const open = row.status === 'OPEN' || row.status === 'BILL_REQUESTED';
   return (
     <>
-      <View style={{ backgroundColor: '#09584A', padding: 18, borderRadius: 20, gap: 5 }}>
+      <View style={{ backgroundColor: p.mutedSurface, padding: 11, borderRadius: 12, gap: 5 }}>
         <View
           style={{
             flexDirection: 'row',
@@ -239,8 +238,8 @@ export function Ticket() {
             flexWrap: 'wrap',
           }}
         >
-          <Label tone="#cceddf">{t('subtotal')}</Label>
-          <Label tone="#ffdb94" bold>
+          <Label tone={p.muted}>{t('subtotal')}</Label>
+          <Label tone={p.accent} bold>
             {row.status === 'CLOSED'
               ? c.CLOSED
               : open
@@ -250,10 +249,10 @@ export function Ticket() {
                 : t('locked')}
           </Label>
         </View>
-        <Label testID="subtotal" size={29} tone="white" bold>
+        <Label testID="subtotal" size={22} tone={p.ink} bold>
           {money(row.itemSubtotalLak)}
         </Label>
-        <Label tone="#def6ea">
+        <Label tone={p.muted}>
           {[row.guestName, row.guestCount ? `${t('people')} ${row.guestCount}` : '', row.note]
             .filter(Boolean)
             .join(' · ') || row.position}
@@ -290,9 +289,13 @@ export function Ticket() {
       ) : null}
       {row.portions.map((unit, index) => (
         <Panel key={unit.unitId}>
-          <View testID="portion" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Food id={demo ? unit.productId : undefined} small />
-            <View style={{ flex: 1 }}>
+          <View testID="portion" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+            {unit.batchOrdinal ? (
+              <View style={{ backgroundColor: p.mutedSurface, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 }}>
+                <Label bold size={12}>{String(unit.batchOrdinal).padStart(2, '0')}</Label>
+              </View>
+            ) : null}
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Label bold size={16}>
                 {unit.names[locale] || unit.name}
               </Label>

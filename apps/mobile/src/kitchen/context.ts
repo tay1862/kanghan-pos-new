@@ -8,7 +8,6 @@ export const StationContext = createContext<{
   board: Board;
   s: BoardState;
   locale: Locale;
-  demo: boolean;
   wide: boolean;
 } | null>(null);
 export function useStation() {

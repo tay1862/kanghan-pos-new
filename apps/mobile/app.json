@@ -1,29 +1,27 @@
 {
   "expo": {
-    "name": "Kanghan POS Preview",
-    "slug": "kanghan-pos-preview",
-    "platforms": [
-      "ios",
-      "android"
-    ],
-    "scheme": "kanghan-pos-preview",
+    "name": "Kanghan POS",
+    "slug": "kanghan-pos",
+    "version": "0.1.0",
+    "platforms": ["ios", "android"],
+    "scheme": "kanghan-pos",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "org.kanghan.pos.preview"
+      "bundleIdentifier": "org.kanghan.pos",
+      "supportsTablet": true
     },
     "android": {
       "allowBackup": false,
-      "package": "org.kanghan.pos.preview"
+      "package": "org.kanghan.pos",
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon-foreground.png",
+        "backgroundColor": "#171615"
+      }
     },
     "plugins": [
-      "expo-dev-client",
-      [
-        "expo-secure-store",
-        {
-          "configureAndroidBackup": true,
-          "faceIDPermission": false
-        }
-      ]
+      ["expo-secure-store", { "configureAndroidBackup": true, "faceIDPermission": false }]
     ]
   }
 }

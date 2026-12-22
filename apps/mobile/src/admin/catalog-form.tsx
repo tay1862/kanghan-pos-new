@@ -39,6 +39,7 @@ export function CatalogForm({
   const [code, setCode] = useState(station?.code ?? '');
   const [thai, setThai] = useState(product?.names.th ?? '');
   const [english, setEnglish] = useState(product?.names.en ?? '');
+  const [image, setImage] = useState(product?.imageUrl ?? '');
   const [price, setPrice] = useState(product ? String(product.priceLak) : '');
   const [sort, setSort] = useState(category ? String(category.sortOrder) : '0');
   const [categoryId, setCategory] = useState(product?.categoryId ?? '');
@@ -75,6 +76,7 @@ export function CatalogForm({
         names: { th: thai.trim() || undefined, en: english.trim() || undefined },
         categoryId,
         priceLak: whole(price),
+        imageUrl: image.trim() || null,
         primaryStationId: main,
         fallbackStationIds: fallbacks,
         available,
@@ -119,6 +121,8 @@ export function CatalogForm({
         [t.categoryChoice, target?.name ?? categoryId],
         [t.stationChoice, primary ? stationName(primary) : t.noRoute],
       );
+      if (review.imageUrl !== (product?.imageUrl ?? null))
+        facts.push([t.image, review.imageUrl ?? t.noPhoto]);
       if (fallbacks.length) facts.push([t.fallback, fallbacks.map(stationName).join(' → ')]);
       facts.push([t.product, available ? t.available : t.unavailable]);
     }
@@ -194,6 +198,15 @@ export function CatalogForm({
             value={price}
             change={setPrice}
             max={16}
+            editable={!busy}
+          />
+          <Field
+            id="admin-image"
+            label={t.image}
+            keyboard="url"
+            value={image}
+            change={setImage}
+            max={2048}
             editable={!busy}
           />
           <Choices label={t.categoryChoice}>

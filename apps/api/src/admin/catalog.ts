@@ -17,7 +17,7 @@ const stationSelect = 's.id,s.code,s.name,s.version,(s.active=1 AND s.archived_a
 const categorySelect =
   'cat.id,cat.name,cat.version,cat.default_station_id AS defaultStationId,cat.sort_order AS sortOrder,cat.archived_at AS archivedAt';
 const productSelect = `p.id,p.name,p.version,p.names_json AS names,p.category_id AS categoryId,
-  p.primary_station_id AS primaryStationId,p.price_lak AS priceLak,p.available,p.archived_at AS archivedAt,
+  p.primary_station_id AS primaryStationId,p.price_lak AS priceLak,p.image_url AS imageUrl,p.available,p.archived_at AS archivedAt,
   (SELECT json_group_array(station_id ORDER BY priority)
     FROM routing_rules WHERE location_id=p.location_id AND product_id=p.id) AS fallbackStationIds`;
 const destination = `(SELECT s.name FROM product_stations r JOIN stations s
@@ -58,6 +58,7 @@ type ProductRow = {
   categoryId: string;
   primaryStationId: string | null;
   priceLak: number;
+  imageUrl: string | null;
   available: number;
   archivedAt: string | null;
   fallbackStationIds: string;
@@ -93,8 +94,11 @@ function decodeProduct(row: ProductRow) {
   };
 }
 
-export function catalogEntry(kind: keyof typeof catalogLists, row: Record<string, unknown>) {
-  if (kind === 'product') return { ...decodeProduct(row as ProductRow), kind };
+export function catalogEntry(kind: keyof typeof catalogLists, row: Record<string, unknown>, images?: '1') {
+  if (kind === 'product') {
+    const { imageUrl, ...product } = decodeProduct(row as ProductRow);
+    return { ...product, kind, ...(images ? { imageUrl } : {}) };
+  }
   if (kind === 'station') return { ...row, kind, active: row.active === 1 };
   return { ...row, kind };
 }
@@ -262,6 +266,7 @@ async function productPlan(
   delete names.th;
   delete names.en;
   Object.assign(names, data.names);
+  const imageUrl = data.imageUrl === undefined ? (previous?.imageUrl ?? null) : data.imageUrl;
   const fields = [
     name,
     JSON.stringify(names),
@@ -269,20 +274,21 @@ async function productPlan(
     primaryStationId,
     priceLak,
     Number(available),
+    imageUrl,
   ] as const;
   const writes = previous
     ? written(
         cmd,
         `UPDATE products SET name=?,names_json=?,category_id=?,primary_station_id=?,price_lak=?,
-      available=?,archived_at=NULL,version=version+1 WHERE location_id=? AND id=?`,
+      available=?,image_url=?,archived_at=NULL,version=version+1 WHERE location_id=? AND id=?`,
         ...fields,
         cmd.location,
         id,
       )
     : written(
         cmd,
-        `INSERT INTO products(name,names_json,category_id,primary_station_id,price_lak,available,location_id,id)
-      VALUES(?,?,?,?,?,?,?,?)`,
+        `INSERT INTO products(name,names_json,category_id,primary_station_id,price_lak,available,image_url,location_id,id)
+      VALUES(?,?,?,?,?,?,?,?,?)`,
         ...fields,
         cmd.location,
         id,
@@ -335,6 +341,7 @@ async function productPlan(
       names,
       categoryId,
       priceLak,
+      imageUrl,
       primaryStationId,
       fallbackStationIds,
       available,

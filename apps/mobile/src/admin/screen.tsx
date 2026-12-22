@@ -163,7 +163,7 @@ function EntryCard({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 11,
-        padding: 13,
+        padding: 9,
         minHeight: 68,
         borderWidth: 1,
         borderColor: selected ? p.accent : p.line,
@@ -199,14 +199,12 @@ export function Administration({
   locale,
   select,
   leave,
-  demo,
 }: {
   access: AdminAccess;
   location: string;
   locale: Locale;
   select(value: Locale): void;
   leave(): void;
-  demo: boolean;
 }) {
   const p = useColors();
   const t = adminLabels[locale];
@@ -368,7 +366,6 @@ export function Administration({
   const back = () => (editor ? setEditor(undefined) : leave());
   const list = (
     <View style={{ flex: 1, minWidth: 0, gap: 12 }}>
-      {kind === 'staff' && demo ? <Label tone="muted">{t.demoStaff}</Label> : null}
       <View style={row}>
         <Button
           id="admin-new"
@@ -459,7 +456,7 @@ export function Administration({
       <Top>
         <Language locale={locale} select={select} />
       </Top>
-      <View style={{ alignSelf: 'center', width: '100%', maxWidth: 1120, padding: wide ? 28 : 15, gap: 16 }}>
+      <View style={{ alignSelf: 'center', width: '100%', maxWidth: 1120, padding: wide ? 18 : 9, gap: 9 }}>
         <View
           style={{
             flexDirection: 'row',
@@ -472,7 +469,7 @@ export function Administration({
         >
           <Button id="admin-back" label={copy[locale].back} icon="back" small disabled={busy} press={back} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Title size={narrow ? 22 : 27}>{t.title}</Title>
+            <Title size={narrow ? 18 : 22}>{t.title}</Title>
             <Label tone="muted">{location}</Label>
           </View>
           {!narrow ? <Icon name="OWNER" color={p.accent} size={27} /> : null}
@@ -496,7 +493,7 @@ export function Administration({
         ) : null}
         {success ? (
           <View testID="admin-success">
-            <Feedback tone="good">{demo ? t.savedDemo : t.saved}</Feedback>
+            <Feedback tone="good">{t.saved}</Feedback>
           </View>
         ) : null}
         {pending ? (
@@ -541,10 +538,10 @@ export function Administration({
                 flex: wide ? 1.2 : undefined,
                 minWidth: 0,
                 backgroundColor: p.paper,
-                borderRadius: 17,
+                borderRadius: 11,
                 borderWidth: 1,
                 borderColor: p.line,
-                padding: wide ? 19 : 14,
+                padding: wide ? 13 : 9,
               }}
             >
               {kind === 'staff' ? (

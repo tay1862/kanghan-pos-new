@@ -17,7 +17,7 @@ function age(now: number, saved: number, t: (key: Word) => string) {
 }
 const line = { flexDirection: 'row', alignItems: 'center', gap: 9 } as const;
 export function LocalStatus() {
-  const { desk, s, p, t, c, demo } = useDesk();
+  const { desk, s, p, t, c } = useDesk();
   const { width, fontScale } = useWindowDimensions();
   const wide = width / fontScale >= 700;
   const [now, setNow] = useState(Date.now);
@@ -37,10 +37,9 @@ export function LocalStatus() {
     };
   }, [desk, s.cachedAt]);
   if (!desk.shelf || s.pending) return null;
-  const stale = !!(s.cachedAt || s.simulated);
-  const trial = demo && ['tickets', 'detail', 'menu', 'cart'].includes(s.page);
+  const stale = !!s.cachedAt;
   const saving = !!s.saving && !['success', 'tickets'].includes(s.page);
-  if (!trial && !stale && !saving && !s.cacheFailed) return null;
+  if (!stale && !saving && !s.cacheFailed) return null;
   const stamp = s.cachedAt;
   const expired = stamp && (now - stamp >= maxAge || now < stamp - 1000);
   return (
@@ -60,7 +59,7 @@ export function LocalStatus() {
             <Icon name="offline" color={p.warning} size={20} />
             <View testID="local-copy" style={{ flex: 1 }}>
               <Label size={14} bold tone={p.warning}>
-                {s.simulated ? t('offlineMode') : t('snapshot')}
+                {t('snapshot')}
                 {stamp && !expired ? ` · ${time(stamp)}` : ''}
               </Label>
               {stamp ? (
@@ -76,7 +75,7 @@ export function LocalStatus() {
           <View style={{ ...line, flex: 1 }}>
             <Icon name="wifi" color={p.accent} size={18} />
             <Label size={14} bold tone={p.accent}>
-              {trial ? t('demo') : t('localError')}
+              {t('localError')}
             </Label>
           </View>
         )}
@@ -85,19 +84,12 @@ export function LocalStatus() {
             <SaveState />
           </View>
         ) : null}
-        {trial ? (
-          <Tap
-            id="demo-connection"
-            icon={s.simulated ? 'wifi' : 'offline'}
-            label={s.simulated ? t('reconnect') : t('tryOffline')}
-            press={() => void desk.toggleConnection()}
-          />
-        ) : stale && !s.cart.lines.length ? (
+        {stale && !s.cart.lines.length ? (
           <Tap id="local-refresh" icon="refresh" label={c.refresh} press={() => void desk.refreshPage()} />
         ) : null}
       </View>
       {stale && saving && !wide ? <SaveState /> : null}
-      {s.cacheFailed && (trial || stale || saving) ? (
+      {s.cacheFailed && (stale || saving) ? (
         <Label size={13} tone={p.alert}>
           {t('localError')}
         </Label>
@@ -118,18 +110,13 @@ function SaveState() {
           {t(s.saving)}
           {s.saving === 'saved' && s.savedAt ? ` · ${time(s.savedAt)}` : ''}
         </Label>
-        {!failed ? (
-          <Label tone={p.muted} size={13}>
-            {t('unsent')}
-          </Label>
-        ) : null}
       </View>
       {failed ? <Tap id="save-again" label={c.retry} icon="refresh" press={() => desk.saveAgain()} /> : null}
     </View>
   );
 }
 export function Drafts() {
-  const { s, t, locale, desk } = useDesk();
+  const { s, t, locale, desk, p } = useDesk();
   if (!s.drafts?.length || s.page !== 'tickets') return null;
   return (
     <View testID="draft-list" style={{ gap: 10 }}>
@@ -152,33 +139,33 @@ export function Drafts() {
             accessibilityRole="button"
             onPress={() => void desk.detail(id)}
             style={({ pressed }) => ({
-              backgroundColor: '#09584A',
-              padding: 17,
-              borderRadius: 19,
+              backgroundColor: p.mutedSurface,
+              padding: 10,
+              borderRadius: 11,
               gap: 10,
               opacity: pressed ? 0.83 : 1,
             })}
           >
             <View style={{ ...line, justifyContent: 'space-between', flexWrap: 'wrap' }}>
               <View style={{ ...line, flexShrink: 1 }}>
-                <Icon name={command ? 'timer' : 'bookmark'} color="#ffd18b" size={21} />
-                <Label tone="#fff" size={18} bold>
+                <Icon name={command ? 'timer' : 'bookmark'} color={p.accent} size={21} />
+                <Label tone={p.ink} size={18} bold>
                   {position} · {number(no)}
                 </Label>
               </View>
-              <Label tone="#ffda94" bold size={14}>
+              <Label tone={p.accent} bold size={14}>
                 {t(command ? 'uncertain' : 'unsent')}
               </Label>
             </View>
-            <Label tone="#d1f3e8" size={14}>
+            <Label tone={p.muted} size={14}>
               {names.slice(0, 2).join(' · ')}
               {names.length > 2 ? ` +${names.length - 2}` : ''}
             </Label>
             <View style={{ ...line, justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <Label tone="#fff" bold size={23}>
+              <Label tone={p.ink} bold size={19}>
                 {money(amount(cart))}
               </Label>
-              <Label tone="#d1f3e8" size={14}>
+              <Label tone={p.muted} size={14}>
                 {count(cart)} {t('count')} · {day}
                 {time(saved)}
               </Label>
@@ -189,13 +176,13 @@ export function Drafts() {
                 justifyContent: 'space-between',
                 paddingTop: 11,
                 borderTopWidth: 1,
-                borderColor: '#34796c',
+                borderColor: p.line,
               }}
             >
-              <Label tone="#ffda94" bold>
+              <Label tone={p.accent} bold>
                 {t(command ? 'uncertain' : 'resume')}
               </Label>
-              <Icon name="arrow" size={21} color="#ffda94" />
+              <Icon name="arrow" size={21} color={p.accent} />
             </View>
           </Pressable>
         );

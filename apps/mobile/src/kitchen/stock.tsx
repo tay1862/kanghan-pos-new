@@ -2,12 +2,11 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { TextInput } from '../native-typography';
 import { Label, Panel, Tap } from '../orders/components';
-import { Food } from '../orders/food';
 import { Action, Badge } from '../ui';
 import { useStation } from './context';
 
 export function Products() {
-  const { s, board, t, p, demo, wide, locale, order } = useStation();
+  const { s, board, t, p, wide, locale, order } = useStation();
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
       {s.stock?.products.map((row) => (
@@ -27,7 +26,6 @@ export function Products() {
             alignItems: 'center',
           }}
         >
-          {demo ? <Food id={row.id} small /> : null}
           <View style={{ flex: 1, gap: 5 }}>
             <Label size={16} bold>
               {row.names[locale] || row.name}
@@ -52,14 +50,13 @@ export function Products() {
   );
 }
 export function StockEdit() {
-  const { s, p, t, locale, board, demo, c } = useStation();
+  const { s, p, t, locale, board, c } = useStation();
   const [reason, write] = useState('');
   const item = s.product;
   if (!item) return null;
   return (
     <Panel>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        {demo ? <Food small id={item.id} /> : null}
         <View style={{ flex: 1 }}>
           <Label bold size={21}>
             {item.names[locale] || item.name}

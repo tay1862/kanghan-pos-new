@@ -375,7 +375,7 @@ const entryId = '57000000-0000-4000-8000-000000000002';
 const billId = parentId;
 const samplePayment = {
   expectedVersion: 3, billId, tenders: [
-    { method: 'TRANSFER', verifiedByOwner: true, reference: 'DEMO-001', amountLak: 35000 },
+    { method: 'TRANSFER', verifiedByOwner: true, reference: 'TX-2026-001', amountLak: 35000 },
     { method: 'CASH', tenderedLak: 20000 },
   ],
 };
@@ -551,7 +551,7 @@ const mobilePaths = {
 
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Mobile sessions, orders, production, billing and administration', version: '1.11.0' },
+  info: { title: 'Kanghan POS · Mobile sessions, orders, production, billing and administration', version: '1.12.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }, { signedSession: [] }],
   components: { securitySchemes: { session: {
@@ -603,7 +603,10 @@ const api = {
     '/tickets/{id}': {
       get: {
         operationId: 'readTicket', summary: 'Read the batch timeline and active item subtotal in LAK',
-        parameters: [location, ticketId],
+        parameters: [location, ticketId, {
+          name: 'ordinals', in: 'query', required: false, schema: { const: '1' },
+          description: 'Include stable portion numbers within each submitted round.',
+        }],
         responses: {
           ...common, 404: reference('NotFound'),
           200: success('Portions retain their original ticket. Move history is in commit order. A merged source links to the final destination.', ticketDetail,

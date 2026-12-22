@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Assignment } from '@kanghan/contracts';
 import { notificationSync, type Client } from '../notification-sync';
 import { ClientError } from '../src/api';
-import { createDemo } from '../src/demo';
+import { testSession } from './fixtures/session';
 import { checkpoints } from '../src/inbox/cursor';
 import { type Hooks, type InboxApi, type Notice, type Page, notificationApi } from '../src/inbox/gateway';
 import { Inbox } from '../src/inbox/inbox';
@@ -247,9 +247,9 @@ test('a denied detail clears the view and late results cannot revive it', async 
 });
 
 test('app suspension, role change and sign-out dispose the previous account feed', async () => {
-  const session = createDemo();
+  const session = testSession();
   await session.start();
-  await session.login('owner.demo', '');
+  await session.login('owner.test', '');
   const initial = session.inbox;
   await initial?.refresh();
   expect(initial?.snapshot().page?.unreadCount).toBe(2);

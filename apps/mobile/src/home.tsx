@@ -52,17 +52,16 @@ export function Dashboard({
       <Top>
         <Language locale={locale} select={select} />
       </Top>
-      <View style={{ width: '100%', maxWidth: 894, padding: wide ? 32 : 16, gap: 18, alignSelf: 'center' }}>
+      <View style={{ width: '100%', maxWidth: 894, padding: wide ? 22 : 10, gap: 10, alignSelf: 'center' }}>
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center', flexWrap: 'wrap' }}>
             <Text
               testID="greeting"
               accessibilityRole="header"
-              style={{ fontSize: 25, lineHeight: 40, fontWeight: '700', color: p.ink, flexShrink: 1 }}
+              style={{ fontSize: 19, lineHeight: 29, fontWeight: '700', color: p.ink, flexShrink: 1 }}
             >
-              {t.welcome}, {identity.displayName}
+              {identity.displayName}
             </Text>
-            {session.demo ? <Badge gold text={t.demo} /> : null}
           </View>
           <Pressable
             testID="scope"
@@ -137,11 +136,11 @@ export function Dashboard({
         </View>
         <View
           style={{
-            backgroundColor: '#09584A',
-            borderRadius: 20,
+            backgroundColor: p.mutedSurface,
+            borderRadius: 11,
             flexDirection: 'row',
             flexWrap: 'wrap',
-            paddingVertical: 18,
+            paddingVertical: 11,
             rowGap: 12,
           }}
         >
@@ -163,14 +162,14 @@ export function Dashboard({
                 alignItems: 'center',
                 gap: 4,
                 borderLeftWidth: i ? 1 : 0,
-                borderColor: '#327469',
+                borderColor: p.line,
               }}
             >
-              <Icon name={i === 0 && production ? 'PRODUCTION' : item.key} color="#ffd18b" size={22} />
-              <Text style={{ color: 'white', fontWeight: '800', fontSize: 30, lineHeight: 37 }}>
+              <Icon name={i === 0 && production ? 'PRODUCTION' : item.key} color={p.accent} size={22} />
+              <Text style={{ color: p.ink, fontWeight: '800', fontSize: 22, lineHeight: 27 }}>
                 {item.value}
               </Text>
-              <Text style={{ color: '#daf6e6', fontSize: 13, lineHeight: 22, textAlign: 'center' }}>
+              <Text style={{ color: p.muted, fontSize: 13, lineHeight: 22, textAlign: 'center' }}>
                 {item.name}
                 {item.key === 'bell' && session.inbox ? '  ›' : ''}
               </Text>
@@ -229,7 +228,7 @@ export function Dashboard({
               flexWrap: 'wrap',
             }}
           >
-            <Text style={{ fontSize: 20, lineHeight: 31, color: p.ink, fontWeight: '700' }}>{label}</Text>
+            <Text style={{ fontSize: 17, lineHeight: 25, color: p.ink, fontWeight: '700' }}>{label}</Text>
             <Pressable
               testID="refresh"
               accessibilityRole="button"

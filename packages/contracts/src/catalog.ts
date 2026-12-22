@@ -2,6 +2,14 @@ import { z } from 'zod';
 
 const key = z.string().min(1).max(80);
 const positive = z.number().int().positive();
+export const productImage = z.url({ protocol: /^https$/ }).max(2048).refine((value) => {
+  try {
+    const parsed = new URL(value);
+    return value.startsWith('https://') && !parsed.username && !parsed.password && !!parsed.hostname;
+  } catch {
+    return false;
+  }
+});
 export const catalogQuery = z.strictObject({
   after: z.string().max(80).default(''),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -13,6 +21,7 @@ export const catalogQuery = z.strictObject({
     .refine((value) => !/[\p{Cc}]/u.test(value))
     .default(''),
   ids: z.string().max(6000).optional().describe('JSON array of up to twelve product IDs to recheck a cart.'),
+  images: z.literal('1').optional(),
 });
 export const cartIds = z.array(key).min(1).max(12);
 export const menuProduct = z.object({
@@ -22,6 +31,7 @@ export const menuProduct = z.object({
   version: positive.optional(),
   primaryStationId: key.nullable().optional(),
   fallbackStationIds: z.array(key).optional(),
+  imageUrl: productImage.nullable().optional(),
   categoryId: key,
   categoryName: z.string(),
   priceLak: z.number().int().nonnegative(),

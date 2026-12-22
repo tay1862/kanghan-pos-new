@@ -51,7 +51,7 @@ function segment(id: string) {
   if (!id || id === '.' || id === '..' || /[\p{Cc}/]/u.test(id)) throw new OrderIssue('INVALID_INPUT');
   return encodeURIComponent(id);
 }
-function params(query: Query) {
+function params(query: Query & { ordinals?: '1' }) {
   return Object.entries(query)
     .filter(([, v]) => v !== undefined && v !== '')
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
@@ -67,7 +67,7 @@ export function stationApi(call: Request): StationApi {
     },
     async tasks(id, q) {
       const result = stationQueue.parse(
-        await call(`/stations/${segment(id)}/tasks?${params({ limit: 40, ...q })}`),
+        await call(`/stations/${segment(id)}/tasks?${params({ limit: 40, ordinals: '1', ...q })}`),
       );
       match(
         result.station.id === id &&

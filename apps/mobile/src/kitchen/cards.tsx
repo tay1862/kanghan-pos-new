@@ -1,136 +1,132 @@
 import { useEffect, useState } from 'react';
-import { Pressable, View, useWindowDimensions } from 'react-native';
-import { Label, Tap } from '../orders/components';
-import { Food } from '../orders/food';
+import { Pressable, View } from 'react-native';
+import { Label } from '../orders/components';
 import { number } from '../orders/labels';
-import { sampleDish } from '../orders/sample';
-import { Icon } from '../ui';
+import { Icon, IconButton } from '../ui';
 import { batches, compatible, elapsed } from './board';
 import { useStation } from './context';
 import type { Unit } from './gateway';
-import { finished } from './labels';
+import { clock, finished } from './labels';
 
-function Timer({ unit }: { unit: Unit }) {
-  const { s, p } = useStation();
-  const [now, tick] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => tick(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const at = (s.page?.asOf ?? s.readAt) + Math.max(0, now - s.readAt);
-  const ink = unit.status === 'PENDING' ? p.warning : p.accent;
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-      <Icon name="timer" size={16} color={ink} />
-      <Label tone={ink} bold size={14}>
-        {elapsed(unit, at)}
-      </Label>
-    </View>
-  );
-}
-function Portion({ u, review }: { u: Unit; review: boolean }) {
-  const { s, p, board, locale, demo, t } = useStation();
-  const { width, fontScale } = useWindowDimensions();
-  const active = u.status === 'PENDING' || u.status === 'PREPARING';
-  const selected = s.selected.includes(u);
-  const enabled = selected || !s.selected.length || (compatible(s.selected[0], u) && s.selected.length < 25);
-  const dish = demo ? sampleDish(u.name) : undefined;
-  const start = u.status === 'PENDING';
-  const name = dish?.names[locale] ?? u.name;
+const activeUnit = (unit: Unit) => unit.status === 'PENDING' || unit.status === 'PREPARING';
+
+function Portion({ unit, review, now }: { unit: Unit; review: boolean; now: number }) {
+  const { s, p, board, t, c, order } = useStation();
+  const active = activeUnit(unit),
+    start = unit.status === 'PENDING';
+  const selected = s.selected.includes(unit);
+  const choosing = s.selected.length > 0;
+  const available = selected || !choosing || (s.selected.length < 25 && compatible(s.selected[0], unit));
+  const ordinal = String(unit.batchOrdinal ?? unit.ordinal).padStart(2, '0');
+  const action = t(start ? 'start' : 'finish');
+  const label = `${action} · ${unit.position} · ${unit.name} · ${ordinal}`;
+  const paused = s.busy || !!s.problem;
   return (
     <View
       testID="portion-row"
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: 7,
+        paddingVertical: 7,
+        minHeight: 59,
         borderTopWidth: 1,
-        borderTopColor: p.line,
-        paddingVertical: 13,
-        paddingHorizontal: 13,
+        borderColor: p.line,
         backgroundColor: selected && !review ? p.tint : p.paper,
       }}
     >
-      {width / fontScale >= 365 && !s.selected.length && dish ? <Food id={dish.id} small /> : null}
-      <View style={{ flex: 1, gap: 2 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Label bold size={17}>
-            {name}
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+          <Label bold size={15}>
+            {unit.name}
           </Label>
-          <Label tone={p.muted} size={12}>
-            #{u.ordinal}
-          </Label>
+          <View style={{ backgroundColor: p.mutedSurface, borderRadius: 5, paddingHorizontal: 5 }}>
+            <Label size={12} bold tone={p.muted} testID={`portion-label-${unit.id}`}>
+              {ordinal}
+            </Label>
+          </View>
         </View>
-        {u.note ? (
-          <View style={{ flexDirection: 'row', gap: 5, alignItems: 'center' }}>
-            <Icon name="note" size={14} color={p.warning} />
+        {unit.note ? (
+          <View
+            style={{
+              alignSelf: 'flex-start',
+              maxWidth: '100%',
+              backgroundColor: p.sand,
+              borderRadius: 6,
+              paddingHorizontal: 5,
+            }}
+          >
             <Label bold size={14} tone={p.warning}>
-              {u.note}
+              {unit.note}
             </Label>
           </View>
         ) : null}
-        {active && !start && !review ? <Timer unit={u} /> : null}
-        {!active ? (
-          <Label size={13} tone={p.muted}>
-            {finished(u.finishedAt ?? u.submittedAt)}
-          </Label>
-        ) : null}
+        <Label size={12} tone={active && start ? p.warning : p.muted}>
+          {active
+            ? `${c[unit.status as 'PENDING' | 'PREPARING']} · ${elapsed(unit, now)}`
+            : `${order(unit.status === 'READY' ? 'ready' : 'canceled')} · ${finished(unit.finishedAt ?? unit.submittedAt)}`}
+        </Label>
       </View>
       {active && !review ? (
-        s.selected.length ? (
+        choosing ? (
           <Pressable
             testID="toggle-unit"
             accessibilityRole="checkbox"
-            accessibilityLabel={`${name} · ${u.ordinal}`}
-            disabled={!enabled}
-            accessibilityState={{ checked: selected, disabled: !enabled }}
-            onPress={() => board.toggle(u)}
+            accessibilityState={{ checked: selected, disabled: !available || paused }}
+            accessibilityLabel={`${unit.name} · ${ordinal}`}
+            disabled={!available || paused}
+            onPress={() => board.toggle(unit)}
             style={{
-              width: 48,
-              height: 48,
               alignItems: 'center',
               justifyContent: 'center',
-              opacity: enabled ? 1 : 0.27,
+              width: 48,
+              minHeight: 48,
+              opacity: available ? 1 : 0.4,
             }}
           >
             <View
               style={{
                 width: 26,
                 height: 26,
-                borderRadius: 8,
-                borderColor: p.accent,
-                borderWidth: 2,
+                borderWidth: 1,
+                borderColor: p.line,
+                backgroundColor: selected ? p.primary : p.paper,
+                borderRadius: 7,
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: selected ? p.primary : p.paper,
               }}
             >
-              {selected ? <Icon color={p.onPrimary} name="check" size={18} /> : null}
+              {selected ? <Icon name="check" color={p.onPrimary} size={16} /> : null}
             </View>
           </Pressable>
         ) : (
           <Pressable
             testID={start ? 'start' : 'ready'}
             accessibilityRole="button"
-            accessibilityLabel={`${t(start ? 'start' : 'finish')} · ${name} · ${u.position} · ${u.ordinal}`}
-            onPress={() => void board.single(u)}
-            disabled={s.busy || !!s.problem}
+            accessibilityLabel={label}
+            accessibilityState={{ disabled: paused }}
+            disabled={paused}
+            onPress={() => void board.single(unit)}
             style={({ pressed }) => ({
-              maxWidth: '44%',
-              minHeight: 46,
-              borderRadius: 13,
-              alignItems: 'center',
+              minWidth: 60,
+              maxWidth: '42%',
+              minHeight: 48,
               justifyContent: 'center',
-              paddingHorizontal: 12,
-              gap: 5,
+              alignItems: 'center',
               flexDirection: 'row',
-              backgroundColor: start ? p.sand : p.primary,
-              opacity: pressed || s.busy || s.problem ? 0.65 : 1,
+              gap: 4,
+              paddingVertical: 5,
+              paddingHorizontal: 6,
+              borderRadius: 9,
+              borderWidth: 1,
+              borderColor: start ? p.line : p.primary,
+              backgroundColor: start ? p.paper : p.primary,
+              opacity: paused || pressed ? 0.65 : 1,
             })}
           >
-            <Icon name={start ? 'play' : 'check'} size={17} color={start ? p.warning : p.onPrimary} />
-            <Label bold size={15} tone={start ? p.warning : p.onPrimary}>
-              {t(start ? 'start' : 'finish')}
+            <Icon name={start ? 'play' : 'check'} size={15} color={start ? p.accent : p.onPrimary} />
+            <Label size={13} bold tone={start ? p.ink : p.onPrimary}>
+              {action}
             </Label>
           </Pressable>
         )
@@ -139,145 +135,87 @@ function Portion({ u, review }: { u: Unit; review: boolean }) {
   );
 }
 
-function Batch({ rows, review }: { rows: Unit[]; review: boolean }) {
-  const { s, p, t, order, board } = useStation();
-  const first = rows[0],
-    pending = first.status === 'PENDING',
-    active = pending || first.status === 'PREPARING';
-  const select = active && !s.selected.length && !review;
+function Batch({ rows, review, now }: { rows: Unit[]; review: boolean; now: number }) {
+  const { s, p, t, c, board } = useStation();
+  const first = rows[0];
+  const waiting = rows.filter((row) => row.status === 'PENDING');
+  // Header clock uses the oldest waiting portion. Preparation clocks stay on the individual rows.
+  const oldest = waiting.reduce<Unit | undefined>(
+    (prior, row) => (!prior || row.submittedAt < prior.submittedAt ? row : prior),
+    undefined,
+  );
+  const selection = waiting.length ? waiting : rows.filter(activeUnit);
   return (
     <View
       testID="batch"
       style={{
         backgroundColor: p.paper,
-        borderRadius: 18,
-        borderColor: p.line,
+        borderRadius: 11,
         borderWidth: 1,
-        overflow: 'hidden',
+        borderColor: p.line,
+        paddingHorizontal: 8,
+        paddingBottom: 2,
       }}
     >
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 9,
-          paddingHorizontal: 13,
-          paddingVertical: 10,
-        }}
-      >
-        <View
-          style={{
-            backgroundColor: pending ? '#DF942B' : first.status === 'CANCELLED' ? p.alert : p.accent,
-            borderRadius: 4,
-            width: 4,
-            alignSelf: 'stretch',
-          }}
-        />
-        <View style={{ flex: 1 }}>
-          <Label size={19} bold>
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingVertical: 4, gap: 5 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Label size={18} bold>
             {first.position}
           </Label>
-          <Label size={13} tone={p.muted}>
-            {number(first.ticketNo)} · {rows.length} {t('portions')}
+          <Label size={12} tone={p.muted}>
+            {number(first.ticketNo)} · {clock(Date.parse(first.submittedAt))}
           </Label>
         </View>
-        {pending ? <Timer unit={first} /> : null}
-        {!active ? (
-          <Label bold size={14} tone={first.status === 'READY' ? p.accent : p.alert}>
-            {order(first.status === 'READY' ? 'ready' : 'canceled')}
-          </Label>
+        {oldest && !review ? (
+          <View
+            accessible
+            accessibilityLabel={`${c.PENDING} · ${elapsed(oldest, now)}`}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
+          >
+            <Icon name="timer" size={15} color={p.warning} />
+            <Label bold size={14} tone={p.warning}>
+              {elapsed(oldest, now)}
+            </Label>
+          </View>
         ) : null}
-        {select ? (
-          <Tap
+        {selection.length > 0 && !s.selected.length && !review ? (
+          <IconButton
             id="select-batch"
-            icon="select"
-            label={`${t('select')} · ${number(first.ticketNo)}`}
-            iconOnly
-            press={() => board.selectBatch(rows)}
+            name="select"
+            disabled={s.busy || !!s.problem}
+            label={`${t('select')} · ${number(first.ticketNo)} · ${selection.length}`}
+            press={() => board.selectBatch(selection)}
           />
         ) : null}
       </View>
-      {rows.map((u) => (
-        <Portion key={u.id} u={u} review={review} />
+      {rows.map((unit) => (
+        <Portion key={unit.id} unit={unit} review={review} now={now} />
       ))}
     </View>
   );
 }
+
 export function Cards({ units, review = false }: { units: Unit[]; review?: boolean }) {
+  const { s } = useStation();
+  const [now, tick] = useState(Date.now);
+  const ticking = !review && units.some(activeUnit);
+  useEffect(() => {
+    if (!ticking) return;
+    tick(Date.now());
+    const id = setInterval(() => tick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [ticking]);
+  const actual = (s.page?.asOf ?? s.readAt) + Math.max(0, now - s.readAt);
   return (
-    <>
+    <View style={{ gap: 8 }}>
       {batches(units).map(({ id, rows }) => (
-        <Batch key={id} rows={rows} review={review} />
+        <Batch key={id} rows={rows} review={review} now={actual} />
       ))}
-    </>
+    </View>
   );
 }
 
 export function Queue() {
-  const { p, c, order, s, wide, board } = useStation();
-  const units = s.page?.units ?? [];
-  const counts = s.page?.counts;
-  const status = s.filters.status;
-  const history = s.filters.view === 'history';
-  if (history) return <Cards units={units} />;
-  return (
-    <View style={{ flexDirection: wide && !status ? 'row' : 'column', gap: 18 }}>
-      {(['PENDING', 'PREPARING'] as const)
-        .filter((phase) => !status || phase === status)
-        .map((phase) => {
-          const pending = phase === 'PENDING',
-            tone = pending ? p.warning : p.accent;
-          const total = pending ? counts?.pending : counts?.preparing;
-          const rows = units.filter((u) => u.status === phase);
-          if (!wide && !rows.length && !status) return null;
-          return (
-            <View key={phase} style={{ flex: wide && !status ? 1 : undefined, gap: 10 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 3 }}>
-                <Icon name={pending ? 'timer' : 'PRODUCTION'} size={22} color={tone} />
-                <Label bold size={18}>
-                  {c[phase]}
-                </Label>
-                <View
-                  style={{
-                    backgroundColor: pending ? p.sand : p.tint,
-                    borderRadius: 10,
-                    paddingHorizontal: 10,
-                    paddingVertical: 2,
-                  }}
-                >
-                  <Label bold tone={tone} testID={pending ? 'pending-count' : 'preparing-count'}>
-                    {total ?? 0}
-                  </Label>
-                </View>
-              </View>
-              <Cards units={rows} />
-              {rows.length === 0 && units.length > 0 ? (
-                <View
-                  style={{
-                    paddingVertical: 24,
-                    gap: 10,
-                    alignItems: 'center',
-                    backgroundColor: p.paper,
-                    borderColor: p.line,
-                    borderWidth: 1,
-                    borderRadius: 16,
-                  }}
-                >
-                  <Label tone={p.muted}>
-                    {s.filters.search
-                      ? order('noMatch')
-                      : total && s.page?.nextCursor
-                        ? order('more')
-                        : c.empty}
-                  </Label>
-                  {total && s.page?.nextCursor ? (
-                    <Tap id="more-phase" label={order('more')} icon="down" press={() => void board.more()} />
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-          );
-        })}
-    </View>
-  );
+  const { s } = useStation();
+  return <Cards units={s.page?.units ?? []} />;
 }

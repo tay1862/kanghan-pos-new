@@ -107,7 +107,6 @@ export class Session {
       view.pending ||
       view.cart.lines.length ||
       view.cachedAt ||
-      view.simulated ||
       !view.ticket?.portionCount
     )
       return;
@@ -244,7 +243,6 @@ export class Session {
   constructor(
     private api: SessionApi,
     private vault: Vault,
-    readonly demo = false,
     private uuid = (): string => crypto.randomUUID(),
   ) {}
   snapshot = () => this.state;

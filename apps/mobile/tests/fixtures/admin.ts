@@ -5,9 +5,9 @@ import {
   type AdminEntry,
   type MenuProduct,
 } from '@kanghan/contracts';
-import { OrderIssue } from '../orders/gateway';
-import type { CategoryEntry, StationEntry } from './catalog-form';
-import type { AdminApi } from './gateway';
+import { OrderIssue } from '../../src/orders/gateway';
+import type { CategoryEntry, StationEntry } from '../../src/admin/catalog-form';
+import type { AdminApi } from '../../src/admin/gateway';
 
 type Product = Extract<AdminEntry, { kind: 'product' }>;
 type Staff = Extract<AdminEntry, { kind: 'staff' }>;
@@ -23,7 +23,7 @@ export class SampleAdministration {
     {
       kind: 'staff',
       id: '24000000-0000-4000-8000-000000000001',
-      username: 'staff.demo',
+      username: 'staff.test',
       name: 'ດາວ',
       active: true,
       version: 1,
@@ -33,7 +33,7 @@ export class SampleAdministration {
     {
       kind: 'staff',
       id: '24000000-0000-4000-8000-000000000002',
-      username: 'kitchen.demo',
+      username: 'kitchen.test',
       name: 'ຄຳຫຼ້າ',
       active: true,
       version: 1,

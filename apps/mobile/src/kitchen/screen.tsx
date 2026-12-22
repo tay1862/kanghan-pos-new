@@ -21,12 +21,12 @@ import { Filters, Tabs } from './toolbar';
 
 type Props = { home: Home; session: Session; board: Board; locale: Locale; select: (locale: Locale) => void };
 function Header({ home, session, locale }: Pick<Props, 'home' | 'session' | 'locale'>) {
-  const { s, p, board, c, demo, t } = useStation();
+  const { s, p, board, c } = useStation();
   const [choose, show] = useState(false);
   const locked = s.selected.length > 0 || !!s.pending || !!s.product;
   const multiple = s.stations.length > 1 && !locked;
   const name = (station: typeof s.active) =>
-    demo && station ? t(station.id === 'bar' ? 'bar' : 'kitchen') : (station?.name ?? c.work);
+    station?.name ?? c.work;
   return (
     <View style={{ backgroundColor: p.paper }}>
       <View
@@ -58,7 +58,7 @@ function Header({ home, session, locale }: Pick<Props, 'home' | 'session' | 'loc
             onPress={() => show(!choose)}
           >
             <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-              <Icon name="PRODUCTION" size={22} color={p.accent} />
+              <Icon name="PRODUCTION" size={18} color={p.accent} />
               <Label bold size={20}>
                 {name(s.active)}
               </Label>
@@ -124,7 +124,7 @@ function Header({ home, session, locale }: Pick<Props, 'home' | 'session' | 'loc
                   alignItems: 'center',
                   flexDirection: 'row',
                   paddingHorizontal: 17,
-                  borderRadius: 13,
+                  borderRadius: 10,
                   gap: 12,
                   backgroundColor: station.id === s.active?.id ? p.tint : p.paper,
                 }}
@@ -213,8 +213,8 @@ function Body({ session }: { session: Session }) {
         width: '100%',
         alignSelf: 'center',
         maxWidth: compact ? 600 : wide && !s.filters.status ? 1170 : 740,
-        padding: wide ? 24 : 14,
-        gap: 15,
+        padding: wide ? 16 : 9,
+        gap: 8,
         paddingBottom: 34,
       }}
       keyboardShouldPersistTaps="handled"
@@ -242,7 +242,7 @@ function Body({ session }: { session: Session }) {
         </Panel>
       ) : s.review ? (
         <>
-          <Label size={22} bold>
+          <Label size={18} bold>
             {t('review')}
           </Label>
           <Cards units={s.selected} review />
@@ -265,7 +265,7 @@ function Body({ session }: { session: Session }) {
               style={{
                 alignItems: 'center',
                 backgroundColor: p.tint,
-                borderRadius: 13,
+                borderRadius: 10,
                 flexDirection: 'row',
                 padding: 10,
                 gap: 8,
@@ -326,7 +326,7 @@ export function Kitchen({ board, home, session, locale, select }: Props) {
     };
   }, [board]);
   return (
-    <StationContext.Provider value={{ board, s, locale, demo: session.demo, wide }}>
+    <StationContext.Provider value={{ board, s, locale, wide }}>
       <Surface home={home} session={session} locale={locale} select={select} />
     </StationContext.Provider>
   );

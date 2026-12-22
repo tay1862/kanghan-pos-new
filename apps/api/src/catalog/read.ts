@@ -16,12 +16,14 @@ type ProductRow = {
   primaryStationId: string | null;
   defaultStationId: string | null;
   routes: string;
+  imageUrl?: string | null;
 };
 type Route = { id: string; name: string; active: number; primaryRoute: number };
 
 // Both menu pages and order submission use this exact priority order.
-const products = `SELECT p.id,p.name,p.names_json AS namesJson,p.category_id AS categoryId,c.name AS categoryName,p.price_lak AS priceLak,
+const products = (images = false) => `SELECT p.id,p.name,p.names_json AS namesJson,p.category_id AS categoryId,c.name AS categoryName,p.price_lak AS priceLak,
   p.available,p.version,p.primary_station_id AS primaryStationId,c.default_station_id AS defaultStationId,
+  ${images ? 'p.image_url AS imageUrl,' : ''}
   (SELECT json_group_array(json_object('id',id,'name',name,'active',enabled,'primaryRoute',is_primary))
     FROM (SELECT s.id,s.name,s.active AND s.archived_at IS NULL AS enabled,r.is_primary
       FROM product_stations r JOIN stations s ON s.location_id=r.location_id AND s.id=r.station_id
@@ -42,7 +44,7 @@ function resolve(row: ProductRow) {
 export async function orderProducts(db: Db, location: string, ids: string[]) {
   const { results } = await statement(
     db,
-    `${products} AND p.id IN (SELECT value FROM json_each(?))`,
+    `${products()} AND p.id IN (SELECT value FROM json_each(?))`,
     location,
     JSON.stringify(ids),
   ).all<ProductRow>();
@@ -54,7 +56,7 @@ export function registerMenu(app: Hono<Env>) {
     requireRole(c, 'OWNER', 'STAFF');
     const query = catalogQuery.safeParse(c.req.query());
     if (!query.success) throw new ApiError('INVALID_INPUT', 400);
-    const { after, limit, search, category, ids } = query.data;
+    const { after, limit, search, category, ids, images } = query.data;
     let selected: string | null = null;
     if (ids !== undefined) {
       try {
@@ -69,7 +71,7 @@ export function registerMenu(app: Hono<Env>) {
       statement(db, 'SELECT catalog_version AS version FROM business_locations WHERE id=?', location),
       statement(
         db,
-        `${products} AND p.id>?
+        `${products(images === '1')} AND p.id>?
         AND (? IS NULL OR p.category_id=?)
         AND (? IS NULL OR p.id IN (SELECT value FROM json_each(?)))
         AND (?='' OR instr(lower(p.name),lower(?))>0 OR EXISTS(

@@ -1,7 +1,7 @@
 import type { MenuProduct } from '@kanghan/contracts';
-import { ClientError } from '../api';
-import { type Detail, OrderIssue, type Portion } from '../orders/gateway';
-import type { Change, Query, StationApi, Unit } from './gateway';
+import { ClientError } from '../../src/api';
+import { type Detail, OrderIssue, type Portion } from '../../src/orders/gateway';
+import type { Change, Query, StationApi, Unit } from '../../src/kitchen/gateway';
 
 const kitchen = { id: 'kitchen', name: 'ຄົວຫຼັກ' },
   bar = { id: 'bar', name: 'ບານ້ຳ' };

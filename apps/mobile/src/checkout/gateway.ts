@@ -154,7 +154,7 @@ export function checkoutApi(id: string, call: Call): CheckoutApi {
   const base = `/tickets/${id}`;
   return {
     async load() {
-      const ticket = ticketDetail.parse(await call(base));
+      const ticket = ticketDetail.parse(await call(`${base}?ordinals=1`));
       if (ticket.mergedInto || ticket.status === 'CANCELLED') throw new OrderIssue('TICKET_CONFLICT');
       const result =
         ticket.status === 'CHECKOUT' || ticket.status === 'CLOSED'

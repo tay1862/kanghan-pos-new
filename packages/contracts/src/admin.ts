@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { productImage } from './catalog.ts';
 
 const id = z.string().min(1).max(80);
 const version = z.number().int().positive();
@@ -94,6 +95,7 @@ export const adminChange = z.discriminatedUnion('action', [
     names: z.strictObject({ th: label.optional(), en: label.optional() }),
     categoryId: id,
     priceLak: price,
+    imageUrl: productImage.nullable().optional(),
     primaryStationId: id.nullable(),
     fallbackStationIds: uniqueIds(8),
     available: z.boolean(),
@@ -126,6 +128,7 @@ export const adminChange = z.discriminatedUnion('action', [
 ]);
 
 export const adminQuery = z.strictObject({
+  images: z.literal('1').optional().describe('Include the public photo URL for products.'),
   kind: adminKind,
   after: z.string().max(80).default(''),
   search: z.string().trim().max(80).default(''),
@@ -158,6 +161,7 @@ export const adminEntry = z.discriminatedUnion('kind', [
     categoryId: id,
     categoryName: z.string(),
     priceLak: price,
+    imageUrl: productImage.nullable().optional(),
     primaryStationId: id.nullable(),
     fallbackStationIds: uniqueIds(8),
     destinationName: z.string().nullable(),

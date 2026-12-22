@@ -64,12 +64,15 @@ export function elapsed(unit: Unit, now: number) {
 export function batches(units: Unit[]) {
   const result = new Map<string, Unit[]>();
   for (const unit of units) {
-    const key = JSON.stringify([unit.ticketId, unit.batchId, unit.status]);
+    const key = JSON.stringify([unit.ticketId, unit.batchId]);
     const rows = result.get(key) ?? [];
     rows.push(unit);
     result.set(key, rows);
   }
   return [...result].map(([id, rows]) => {
+    if (rows.every((row) => row.batchOrdinal !== undefined)) {
+      return { id, rows: rows.sort((a, b) => (a.batchOrdinal ?? 0) - (b.batchOrdinal ?? 0)) };
+    }
     const groups = new Map<string, Unit[]>();
     for (const row of rows) {
       const siblings = groups.get(row.itemId) ?? [];

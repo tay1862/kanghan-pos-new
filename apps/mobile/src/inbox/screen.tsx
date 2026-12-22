@@ -49,7 +49,7 @@ function Detail({ box, home, session, locale, state: s }: Omit<Props, 'select'> 
   const detail = s.detail;
   if (!s.selected)
     return (
-      <View style={{ alignItems: 'center', gap: 14, paddingVertical: 38 }}>
+      <View style={{ alignItems: 'center', gap: 8, paddingVertical: 38 }}>
         <Icon name="bell" size={30} color={p.accent} />
         <Label tone={p.muted}>{t('pick')}</Label>
       </View>
@@ -70,7 +70,7 @@ function Detail({ box, home, session, locale, state: s }: Omit<Props, 'select'> 
       </View>
     );
   return (
-    <View testID="notice-detail" style={{ gap: 14 }}>
+    <View testID="notice-detail" style={{ gap: 8 }}>
       {!detail.tickets.length ? <Label tone={p.muted}>{t('restricted')}</Label> : null}
       {detail.tickets.map(({ ticketId, ticketNo, position, stationNames }) => (
         <View key={ticketNo} style={{ gap: 12 }}>
@@ -277,8 +277,7 @@ export function Notifications(props: Props) {
                       </Label>
                       {!i && !s.offline ? (
                         <Badge
-                          gold={session.demo}
-                          text={session.demo ? c.demo : s.live ? t('live') : t('polling')}
+                          text={s.live ? t('live') : t('polling')}
                         />
                       ) : null}
                     </View>

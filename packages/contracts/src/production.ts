@@ -47,6 +47,7 @@ const pageCursor = z.string().max(61).refine(value => {
   return parts.length === 2 && stamp.safeParse(parts[0]).success && unitId.safeParse(parts[1]).success;
 }).describe('Use nextCursor from the previous page with the same filters.');
 export const stationQuery = z.strictObject({
+  ordinals: z.literal('1').optional().describe('Include stable portion numbers within each submitted round.'),
   status: phase.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(100),
   search: z.string().trim().max(80).refine(value => !/\p{Cc}/u.test(value)).default(''),
@@ -59,7 +60,7 @@ export const stationQueue = z.strictObject({
   station, asOf: z.number().int().nonnegative(),
   counts: z.strictObject({ pending: z.number().int().nonnegative(), preparing: z.number().int().nonnegative() }),
   units: z.array(unit.omit({ stationId: true }).extend({
-    ordinal: version, itemId: z.uuid(), batchId: z.uuid(), name: z.string(), note: z.string(),
+    ordinal: version, batchOrdinal: version.optional(), itemId: z.uuid(), batchId: z.uuid(), name: z.string(), note: z.string(),
     ticketId: z.uuid(), ticketNo: version, position: z.string(),
     submittedAt: stamp, startedAt: stamp.nullable(), finishedAt: stamp.nullable(),
   })).max(100),

@@ -1,12 +1,14 @@
 {
   "name": "@kanghan/mobile",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "main": "index.tsx",
   "scripts": {
     "check:deps": "expo install --check",
     "export:smoke": "expo export --platform android --platform ios --output-dir dist --max-workers 1 && bun tests/check-export-fonts.ts",
-    "demo": "bun tests/build-demo.ts"
+    "check:release": "bun tests/check-release-config.ts",
+    "eas-build-post-install": "bun run check:release",
+    "export:release": "bun run check:release && bun run export:smoke && bun tests/check-release-export.ts"
   },
   "dependencies": {
     "@expo-google-fonts/noto-sans-lao": "0.4.2",
@@ -15,7 +17,6 @@
     "@kanghan/domain": "workspace:*",
     "expo": "58.1.3",
     "expo-crypto": "58.0.9",
-    "expo-dev-client": "58.0.23",
     "expo-font": "58.0.12",
     "expo-secure-store": "58.0.4",
     "expo-sqlite": "58.0.19",

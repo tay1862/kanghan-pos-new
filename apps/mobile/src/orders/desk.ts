@@ -11,7 +11,7 @@ import {
   openDayInput,
 } from '@kanghan/contracts';
 import { ClientError } from '../api';
-import { type Basket, add, edit, empty, makeBody, reprice } from './basket';
+import { type Basket, add, edit, empty, makeBody, reprice, splitOne } from './basket';
 import {
   type Change,
   type Detail,
@@ -60,7 +60,6 @@ export type DeskState = {
   needsReview?: boolean;
   cachedAt?: number;
   checkDraft?: boolean;
-  simulated?: boolean;
   drafts?: DraftRecord[];
   outbox?: QueueView;
   record?: DraftRecord;
@@ -162,8 +161,7 @@ export class Desk {
       return;
     }
     if (this.state.saving === 'failed') return this.set({ problem: 'storage' });
-    if (!this.state.outbox?.jobs.length) this.reads.disconnected = false;
-    this.state = { ...initial(), simulated: this.reads.disconnected, outbox: this.state.outbox };
+    this.state = { ...initial(), outbox: this.state.outbox };
     this.set({});
     this.leave();
   }
@@ -175,7 +173,7 @@ export class Desk {
     void this.reads.invalidate()?.catch(() => this.set({ cacheFailed: true }));
   }
   private get stale() {
-    return !!(this.state.cachedAt || this.state.simulated || this.state.checkDraft);
+    return !!(this.state.cachedAt || this.state.checkDraft);
   }
   // A slow write for the previous line or ticket may never replace a newer save indicator.
   private persist(cart: Basket) {
@@ -219,7 +217,7 @@ export class Desk {
   }
   foreground(active: boolean) {
     this.foregrounded = active && !this.disposed;
-    return this.queue?.foreground(this.foregrounded && !this.reads.disconnected);
+    return this.queue?.foreground(this.foregrounded);
   }
   syncQueue() {
     if (!this.disposed && this.foregrounded) return this.queue?.sync();
@@ -232,12 +230,12 @@ export class Desk {
     if (this.disposed) return;
     if (mode === 'review' && !this.state.outbox?.jobs.some((row) => row.id === job.id)) {
       await this.detail(job.id);
-      if (this.state.record?.reviewRequired && !this.reads.disconnected) await this.review();
+      if (this.state.record?.reviewRequired) await this.review();
     } else if (mode === 'cancel' || mode === 'retry' || mode === 'check')
       await this.tickets(this.state.query);
   }
   get canQueue() {
-    const { ticket, cart, needsReview, record, cachedAt, checkDraft, simulated, problem, saving } =
+    const { ticket, cart, needsReview, record, cachedAt, checkDraft, problem, saving } =
       this.state;
     if (
       !this.shelf ||
@@ -252,7 +250,7 @@ export class Desk {
     )
       return false;
     if (cachedAt && (Date.now() < cachedAt || Date.now() - cachedAt >= maxAge)) return false;
-    return !!(cachedAt || simulated || problem === 'offline' || (!this.shelf.demo && !checkDraft));
+    return !!(cachedAt || problem === 'offline' || !checkDraft);
   }
   previewQueue() {
     const { ticket, cart, page } = this.state;
@@ -349,25 +347,6 @@ export class Desk {
     if (page === 'tickets') return this.tickets(query);
     if (page === 'menu' && ticket) return this.detail(ticket.id, true);
     if (ticket) return this.detail(ticket.id);
-  }
-  async toggleConnection() {
-    if (!this.shelf?.demo || this.blocked || !['menu', 'detail', 'cart', 'tickets'].includes(this.state.page))
-      return;
-    this.reads.disconnected = !this.reads.disconnected;
-    const { page, query, filter, ticket, cart } = this.state;
-    this.set({
-      simulated: this.reads.disconnected,
-      problem: undefined,
-      checkDraft: this.state.checkDraft || !!cart.lines.length,
-    });
-    await this.foreground(this.foregrounded);
-    if (this.disposed) return;
-    if (page === 'tickets') return this.tickets(query);
-    if (page === 'detail' && ticket) return this.detail(ticket.id);
-    if (page === 'menu' && !this.reads.disconnected && !cart.lines.length && ticket)
-      return this.detail(ticket.id, true);
-    if (page === 'menu') return this.menu(filter);
-    if (page === 'cart' && !this.reads.disconnected) return this.review();
   }
   private restore(record: DraftRecord, ticket?: Detail, cachedAt?: number) {
     const { command } = record;
@@ -534,7 +513,7 @@ export class Desk {
     if (!id) return;
     await this.read(async () => {
       // Fresh detail and an explicit list of every product. Cached pages never authorize a write.
-      const current = await this.reads.live(() => this.api.detail(id));
+      const current = await this.api.detail(id);
       if (
         current.id !== id ||
         !editable(current) ||
@@ -544,7 +523,7 @@ export class Desk {
         throw new OrderIssue('TICKET_CONFLICT');
       if (this.disposed) return;
       const ids = [...new Set(cart.lines.map((line) => line.product.id))];
-      const page = await this.reads.live(() => this.api.menu({ ids }));
+      const page = await this.api.menu({ ids });
       if (
         page.nextCursor ||
         page.products.some((p) => !ids.includes(p.id)) ||
@@ -599,6 +578,17 @@ export class Desk {
       this.persist(cart);
     } catch (e) {
       this.error(e);
+    }
+  }
+  splitPortion(lineId: number) {
+    if (this.blocked || !this.state.ticket || !['cart', 'menu'].includes(this.state.page)) return;
+    try {
+      const { cart, id } = splitOne(this.state.cart, lineId);
+      this.set({ cart, problem: undefined, checkDraft: this.stale });
+      this.persist(cart);
+      return id;
+    } catch (error) {
+      this.error(error);
     }
   }
   show(page: 'move' | 'cart' | 'day' | 'void', unit?: Portion) {
@@ -753,10 +743,6 @@ export class Desk {
     await this.deliver(draft, true);
   }
   async retry() {
-    if (this.state.simulated && this.state.pending && this.shelf?.demo && !this.state.busy) {
-      this.reads.disconnected = false;
-      this.set({ simulated: false });
-    }
     if (this.state.pending && !this.state.busy && !this.disposed) await this.deliver(this.state.pending);
   }
   private async deliver(draft: Draft, first = false) {
@@ -774,7 +760,7 @@ export class Desk {
         }
         if (this.disposed) return;
       }
-      const receipt = await this.reads.live(() => this.api.commit(change, key));
+      const receipt = await this.api.commit(change, key);
       if (change.kind === 'send' && this.shelf) {
         if (receipt.ticket !== change.ticket || !receipt.batch) throw new ClientError('protocol');
         await this.shelf.remove(change.ticket, key).catch(() => this.set({ cacheFailed: true }));

@@ -1,31 +1,31 @@
-import { archive } from './offline/archive';
-import { adminReceipts } from './admin/gateway';
-import { memoryStorage } from './offline/storage';
-import { SampleRestaurant, sampleId } from './orders/sample';
+import { archive } from '../../src/offline/archive';
+import { adminReceipts } from '../../src/admin/gateway';
+import { memoryStorage } from './storage';
+import { SampleRestaurant, sampleId } from './orders';
 import type { Assignment, VenueRole } from '@kanghan/contracts';
-import { ClientError, type SessionApi } from './api';
-import { Session } from './session';
+import { ClientError, type SessionApi } from '../../src/api';
+import { Session } from '../../src/session';
 
 const profiles = {
-  OWNER: { username: 'owner.demo', name: 'ມະນີ', roles: ['OWNER', 'STAFF'] },
-  STAFF: { username: 'staff.demo', name: 'ດາວ', roles: ['STAFF'] },
-  PRODUCTION: { username: 'kitchen.demo', name: 'ຄຳຫຼ້າ', roles: ['PRODUCTION'] },
+  OWNER: { username: 'owner.test', name: 'ມະນີ', roles: ['OWNER', 'STAFF'] },
+  STAFF: { username: 'staff.test', name: 'ດາວ', roles: ['STAFF'] },
+  PRODUCTION: { username: 'kitchen.test', name: 'ຄຳຫຼ້າ', roles: ['PRODUCTION'] },
 } as const;
 export const sampleName = (role: VenueRole) => profiles[role].username;
 // Preview data lives only in this process, with no HTTP client or device storage.
-export function createDemo(uuid = sampleId) {
+export function testSession(uuid = sampleId) {
   const restaurant = new SampleRestaurant(true, uuid),
     river = new SampleRestaurant(false, uuid);
   const venue = (active: Assignment) => (active.locationId === 'river' ? river : restaurant);
   const storage = memoryStorage();
-  const local = archive(storage, Date.now, true);
+  const local = archive(storage);
   const receipts = adminReceipts(storage);
   const api: SessionApi = {
     admin: (user, active) => {
       if (user !== profiles.OWNER.username || active.role !== 'OWNER') throw new ClientError('denied');
-      return { api: venue(active).administration.api(), receipts: receipts('demo', user, active.locationId) };
+      return { api: venue(active).administration.api(), receipts: receipts('fixture', user, active.locationId) };
     },
-    localOrders: (user, role) => local.scope('demo', user, role),
+    localOrders: (user, role) => local.scope('fixture', user, role),
     async login(username) {
       if (!Object.values(profiles).some((p) => p.username === username)) throw new ClientError('invalid');
       return username;
@@ -66,7 +66,6 @@ export function createDemo(uuid = sampleId) {
       async save() {},
       async clear() {},
     },
-    true,
     uuid,
   );
 }

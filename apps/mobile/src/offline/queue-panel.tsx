@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { amount, count } from '../orders/basket';
 import { Label, Tap, useDesk } from '../orders/components';
-import { Food } from '../orders/food';
 import { money, number, problemText } from '../orders/labels';
 import { Icon } from '../ui';
 import type { Job } from './archive';
@@ -13,7 +12,7 @@ const row = { flexDirection: 'row', alignItems: 'center', gap: 9 } as const;
 const spread = { ...row, flexWrap: 'wrap', justifyContent: 'space-between' } as const;
 
 function QueueCard({ job }: { job: Job }) {
-  const { s, desk, t, p, locale, demo } = useDesk();
+  const { s, desk, t, p, locale } = useDesk();
   const [cancel, ask] = useState(false);
   const { cart, position, no, dispatch } = job;
   const { attempts, hold, at } = dispatch;
@@ -26,16 +25,16 @@ function QueueCard({ job }: { job: Job }) {
     <View
       testID={`queued-${no}`}
       style={{
-        borderRadius: 20,
+        borderRadius: 11,
         overflow: 'hidden',
         borderWidth: 1,
         borderColor: p.line,
         backgroundColor: p.paper,
       }}
     >
-      <View style={{ backgroundColor: '#09493F', padding: 16, gap: 10 }}>
+      <View style={{ backgroundColor: p.mutedSurface, padding: 9, gap: 10 }}>
         <View style={spread}>
-          <Label tone="white" size={19} bold>
+          <Label tone={p.ink} size={19} bold>
             {position} · {number(no)}
           </Label>
           <View
@@ -43,23 +42,23 @@ function QueueCard({ job }: { job: Job }) {
             style={{
               ...row,
               gap: 5,
-              backgroundColor: '#FFEDCC',
+              backgroundColor: p.sand,
               borderRadius: 16,
               paddingHorizontal: 10,
               paddingVertical: 5,
             }}
           >
-            <Icon name={hold ? 'lock' : 'timer'} size={16} color="#844300" />
-            <Label testID={`queue-state-${no}`} bold size={13} tone="#844300">
+            <Icon name={hold ? 'lock' : 'timer'} size={16} color={p.warning} />
+            <Label testID={`queue-state-${no}`} bold size={13} tone={p.warning}>
               {t(status)}
             </Label>
           </View>
         </View>
         <View style={spread}>
-          <Label tone="#D3F1E9" size={14}>
+          <Label tone={p.muted} size={14}>
             {t('queueTime')} {time} · {count(cart)} {t('count')}
           </Label>
-          <Label tone="white" bold size={20}>
+          <Label tone={p.ink} bold size={20}>
             {money(amount(cart))}
           </Label>
         </View>
@@ -67,7 +66,6 @@ function QueueCard({ job }: { job: Job }) {
       <View style={{ padding: 15, gap: 12 }}>
         {cart.lines.map(({ id, product, quantity, note }) => (
           <View key={id} style={row}>
-            <Food small id={demo ? product.id : undefined} />
             <View style={{ flex: 1 }}>
               <Label bold>
                 {product.names[locale] || product.name} × {quantity}
@@ -163,7 +161,7 @@ export function QueuePanel() {
               {t('orderQueue')} · {box.jobs.length}
             </Label>
           </View>
-          {!s.simulated && !box.current && box.jobs.some((j) => !j.dispatch.hold) ? (
+          {!box.current && box.jobs.some((j) => !j.dispatch.hold) ? (
             <Tap id="sync-queue" icon="refresh" label={t('syncNow')} press={() => void desk.syncQueue()} />
           ) : null}
         </View>
@@ -187,14 +185,14 @@ export function QueuePanel() {
             style={({ pressed }) => ({
               ...row,
               padding: 15,
-              borderRadius: 18,
+              borderRadius: 11,
               backgroundColor: p.tint,
               opacity: pressed ? 0.75 : 1,
             })}
           >
             <View
               style={{
-                borderRadius: 20,
+                borderRadius: 11,
                 width: 38,
                 height: 38,
                 alignItems: 'center',

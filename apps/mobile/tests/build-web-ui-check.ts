@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { nativeFonts } from '../src/typography';
 
 const build = await Bun.build({
-  entrypoints: [join(import.meta.dir, 'web.tsx')],
+  entrypoints: [join(import.meta.dir, 'signed-web.tsx')],
   minify: true,
   format: 'iife',
   target: 'browser',
@@ -22,7 +22,7 @@ const build = await Bun.build({
   ],
 });
 if (!build.success || build.outputs.length !== 1)
-  throw new AggregateError(build.logs, 'Offline demo build failed');
+  throw new AggregateError(build.logs, 'Signed UI test build failed');
 const source = await build.outputs[0].text();
 const fonts: string[] = [];
 for (const lang of ['lao', 'thai'] as const) {
@@ -41,10 +41,12 @@ for (const lang of ['lao', 'thai'] as const) {
 const html = `<!doctype html>
 <html lang="lo"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
-<title>Kanghan POS · ທົດລອງ</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: https://media.example.test; font-src data:; base-uri 'none'; form-action 'none'">
+<title>Kanghan POS</title>
 <style>${fonts.join('\n')}
-html,body,#root{margin:0;height:100%;background:#093d36}#root{display:flex;flex-direction:column}
+html,body,#root{margin:0;height:100%;background:#ffffff}#root{display:flex;flex-direction:column}
 [role=button]:focus-visible{outline:3px solid #e78a26;outline-offset:2px}
 </style></head><body><div id="root"></div><script>${source.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
-await Bun.write(process.argv[2] ?? 'dist/demo.html', html);
+const target = process.argv[2];
+if (!target) throw new Error('Provide an output path in the temporary test directory.');
+await Bun.write(target, html);

@@ -7,64 +7,64 @@ import { Amount, Problem, Rule, line, useTill } from './controls';
 import type { Account, Bill } from './gateway';
 
 export function Balance({ account, compact }: { account: Account; compact: boolean }) {
-  const { c, t } = useTill();
+  const { c, t, p } = useTill();
   const { sheet, ticket } = account;
   const closed = sheet.status === 'CLOSED';
   const paid = sheet.dueLak === 0;
   return (
-    <View style={{ backgroundColor: '#09584A', borderRadius: 21, padding: compact ? 15 : 19, gap: 6 }}>
+    <View style={{ backgroundColor: p.mutedSurface, borderRadius: 12, padding: compact ? 10 : 13, gap: 6 }}>
       <View style={line}>
         <View style={{ flexDirection: 'row', gap: 7, alignItems: 'center', flexShrink: 1 }}>
-          <Icon name={closed ? 'check' : 'wallet'} size={22} color="#ffd18b" />
-          <Label bold tone="#fff" size={17}>
+          <Icon name={closed ? 'check' : 'wallet'} size={22} color={p.accent} />
+          <Label bold tone={p.ink} size={17}>
             {ticket.position} · {number(ticket.ticketNo)}
           </Label>
         </View>
-        <Label tone="#ffdb94" bold size={14}>
+        <Label tone={p.accent} bold size={14}>
           {closed ? c.CLOSED : paid ? t('settled') : c[sheet.status]}
         </Label>
       </View>
       <View style={compact ? line : { gap: 6 }}>
-        <Label size={14} tone="#d1f5e6">
+        <Label size={14} tone={p.muted}>
           {closed ? t('net') : t('due')}
         </Label>
-        <Label size={compact ? 24 : 32} tone="#fff" bold testID="balance">
+        <Label size={compact ? 24 : 32} tone={p.ink} bold testID="balance">
           {money(closed ? sheet.netLak : sheet.dueLak)}
         </Label>
       </View>
       {compact ? null : (
         <>
-          <View style={{ height: 1, backgroundColor: '#38796d', marginVertical: 4 }} />
+          <View style={{ height: 1, backgroundColor: p.line, marginVertical: 4 }} />
           <View style={line}>
-            <Label tone="#d1f5e6" size={14}>
+            <Label tone={p.muted} size={14}>
               {t('total')}
             </Label>
-            <Label bold tone="#ffffff">
+            <Label bold tone={p.ink}>
               {money(sheet.itemSubtotalLak)}
             </Label>
           </View>
           <View style={line}>
-            <Label tone="#d1f5e6" size={14}>
+            <Label tone={p.muted} size={14}>
               {t('paid')}
             </Label>
-            <Label bold tone="#ffffff">
+            <Label bold tone={p.ink}>
               {money(sheet.paidLak)}
             </Label>
           </View>
           {sheet.refundedLak ? (
             <View style={line}>
-              <Label tone="#ffdb94" size={14}>
+              <Label tone={p.accent} size={14}>
                 {t('returned')}
               </Label>
-              <Label bold tone="#ffdb94">
+              <Label bold tone={p.accent}>
                 −{money(sheet.refundedLak)}
               </Label>
             </View>
           ) : null}
           {!closed && sheet.pendingCount ? (
             <View style={{ ...line, justifyContent: 'flex-start', marginTop: 4 }}>
-              <Icon name="PRODUCTION" color="#ffdb94" size={18} />
-              <Label size={13} tone="#ffdb94">
+              <Icon name="PRODUCTION" color={p.accent} size={18} />
+              <Label size={13} tone={p.accent}>
                 {c.work} · {sheet.pendingCount}
               </Label>
             </View>
@@ -86,7 +86,7 @@ function Portions({ ids }: { ids: string[] }) {
             <View style={{ flex: 1 }}>
               <Label bold>
                 {u.names[locale] || u.name}
-                {u.quantity > 1 ? ` · ${u.ordinal}/${u.quantity}` : ''}
+                {u.batchOrdinal ? ` · ${String(u.batchOrdinal).padStart(2, '0')}` : ''}
               </Label>
               {u.note ? (
                 <Label size={13} tone={p.muted}>

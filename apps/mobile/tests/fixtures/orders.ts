@@ -1,9 +1,9 @@
-import { SampleCheckout } from '../checkout/sample';
-import { SampleAdministration } from '../admin/sample';
-import { SampleInbox } from '../inbox/sample';
-import { SampleKitchen } from '../kitchen/sample';
+import { SampleCheckout } from './checkout';
+import { SampleAdministration } from './admin';
+import { SampleInbox } from './inbox';
+import { SampleKitchen } from './kitchen';
 import type { MenuProduct, SubmitOrder } from '@kanghan/contracts';
-import type { Overview } from '../api';
+import type { Overview } from '../../src/api';
 import {
   type Detail,
   type OrdersApi,
@@ -13,7 +13,7 @@ import {
   type MenuSearch,
   type Tickets,
   OrderIssue,
-} from './gateway';
+} from '../../src/orders/gateway';
 
 // Local examples only. The web demo works in a file viewer without a secure browser context.
 let counter = 0;
@@ -63,7 +63,6 @@ const dishes = [
   item('lemon', 2, 'ນ້ຳໝາກນາວ', 'Lime soda', 'มะนาวโซดา', 18000),
   item('plain', 0, 'ເຂົ້າຈ້າວ', 'Steamed rice', 'ข้าวสวย', 10000),
 ];
-export const sampleDish = (name: string) => dishes.find((d) => d.name === name);
 const now = () => new Date().toISOString();
 const selectable = (t: Detail) => t.status === 'OPEN' || t.status === 'BILL_REQUESTED';
 function totals(ticket: Detail) {

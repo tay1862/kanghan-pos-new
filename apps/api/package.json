@@ -7,7 +7,8 @@
     "openapi:tickets": "bun scripts/openapi-tickets.ts",
     "check:bundle": "wrangler deploy --dry-run --env= --outdir dist",
     "check:environments": "bash tests/check-environments.sh",
-    "check:local-api": "bash tests/run-local.sh"
+    "check:local-api": "bash tests/run-local.sh",
+    "provision:owner": "bun scripts/provision-owner.ts"
   },
   "dependencies": {
     "@kanghan/contracts": "workspace:*",

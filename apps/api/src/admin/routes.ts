@@ -12,7 +12,7 @@ function readScope(c: C) {
 async function list(c: C) {
   const query = adminQuery.safeParse(c.req.query());
   if (!query.success) throw new ApiError('INVALID_INPUT', 400);
-  const { kind, after, search, limit } = query.data;
+  const { kind, after, search, limit, images } = query.data;
   const db = c.get('db');
   const context = readScope(c);
   const allowed = `SELECT catalog_version AS version FROM business_locations WHERE id=? AND ${ownerSession}`;
@@ -33,7 +33,7 @@ async function list(c: C) {
   const entries = page.results
     .slice(0, limit)
     .map((row) =>
-      kind === 'staff' ? staffEntry(row as Parameters<typeof staffEntry>[0]) : catalogEntry(kind, row),
+      kind === 'staff' ? staffEntry(row as Parameters<typeof staffEntry>[0]) : catalogEntry(kind, row, images),
     );
   return json(
     c,

@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "kanghan-pos-pilot",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-06",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "pos-pilot.example.com", "custom_domain": true }],
+  "migrations": [{ "tag": "realtime-v1", "new_sqlite_classes": ["LocationRealtime"] }],
+  "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "LocationRealtime" }] },
+  "vars": { "BETTER_AUTH_URL": "https://pos-pilot.example.com" },
+  "secrets": { "required": ["BETTER_AUTH_SECRET"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kanghan-pos-pilot",
+      // Replace with the ID of your dedicated pilot database.
+      "database_id": "00000000-0000-4000-8000-000000000003",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

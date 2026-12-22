@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { ClientError } from '../src/api';
-import { createDemo } from '../src/demo';
-import { add, amount, count, edit, empty, makeBody, reprice } from '../src/orders/basket';
+import { testSession } from './fixtures/session';
+import { add, amount, count, edit, empty, makeBody, reprice, splitOne } from '../src/orders/basket';
 import { Desk } from '../src/orders/desk';
 import { type Change, OrderIssue, type Receipt } from '../src/orders/gateway';
-import { SampleRestaurant, sampleId } from '../src/orders/sample';
+import { SampleRestaurant, sampleId } from './fixtures/orders';
 
 const fixture = () => new SampleRestaurant(true, sampleId);
 async function ready() {
@@ -42,12 +42,36 @@ test('same dish, independent Lao notes, quantity edits, stable line identities a
   expect(edit(basket, 0, 0).lines[0].id).toBe(id);
   expect(edit(edit(basket, 0, 0), 0, 0)).toEqual(empty());
 });
+test('split one portion keeps the original group, price and count and accepts just one note', async () => {
+  const { desk, product } = await ready();
+  desk.add(product);
+  desk.add(product);
+  desk.add(product);
+  const before = desk.snapshot().cart;
+  const original = before.lines[0].id;
+  const selected = desk.splitPortion(original);
+  if (selected === undefined) throw new Error('Portion was not split');
+  const divided = desk.snapshot().cart;
+  expect(divided.lines.map((line) => [line.id, line.quantity])).toEqual([[selected, 1], [original, 2]]);
+  expect(count(divided)).toBe(3);
+  expect(amount(divided)).toBe(amount(before));
+  desk.edit(0, 1, ' ບໍ່ເຜັດ ');
+  expect(makeBody(desk.snapshot().cart, 2).items).toEqual([
+    { productId: product.id, quantity: 1, note: 'ບໍ່ເຜັດ' },
+    { productId: product.id, quantity: 2, note: '' },
+  ]);
+  expect(() => splitOne(divided, divided.lines[0].id)).toThrow(OrderIssue);
+  expect(before.lines).toHaveLength(1);
+  expect(before.lines[0].quantity).toBe(3);
+});
+
 test('12 lines and 30 portions are inclusive limits and unavailable or unsafe items cannot be sold', async () => {
   const { product } = await ready();
   let b = add(empty(), 1, product);
   for (let i = 1; i < 12; i++) b = add(b, 1, product, true);
   expect(() => add(b, 1, product, true)).toThrow();
   b = edit(b, 0, 19);
+  expect(() => splitOne(b, b.lines[0].id)).toThrow(OrderIssue);
   expect(count(b)).toBe(30);
   expect(makeBody(b, 1).items).toHaveLength(12);
   expect(() => edit(b, 0, 20)).toThrow();
@@ -167,9 +191,9 @@ test('cancel only pending portions with a reason and merge only editable tickets
   expect((await db.detail(ticket.id)).mergedInto).toBe(rows[3].id);
 });
 test('explicit discard, cancel discard and preserve cart on app revalidation, kitchen cannot enter order flow', async () => {
-  const session = createDemo();
+  const session = testSession();
   await session.start();
-  await session.login('staff.demo', '');
+  await session.login('staff.test', '');
   const desk = session.ordering;
   if (!desk) throw new Error('Missing desk');
   await desk.tickets();
@@ -188,7 +212,7 @@ test('explicit discard, cancel discard and preserve cart on app revalidation, ki
   desk.add(p);
   await session.logout();
   expect(desk.snapshot().page).toBe('home');
-  await session.login('kitchen.demo', '');
+  await session.login('kitchen.test', '');
   expect(session.ordering).toBeUndefined();
 });
 test('disposed desk ignores old receipts and role loss erases UI', async () => {

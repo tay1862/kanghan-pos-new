@@ -8,8 +8,8 @@ import {
   checkoutApi,
   validateAccount,
 } from '../src/checkout/gateway';
-import { createDemo } from '../src/demo';
-import { SampleRestaurant, sampleId } from '../src/orders/sample';
+import { testSession } from './fixtures/session';
+import { SampleRestaurant, sampleId } from './fixtures/orders';
 
 const till = (api: CheckoutApi) =>
   new Cashier(
@@ -318,9 +318,9 @@ test('expired credentials trigger immediate session clearing', async () => {
   expect(c.snapshot().pending).toBeUndefined();
 });
 test('checkout is restricted to an Owner with an active ticket and disposed at sign-out', async () => {
-  const session = createDemo();
+  const session = testSession();
   await session.start();
-  for (const username of ['staff.demo', 'owner.demo']) {
+  for (const username of ['staff.test', 'owner.test']) {
     await session.login(username, '');
     const desk = session.ordering;
     if (!desk) throw Error('Missing order desk');
@@ -330,7 +330,7 @@ test('checkout is restricted to an Owner with an active ticket and disposed at s
     const home = session.snapshot();
     if (home.page !== 'home') throw Error('Missing role');
     const c = home.cashier;
-    expect(!!c).toBe(username === 'owner.demo');
+    expect(!!c).toBe(username === 'owner.test');
     await session.logout();
     expect(c?.snapshot().account).toBeUndefined();
   }

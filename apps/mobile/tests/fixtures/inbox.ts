@@ -1,7 +1,7 @@
 import type { Assignment } from '@kanghan/contracts';
-import type { Overview } from '../api';
-import type { Detail } from '../orders/gateway';
-import type { InboxApi, Notice } from './gateway';
+import type { Overview } from '../../src/api';
+import type { Detail } from '../../src/orders/gateway';
+import type { InboxApi, Notice } from '../../src/inbox/gateway';
 
 type Record = { notice: Notice; ticket: Detail; stations: string[]; receipts: Map<string, string> };
 const at = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
@@ -19,7 +19,7 @@ export class SampleInbox {
       readAt: null,
     };
     const receipts = new Map<string, string>();
-    if (read) for (const user of ['owner.demo', 'staff.demo', 'kitchen.demo']) receipts.set(user, at(age - 1));
+    if (read) for (const user of ['owner.test', 'staff.test', 'kitchen.test']) receipts.set(user, at(age - 1));
     this.entries.unshift({ notice, ticket, stations, receipts });
     for (const listener of this.listeners) listener();
   }

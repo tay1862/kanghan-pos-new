@@ -17,3 +17,5 @@ credentials.json
 *.jks
 *.keystore
 *.log
+
+apps/api/wrangler.pilot.local.jsonc

@@ -26,3 +26,4 @@ node probes/mobile.mjs --drafts
 node probes/mobile.mjs --queue
 
 node probes/admin.mjs
+node probes/pilot.mjs

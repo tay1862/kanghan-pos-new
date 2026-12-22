@@ -30,6 +30,7 @@ export function adminApi(request: Request): AdminApi {
   return {
     async list(kind, query = {}) {
       const params = new URLSearchParams({ kind });
+      if (kind === 'product') params.set('images', '1');
       if (query.after) params.set('after', query.after);
       if (query.search) params.set('search', query.search);
       if (query.limit) params.set('limit', String(query.limit));

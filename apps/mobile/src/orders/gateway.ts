@@ -84,14 +84,14 @@ export function endpoint(call: Call): OrdersApi {
       return ticketList.parse(await call(`/tickets?${params({ limit: 20, after, search, status })}`));
     },
     async detail(id) {
-      const result = ticketDetail.parse(await call(`/tickets/${pathId(id)}`));
+      const result = ticketDetail.parse(await call(`/tickets/${pathId(id)}?ordinals=1`));
       if (result.id !== id) throw new OrderIssue('MISMATCH');
       return result;
     },
     async menu({ after, search, category, ids }) {
       return menuPage.parse(
         await call(
-          `/products?${params({ limit: 12, after, search, category, ids: ids ? JSON.stringify(ids) : undefined })}`,
+          `/products?${params({ limit: 12, after, search, category, images: ids ? undefined : 1, ids: ids ? JSON.stringify(ids) : undefined })}`,
         ),
       );
     },

@@ -10,7 +10,6 @@ export const Context = createContext<{
   desk: Desk;
   s: DeskState;
   locale: Locale;
-  demo: boolean;
   checkout?: () => void;
 } | null>(null);
 export function useDesk() {
@@ -22,7 +21,7 @@ export function useDesk() {
 export function Label({
   children,
   bold = false,
-  size = 15,
+  size = 14,
   tone,
   testID,
 }: {
@@ -53,9 +52,9 @@ export function Panel({ children }: { children: ReactNode }) {
   return (
     <View
       style={{
-        gap: 12,
-        padding: 15,
-        borderRadius: 18,
+        gap: 8,
+        padding: 10,
+        borderRadius: 11,
         borderWidth: 1,
         borderColor: p.line,
         backgroundColor: p.paper,
@@ -91,16 +90,16 @@ export function Tap({
       accessibilityLabel={label}
       onPress={press}
       style={({ pressed }) => ({
-        minWidth: 44,
+        minWidth: 48,
         maxWidth: '100%',
-        minHeight: 44,
-        paddingHorizontal: iconOnly ? 0 : 9,
+        minHeight: 48,
+        paddingHorizontal: iconOnly ? 0 : 6,
         paddingVertical: 6,
         justifyContent: 'center',
         alignItems: 'center',
         flexDirection: 'row',
         gap: 6,
-        borderRadius: 12,
+        borderRadius: 10,
         opacity: pressed ? 0.62 : 1,
         backgroundColor: solid ? p.primary : iconOnly || warn ? 'transparent' : p.tint,
       })}
@@ -146,15 +145,15 @@ export function Field({
         placeholderTextColor={p.muted}
         onChangeText={set}
         style={{
-          fontSize: 16,
+          fontSize: 15,
           color: p.ink,
           paddingHorizontal: 13,
-          paddingVertical: 10,
+          paddingVertical: 6,
           minHeight: 50,
           borderWidth: 1,
           borderColor: p.line,
           backgroundColor: p.paper,
-          borderRadius: 12,
+          borderRadius: 10,
         }}
       />
     </View>
@@ -182,7 +181,7 @@ export function Search({ label, value, go }: { label: string; value?: string; go
         accessibilityLabel={label}
         autoCorrect={false}
         placeholderTextColor={p.muted}
-        style={{ color: p.ink, fontSize: 16, paddingVertical: 10, flex: 1 }}
+        style={{ color: p.ink, fontSize: 15, paddingVertical: 6, flex: 1 }}
         placeholder={label}
         maxLength={80}
         returnKeyType="search"
@@ -235,7 +234,7 @@ export function Filters({
             style={{
               justifyContent: 'center',
               borderRadius: 22,
-              minHeight: 44,
+              minHeight: 48,
               paddingHorizontal: 15,
               borderWidth: 1,
               borderColor: current ? p.primary : p.line,

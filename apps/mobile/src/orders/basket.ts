@@ -55,6 +55,16 @@ export function add(cart: Basket, version: number, product: MenuProduct, separat
     1,
   );
 }
+export function splitOne(cart: Basket, id: number): { cart: Basket; id: number } {
+  const index = cart.lines.findIndex((line) => line.id === id);
+  const group = cart.lines[index];
+  if (!group || group.quantity < 2) throw new OrderIssue('INVALID_INPUT');
+  if (cart.lines.length >= 12) throw new OrderIssue('LIMIT');
+  const single = { ...group, id: Math.max(...cart.lines.map((line) => line.id)) + 1, quantity: 1 };
+  const lines = cart.lines.slice();
+  lines.splice(index, 1, single, { ...group, quantity: group.quantity - 1 });
+  return { cart: { ...cart, lines }, id: single.id };
+}
 // A catalog refresh must not silently remove a portion or send it to a replacement product.
 export function reprice(cart: Basket, latest: MenuPage): Basket {
   const lines = cart.lines.map((line) => {

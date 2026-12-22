@@ -107,6 +107,7 @@ let api;
 try {
   const { accounts, before } = await seed();
   api = await loopback();
+  await api.applyMigration('0018_product_images.sql');
   const { db, endpoint } = api;
   const { origin } = endpoint;
   assert.equal(endpoint.protocol, 'https:');

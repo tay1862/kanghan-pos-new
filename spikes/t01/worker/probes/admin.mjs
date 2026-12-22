@@ -38,6 +38,7 @@ try {
   api = await localApi({ state: path });
   await api.applyMigration('0017_managed_staff.sql');
   assert.deepEqual(await snapshot(api.db), before);
+  await api.applyMigration('0018_product_images.sql');
   console.log(`PASS: ${priorWorker ? 'T23 → T24' : 'T24'} migration preserved all rows in ${tables.length} populated operational and catalog tables`);
 
   const signIn = (body) => api.send('/api/v1/auth/sign-in/username', { method: 'POST', body });

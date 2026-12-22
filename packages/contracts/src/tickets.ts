@@ -85,7 +85,7 @@ export const ticketDetail = summary.extend({
     batchId: identifier, submittedAt: z.iso.datetime(), itemId: identifier, productId: identifier,
     name: z.string(), names: z.record(z.string(), z.string()), quantity: z.number().int().positive(),
     categoryId: identifier.nullable(), categoryName: z.string().nullable(), unitPriceLak: wholeKip, note: z.string(),
-    unitId: identifier, ordinal: z.number().int().positive(), stationId: identifier,
+    unitId: identifier, ordinal: z.number().int().positive(), batchOrdinal: z.number().int().positive().optional(), stationId: identifier,
     destinationStationId: identifier, destinationStationName: z.string(),
     status: z.enum(['PENDING', 'PREPARING', 'READY', 'CANCELLED']), version,
   })),
