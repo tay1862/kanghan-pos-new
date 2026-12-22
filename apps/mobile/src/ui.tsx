@@ -3,43 +3,43 @@ import { createContext, useContext, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { copy, type Locale } from './copy';
-import { Mark } from './art';
+import { Mark, rotorColor } from './art';
 import { Text } from './native-typography';
 
 export const light = {
-  canvas: '#F8F5F1',
+  canvas: '#FAF8F5',
   paper: '#FFFDFA',
-  ink: '#221D19',
-  muted: '#5E554D',
-  line: '#DED5CC',
-  accent: '#9D360E',
-  tint: '#FFF0E4',
-  onPrimary: '#25150D',
-  primary: '#FF783D',
-  warning: '#842F0F',
-  sand: '#FFE7D6',
-  alert: '#9F3020',
-  mutedSurface: '#F2EBE3',
+  ink: '#1D1B19',
+  muted: '#615D57',
+  line: '#E3DED6',
+  accent: '#923511',
+  tint: '#FFEDE2',
+  onPrimary: '#1D1B19',
+  primary: rotorColor,
+  warning: '#813619',
+  sand: '#FBEBDD',
+  alert: '#983524',
+  mutedSurface: '#F4F1EC',
 };
-export const dark = {
+export const dark: typeof light = {
   canvas: '#191817',
-  paper: '#23201E',
-  ink: '#FBF4EB',
-  muted: '#C9BAAE',
-  line: '#504239',
-  accent: '#FFB28A',
-  tint: '#3A2A22',
-  onPrimary: '#25150D',
-  primary: '#FF884D',
-  warning: '#FFD0AE',
-  sand: '#442B23',
-  alert: '#FFB3A3',
-  mutedSurface: '#302922',
+  paper: '#23211F',
+  ink: '#F9F4ED',
+  muted: '#C9BFB3',
+  line: '#453D36',
+  accent: '#FFBA95',
+  tint: '#362A23',
+  onPrimary: '#1D1B19',
+  primary: rotorColor,
+  warning: '#FFD1AA',
+  sand: '#3D2D23',
+  alert: '#FFB8A8',
+  mutedSurface: '#2C2723',
 };
 export const Colors = createContext(light);
 export const useColors = () => useContext(Colors);
 export const touch = 48;
-export const radius = 11;
+export const radius = 14;
 const paths = {
   bookmark: 'M5 4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v18l-7-5-7 5z',
   wifi: 'M2 8Q12-1 22 8M5 12Q12 5 19 12M8 16Q12 12 16 16M12 20h.01',
@@ -81,6 +81,7 @@ const paths = {
   refresh: 'M20 10A8 8 0 0 0 6 6L3 9m0-6v6h6m-5 5a8 8 0 0 0 14 4l3-3m0 6v-6h-6',
   branch: 'M3 10l2-7h14l2 7q-2 4-6 1-3 3-6 0-4 3-6-1ZM5 13v8h14v-8M10 21v-6h4v6',
   bill: 'M5 22V2l3.5 2L12 2l3.5 2L19 2v20l-3.5-2L12 22l-3.5-2L5 22ZM9 9h6m-6 5h4',
+  menu: 'M5 6h14M5 12h14M5 18h14',
   bell: 'M5 16h14l-1.5-3V9a5.5 5.5 0 0 0-11 0v4L5 16ZM10 20q2 2 4 0',
   down: 'M6 9l6 6 6-6',
   globe: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c4 5 4 13 0 18-4-5-4-13 0-18Z',
@@ -102,17 +103,12 @@ export function Icon({ name, color, size = 21 }: { name: IconName; color: string
     </Svg>
   );
 }
-export function Wordmark({ big = false }: { big?: boolean }) {
+export function Wordmark() {
   const p = useColors();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: big ? 8 : 5, flexShrink: 1 }}>
-      <Mark size={big ? 38 : 24} />
-      <Text
-        style={{ fontSize: big ? 24 : 14, letterSpacing: big ? 1.4 : 0.85, color: p.ink, fontWeight: '800' }}
-        maxFontSizeMultiplier={1.35}
-      >
-        KANGHAN<Text style={{ color: p.accent }}> POS</Text>
-      </Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }}>
+      <Mark size={31} color={p.accent} />
+      <Text style={{ fontSize: 16, letterSpacing: 0.3, color: p.ink, fontWeight: '800' }}>KANGHAN POS</Text>
     </View>
   );
 }
@@ -123,6 +119,8 @@ export function IconButton({
   press,
   disabled,
   filled = false,
+  framed = false,
+  selected,
 }: {
   id: string;
   label: string;
@@ -130,6 +128,8 @@ export function IconButton({
   press: () => void;
   disabled?: boolean;
   filled?: boolean;
+  framed?: boolean;
+  selected?: boolean;
 }) {
   const p = useColors();
   return (
@@ -138,7 +138,7 @@ export function IconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       disabled={disabled}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, selected }}
       onPress={press}
       style={({ pressed }) => ({
         width: touch,
@@ -154,7 +154,9 @@ export function IconButton({
           height: 34,
           alignItems: 'center',
           justifyContent: 'center',
-          borderRadius: 10,
+          borderRadius: 11,
+          borderWidth: framed ? 1 : 0,
+          borderColor: p.line,
           backgroundColor: filled ? p.tint : 'transparent',
         }}
       >
@@ -227,7 +229,8 @@ export function Top({ children }: { children: ReactNode }) {
         alignItems: 'center',
         justifyContent: 'space-between',
         flexWrap: 'wrap',
-        paddingHorizontal: 10,
+        minHeight: 56,
+        paddingHorizontal: 13,
         borderBottomWidth: 1,
         borderColor: p.line,
       }}
@@ -237,6 +240,155 @@ export function Top({ children }: { children: ReactNode }) {
     </View>
   );
 }
+export function PageHeader({
+  title,
+  detail,
+  titleId,
+  start,
+  end,
+  language,
+}: {
+  title: ReactNode;
+  detail?: string;
+  titleId?: string;
+  start?: ReactNode;
+  end?: ReactNode;
+  language?: { locale: Locale; select: (value: Locale) => void };
+}) {
+  const p = useColors();
+  const [expanded, expand] = useState(false);
+  return (
+    <View
+      testID="page-header"
+      style={{ backgroundColor: p.paper, borderBottomWidth: 1, borderColor: p.line }}
+    >
+      <View style={{ width: '100%', maxWidth: 1160, alignSelf: 'center', paddingHorizontal: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 61, gap: 1 }}>
+          {start}
+          <View style={{ minWidth: 0, flex: 1, paddingLeft: start ? 3 : 7, paddingVertical: 6 }}>
+            {typeof title === 'string' ? (
+              <Text
+                accessibilityRole="header"
+                testID={titleId}
+                style={{ color: p.ink, fontSize: 19, lineHeight: 29, fontWeight: '700' }}
+              >
+                {title}
+              </Text>
+            ) : (
+              title
+            )}
+            {detail ? (
+              <Text numberOfLines={2} style={{ color: p.muted, fontSize: 12, lineHeight: 19 }}>
+                {detail}
+              </Text>
+            ) : null}
+          </View>
+          {end}
+          {language ? (
+            <IconButton
+              id="languages"
+              label={copy[language.locale].language}
+              name="globe"
+              selected={expanded}
+              filled={expanded}
+              press={() => expand(!expanded)}
+            />
+          ) : null}
+        </View>
+        {expanded && language ? (
+          <View style={{ alignItems: 'flex-end', borderTopColor: p.line, borderTopWidth: 1 }}>
+            <Language
+              locale={language.locale}
+              openByDefault
+              select={(value) => {
+                language.select(value);
+                expand(false);
+              }}
+            />
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+export function BottomBar({ children }: { children: ReactNode }) {
+  const p = useColors();
+  return (
+    <View
+      style={{
+        backgroundColor: p.paper,
+        borderTopWidth: 1,
+        borderColor: p.line,
+        boxShadow: '0px -4px 14px rgba(28, 20, 12, 0.07)',
+      }}
+    >
+      <View style={{ width: '100%', maxWidth: 680, alignSelf: 'center', padding: 8, gap: 5 }}>
+        {children}
+      </View>
+    </View>
+  );
+}
+
+export function Tab({
+  id,
+  label,
+  selected,
+  press,
+  icon,
+  grow = false,
+  disabled = false,
+}: {
+  id: string;
+  label: string;
+  selected: boolean;
+  press: () => void;
+  icon?: IconName;
+  grow?: boolean;
+  disabled?: boolean;
+}) {
+  const p = useColors();
+  const tone = selected ? p.accent : p.muted;
+  return (
+    <Pressable
+      testID={id}
+      accessibilityRole="tab"
+      accessibilityState={{ selected, disabled }}
+      disabled={disabled}
+      onPress={press}
+      style={({ pressed }) => ({
+        flex: grow ? 1 : undefined,
+        minWidth: 48,
+        minHeight: touch,
+        paddingHorizontal: 9,
+        paddingVertical: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexDirection: 'row',
+        gap: 5,
+        borderBottomWidth: 2,
+        borderBottomColor: selected ? p.primary : 'transparent',
+        backgroundColor: pressed ? p.mutedSurface : 'transparent',
+        opacity: disabled ? 0.55 : 1,
+      })}
+    >
+      {icon ? <Icon name={icon} color={tone} size={16} /> : null}
+      <Text
+        style={{
+          color: tone,
+          fontSize: 13,
+          lineHeight: 20,
+          fontWeight: selected ? '700' : '400',
+          flexShrink: 1,
+          textAlign: 'center',
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function Badge({ text, gold = false }: { text: string; gold?: boolean }) {
   const p = useColors(),
     ink = gold ? p.warning : p.accent;
@@ -249,7 +401,7 @@ export function Badge({ text, gold = false }: { text: string; gold?: boolean }) 
         gap: 4,
         paddingHorizontal: 7,
         paddingVertical: 2,
-        backgroundColor: gold ? p.sand : p.tint,
+        backgroundColor: gold ? p.sand : p.mutedSurface,
         borderRadius: 7,
       }}
     >

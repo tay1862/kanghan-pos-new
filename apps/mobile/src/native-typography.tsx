@@ -1,5 +1,5 @@
 import { createContext, Fragment, useContext } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { StyleSheet, Text as NativeText, TextInput as NativeTextInput } from 'react-native';
 import type { TextInputProps, TextProps } from 'react-native';
 import { inputScript, localScript, nativeFonts, textScriptRuns } from './typography';
@@ -53,7 +53,12 @@ export function Text({ children, style, ...props }: TextProps) {
     </NativeText>
   );
 }
-export function TextInput({ style, ...props }: TextInputProps) {
+export function TextInput({
+  style,
+  ...props
+}: TextInputProps & {
+  ref?: ComponentProps<typeof NativeTextInput>['ref'];
+}) {
   const loaded = useContext(FontStatus);
   const credential = Boolean(
     props.secureTextEntry ||
@@ -64,6 +69,9 @@ export function TextInput({ style, ...props }: TextInputProps) {
     ? inputScript(props.value ?? props.defaultValue ?? '', props.placeholder ?? '', credential)
     : undefined;
   return (
-    <NativeTextInput {...props} style={script ? [style, { fontFamily: nativeFonts[script].regular }] : style} />
+    <NativeTextInput
+      {...props}
+      style={script ? [style, { fontFamily: nativeFonts[script].regular }] : style}
+    />
   );
 }

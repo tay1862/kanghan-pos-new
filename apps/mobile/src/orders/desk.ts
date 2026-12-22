@@ -235,8 +235,7 @@ export class Desk {
       await this.tickets(this.state.query);
   }
   get canQueue() {
-    const { ticket, cart, needsReview, record, cachedAt, checkDraft, problem, saving } =
-      this.state;
+    const { ticket, cart, needsReview, record, cachedAt, checkDraft, problem, saving } = this.state;
     if (
       !this.shelf ||
       !this.queue ||
@@ -368,6 +367,16 @@ export class Desk {
       pending,
       problem: pending ? 'UNKNOWN' : undefined,
     });
+  }
+  async dashboardTickets() {
+    try {
+      const page = await this.api.tickets({ limit: 50 });
+      return page.tickets;
+    } catch (error) {
+      if (error instanceof ClientError && (error.code === 'expired' || error.code === 'denied'))
+        this.error(error);
+      throw error;
+    }
   }
   async tickets(query: TicketSearch = {}, merge = false, more = false, create = false) {
     if (this.blocked || this.state.cart.lines.length || (merge && this.stale)) return;

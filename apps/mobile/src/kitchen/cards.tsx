@@ -32,7 +32,7 @@ function Portion({ unit, review, now }: { unit: Unit; review: boolean; now: numb
         minHeight: 59,
         borderTopWidth: 1,
         borderColor: p.line,
-        backgroundColor: selected && !review ? p.tint : p.paper,
+        backgroundColor: selected && !review ? p.tint : p.canvas,
       }}
     >
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -120,7 +120,7 @@ function Portion({ unit, review, now }: { unit: Unit; review: boolean; now: numb
               borderRadius: 9,
               borderWidth: 1,
               borderColor: start ? p.line : p.primary,
-              backgroundColor: start ? p.paper : p.primary,
+              backgroundColor: start ? p.mutedSurface : p.primary,
               opacity: paused || pressed ? 0.65 : 1,
             })}
           >
@@ -149,12 +149,10 @@ function Batch({ rows, review, now }: { rows: Unit[]; review: boolean; now: numb
     <View
       testID="batch"
       style={{
-        backgroundColor: p.paper,
-        borderRadius: 11,
-        borderWidth: 1,
+        borderBottomWidth: 1,
         borderColor: p.line,
-        paddingHorizontal: 8,
-        paddingBottom: 2,
+        paddingVertical: 4,
+        paddingHorizontal: 2,
       }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingVertical: 4, gap: 5 }}>
@@ -170,7 +168,15 @@ function Batch({ rows, review, now }: { rows: Unit[]; review: boolean; now: numb
           <View
             accessible
             accessibilityLabel={`${c.PENDING} · ${elapsed(oldest, now)}`}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              paddingHorizontal: 7,
+              paddingVertical: 2,
+              borderRadius: 7,
+              backgroundColor: p.sand,
+            }}
           >
             <Icon name="timer" size={15} color={p.warning} />
             <Label bold size={14} tone={p.warning}>

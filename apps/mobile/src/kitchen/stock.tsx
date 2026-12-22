@@ -8,7 +8,7 @@ import { useStation } from './context';
 export function Products() {
   const { s, board, t, p, wide, locale, order } = useStation();
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 15 }}>
       {s.stock?.products.map((row) => (
         <View
           key={row.id}
@@ -16,11 +16,10 @@ export function Products() {
           style={{
             flexBasis: wide ? '48%' : '100%',
             flexGrow: 1,
-            backgroundColor: p.paper,
-            borderWidth: 1,
+            borderBottomWidth: 1,
             borderColor: p.line,
-            borderRadius: 16,
-            padding: 13,
+            minHeight: 63,
+            paddingVertical: 6,
             gap: 10,
             flexDirection: 'row',
             alignItems: 'center',
@@ -58,7 +57,7 @@ export function StockEdit() {
     <Panel>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={{ flex: 1 }}>
-          <Label bold size={21}>
+          <Label bold size={22}>
             {item.names[locale] || item.name}
           </Label>
           <Label tone={item.available ? p.alert : p.accent} bold>

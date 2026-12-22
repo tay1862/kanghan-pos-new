@@ -43,7 +43,7 @@ export function Payment() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 3,
-                  minHeight: 64,
+                  minHeight: 52,
                   padding: 5,
                   borderRadius: 11,
                   backgroundColor: selected ? p.primary : p.canvas,
@@ -93,7 +93,7 @@ export function Payment() {
                     onPress={() => cashier.edit({ cash: String(n) })}
                     style={{
                       paddingHorizontal: 11,
-                      minHeight: 44,
+                      minHeight: 48,
                       justifyContent: 'center',
                       borderColor: p.line,
                       borderWidth: 1,
@@ -264,7 +264,12 @@ export function Refund() {
         <Label tone={p.warning}>{t(s.account?.sheet.status === 'CLOSED' ? 'reversal' : 'correction')}</Label>
       </Panel>
       <Problem />
-      <Action testID="review-refund" label={t('review')} icon="arrow" onPress={() => cashier.previewRefund()} />
+      <Action
+        testID="review-refund"
+        label={t('review')}
+        icon="arrow"
+        onPress={() => cashier.previewRefund()}
+      />
     </>
   );
 }

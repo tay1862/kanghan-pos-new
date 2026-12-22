@@ -1,14 +1,21 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { ActivityIndicator, BackHandler, Platform, ScrollView, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Platform,
+  ScrollView,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { type Locale, copy } from '../copy';
 import { Label, Panel, Tap } from '../orders/components';
 import type { Home, Session } from '../session';
-import { Action, Language, Top, useColors } from '../ui';
+import { Action, IconButton, PageHeader, useColors } from '../ui';
 import type { Cashier } from './cashier';
-import { Problem, TillContext, line, useTill } from './controls';
+import { Problem, TillContext, useTill } from './controls';
 import { Payment, Refund, Split } from './forms';
 import { cashText } from './labels';
-import { Balance, History, Overview, Receipt, Review } from './summary';
+import { Balance, History, Overview, Receipt, Review, ReviewActions } from './summary';
 
 function Content({ session }: { session: Session }) {
   const { s, c, cashier } = useTill();
@@ -45,7 +52,13 @@ function Content({ session }: { session: Session }) {
       );
   }
 }
-type Props = { cashier: Cashier; session: Session; home: Home; locale: Locale; select: (lang: Locale) => void };
+type Props = {
+  cashier: Cashier;
+  session: Session;
+  home: Home;
+  locale: Locale;
+  select: (lang: Locale) => void;
+};
 export function Checkout({ cashier, session, home, locale, select }: Props) {
   const s = useSyncExternalStore(cashier.subscribe, cashier.snapshot);
   const { width, fontScale } = useWindowDimensions(),
@@ -65,40 +78,29 @@ export function Checkout({ cashier, session, home, locale, select }: Props) {
   return (
     <TillContext.Provider value={{ cashier, s, locale }}>
       <View style={{ flex: 1, backgroundColor: p.canvas }}>
-        <Top>
-          <Language locale={locale} select={select} />
-        </Top>
-        <View
-          style={{
-            ...line,
-            flexWrap: 'nowrap',
-            backgroundColor: p.paper,
-            paddingVertical: 9,
-            paddingHorizontal: 10,
-            borderBottomWidth: 1,
-            borderBottomColor: p.line,
-          }}
-        >
-          {!locked ? (
-            <Tap id="cash-back" icon="back" iconOnly label={c.back} press={() => cashier.back()} />
-          ) : null}
-          <View style={{ flex: 1 }}>
-            <Label size={18} bold testID="cash-title">
-              {t('title')}
-            </Label>
-            <Label size={13} tone={p.muted}>
-              {home.active.locationName} · {c.OWNER}
-            </Label>
-          </View>
-          {s.busy ? (
-            <ActivityIndicator color={p.accent} />
-          ) : !s.pending ? (
-            <Tap id="cash-home" icon="home" iconOnly label={c.home} press={() => cashier.home()} />
-          ) : null}
-        </View>
+        <PageHeader
+          title={t('title')}
+          titleId="cash-title"
+          detail={`${home.active.locationName} · ${c.OWNER}`}
+          language={{ locale, select }}
+          start={
+            !locked ? (
+              <IconButton id="cash-back" name="back" label={c.back} press={() => cashier.back()} />
+            ) : null
+          }
+          end={
+            s.busy ? (
+              <ActivityIndicator color={p.accent} style={{ width: 48 }} />
+            ) : !s.pending ? (
+              <IconButton id="cash-home" name="home" label={c.home} press={() => cashier.home()} />
+            ) : null
+          }
+        />
         <ScrollView
           key={s.stage + (s.review?.warning ? 'warning' : '') + (s.pending && s.error ? 'retry' : '')}
+          style={{ flex: 1, minHeight: 0 }}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           contentContainerStyle={{
             alignSelf: 'center',
             width: '100%',
@@ -118,6 +120,7 @@ export function Checkout({ cashier, session, home, locale, select }: Props) {
             <Content session={session} />
           </View>
         </ScrollView>
+        <ReviewActions />
       </View>
     </TillContext.Provider>
   );

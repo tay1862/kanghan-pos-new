@@ -64,7 +64,7 @@ export function Button({
         gap: 8,
         alignItems: 'center',
         justifyContent: 'center',
-        borderRadius: 9,
+        borderRadius: 13,
         backgroundColor: primary ? p.primary : selected ? p.tint : p.paper,
         borderWidth: 1,
         borderColor: primary ? p.primary : selected ? p.accent : p.line,
@@ -142,8 +142,8 @@ export function Field({
           fontSize: 16,
           borderWidth: 1,
           borderColor: p.line,
-          borderRadius: 9,
-          backgroundColor: p.canvas,
+          borderRadius: 13,
+          backgroundColor: p.mutedSurface,
         }}
       />
     </View>
@@ -165,7 +165,7 @@ export function Feedback({ children, tone }: { children: ReactNode; tone: 'warn'
     <View
       style={{
         padding: 12,
-        borderRadius: 9,
+        borderRadius: 13,
         gap: 8,
         flexDirection: 'row',
         alignItems: 'flex-start',

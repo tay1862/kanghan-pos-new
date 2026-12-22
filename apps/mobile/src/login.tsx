@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
+import { Mark } from './art';
 import type { Problem } from './api';
 import { copy, type Locale } from './copy';
 import { Text, TextInput } from './native-typography';
@@ -17,6 +18,7 @@ type Props = {
 export function Login({ session, problem, locale, select, notices }: Props) {
   const p = useColors(),
     t = copy[locale];
+  const passwordField = useRef<ComponentRef<typeof TextInput>>(null);
   const [user, setUser] = useState('');
   const [secret, setSecret] = useState('');
   const [reveal, setReveal] = useState(false);
@@ -37,16 +39,17 @@ export function Login({ session, problem, locale, select, notices }: Props) {
             flexDirection: 'row',
             alignItems: 'center',
             gap: 8,
-            minHeight: 50,
+            minHeight: 52,
             paddingLeft: 10,
-            backgroundColor: p.canvas,
-            borderRadius: 11,
+            backgroundColor: p.mutedSurface,
+            borderRadius: 14,
             borderWidth: 1,
             borderColor: focus === name ? p.accent : p.line,
           }}
         >
           <Icon name={password ? 'lock' : 'user'} color={p.muted} size={18} />
           <TextInput
+            ref={password ? passwordField : undefined}
             value={password ? secret : user}
             testID={name}
             accessibilityLabel={t[name]}
@@ -60,7 +63,7 @@ export function Login({ session, problem, locale, select, notices }: Props) {
             importantForAutofill="no"
             secureTextEntry={password && !reveal}
             maxLength={password ? 128 : 64}
-            onSubmitEditing={password ? submit : undefined}
+            onSubmitEditing={password ? submit : () => passwordField.current?.focus()}
             returnKeyType={password ? 'go' : 'next'}
             style={{ flex: 1, paddingVertical: 10, paddingRight: 8, color: p.ink, fontSize: 16 }}
           />
@@ -86,25 +89,29 @@ export function Login({ session, problem, locale, select, notices }: Props) {
           alignSelf: 'center',
           width: '100%',
           maxWidth: 434,
-          padding: 14,
-          gap: 12,
+          padding: 22,
+          gap: 15,
           flex: 1,
           justifyContent: 'center',
         }}
       >
         <View
           style={{
-            gap: 12,
-            backgroundColor: p.paper,
-            borderColor: p.line,
-            borderWidth: 1,
-            borderRadius: 14,
-            padding: 16,
+            width: 62,
+            height: 62,
+            borderRadius: 17,
+            backgroundColor: '#191817',
+            alignItems: 'center',
+            justifyContent: 'center',
+            alignSelf: 'center',
           }}
         >
+          <Mark size={42} />
+        </View>
+        <View style={{ gap: 12 }}>
           <Text
             accessibilityRole="header"
-            style={{ fontSize: 21, lineHeight: 32, fontWeight: '700', color: p.ink }}
+            style={{ fontSize: 25, lineHeight: 38, fontWeight: '700', color: p.ink, textAlign: 'center' }}
           >
             {t.signIn}
           </Text>

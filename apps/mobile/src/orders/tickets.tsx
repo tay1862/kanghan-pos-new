@@ -2,7 +2,7 @@ import { Drafts, MissingList } from '../offline/panels';
 import { cashText } from '../checkout/labels';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { Action, Badge, Icon } from '../ui';
+import { Action, Badge, BottomBar, Icon } from '../ui';
 import { Field, Filters, Label, Panel, Search, Tap, useDesk } from './components';
 import type { Filter } from './gateway';
 import { money, number } from './labels';
@@ -18,7 +18,7 @@ export function TicketList() {
         <MissingList />
       </>
     );
-  const offline = !!(s.cachedAt);
+  const offline = !!s.cachedAt;
   if (!list.businessDay)
     return (
       <>
@@ -44,9 +44,7 @@ export function TicketList() {
         <Label bold size={18}>
           {t('destination')}
         </Label>
-      ) : offline ? null : (
-        <Action testID="create" icon="plus" label={t('new')} onPress={() => desk.create()} />
-      )}
+      ) : null}
       <Search
         value={s.query.search}
         label={t('findTicket')}
@@ -70,35 +68,23 @@ export function TicketList() {
           testID={`ticket-${ticket.ticketNo}`}
           accessibilityRole="button"
           onPress={() => (merge ? desk.preview('merge', ticket) : void desk.detail(ticket.id))}
-          style={({ pressed }) => ({ opacity: pressed ? 0.73 : 1 })}
+          style={({ pressed }) => ({
+            borderBottomWidth: 1,
+            borderColor: p.line,
+            minHeight: 65,
+            paddingHorizontal: 3,
+            paddingVertical: 7,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            opacity: pressed ? 0.72 : 1,
+          })}
         >
-          <Panel>
-            <View
-              style={{
-                flexDirection: 'row',
-                gap: 10,
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-              }}
-            >
-              <Label bold size={18}>
-                {ticket.position}
-              </Label>
-              <Badge
-                text={
-                  ticket.status === 'CLOSED'
-                    ? c.CLOSED
-                    : ticket.status === 'OPEN'
-                      ? c.OPEN
-                      : ticket.status === 'CHECKOUT'
-                        ? c.CHECKOUT
-                        : c.BILL_REQUESTED
-                }
-                gold={ticket.status === 'BILL_REQUESTED'}
-              />
-            </View>
-            <Label tone={p.muted}>
+          <View style={{ minWidth: 0, flex: 1, gap: 1 }}>
+            <Label bold size={16}>
+              {ticket.position}
+            </Label>
+            <Label size={12} tone={p.muted}>
               {[
                 number(ticket.ticketNo),
                 ticket.guestName,
@@ -108,28 +94,30 @@ export function TicketList() {
                 .join(' · ')}
             </Label>
             {ticket.samePositionCount > 1 ? (
-              <Label tone={p.warning}>
+              <Label size={12} tone={p.warning}>
                 {t('same')} ×{ticket.samePositionCount}
               </Label>
             ) : null}
-            <View
-              style={{
-                flexDirection: 'row',
-                gap: 9,
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-              }}
-            >
-              <Label tone={p.accent} bold size={18}>
-                {money(ticket.itemSubtotalLak)}
-              </Label>
-              <Label size={14} tone={p.muted}>
-                {t('ready')} {ticket.readyCount}/{ticket.portionCount}
-              </Label>
-              <Icon name="arrow" color={p.accent} size={18} />
-            </View>
-          </Panel>
+          </View>
+          <View style={{ alignItems: 'flex-end', maxWidth: '52%' }}>
+            <Label bold size={15}>
+              {money(ticket.itemSubtotalLak)}
+            </Label>
+            <Label size={12} tone={p.muted}>
+              {t('ready')} {ticket.readyCount}/{ticket.portionCount}
+            </Label>
+            <Badge
+              text={
+                ticket.status === 'MERGED'
+                  ? t('merged')
+                  : ticket.status === 'CANCELLED'
+                    ? t('canceled')
+                    : c[ticket.status]
+              }
+              gold={ticket.status === 'BILL_REQUESTED'}
+            />
+          </View>
+          <Icon name="arrow" color={p.muted} size={16} />
         </Pressable>
       ))}
       {list.nextCursor ? (
@@ -148,7 +136,15 @@ export function Entry() {
   if (s.page === 'day')
     return (
       <Panel>
-        <Field id="float" title={t('float')} numeric value={guests} set={setGuests} placeholder="0" max={16} />
+        <Field
+          id="float"
+          title={t('float')}
+          numeric
+          value={guests}
+          set={setGuests}
+          placeholder="0"
+          max={16}
+        />
         <Action testID="open-day" icon="branch" label={t('day')} onPress={() => void desk.openDay(guests)} />
       </Panel>
     );
@@ -188,7 +184,13 @@ export function Entry() {
     );
   return (
     <Panel>
-      <Field id="position" title={`${t('position')} *`} value={position} set={set} placeholder={t('example')} />
+      <Field
+        id="position"
+        title={`${t('position')} *`}
+        value={position}
+        set={set}
+        placeholder={t('example')}
+      />
       {isNew ? (
         <>
           <Field id="guests" title={t('people')} value={guests} set={setGuests} numeric max={3} />
@@ -207,7 +209,7 @@ export function Entry() {
 }
 
 export function Ticket() {
-  const { desk, s, t, p, c, locale, checkout } = useDesk();
+  const { desk, s, t, p, c, locale } = useDesk();
   const row = s.ticket;
   if (!row) return null;
   if (row.mergedInto)
@@ -258,16 +260,6 @@ export function Ticket() {
             .join(' · ') || row.position}
         </Label>
       </View>
-      {live && checkout && row.portionCount > 0 && row.status !== 'CANCELLED' ? (
-        <Action
-          testID="checkout"
-          secondary={open && row.status === 'OPEN'}
-          icon="wallet"
-          label={cashText(locale)(row.status === 'CLOSED' ? 'history' : 'title')}
-          onPress={checkout}
-        />
-      ) : null}
-      {open ? <Action testID="menu" icon="plus" label={t('addFood')} onPress={() => void desk.menu()} /> : null}
       <View
         style={{
           flexDirection: 'row',
@@ -288,11 +280,23 @@ export function Ticket() {
         </Panel>
       ) : null}
       {row.portions.map((unit, index) => (
-        <Panel key={unit.unitId}>
+        <View
+          key={unit.unitId}
+          style={{ borderBottomWidth: 1, borderColor: p.line, gap: 5, paddingVertical: 8 }}
+        >
           <View testID="portion" style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
             {unit.batchOrdinal ? (
-              <View style={{ backgroundColor: p.mutedSurface, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 }}>
-                <Label bold size={12}>{String(unit.batchOrdinal).padStart(2, '0')}</Label>
+              <View
+                style={{
+                  backgroundColor: p.mutedSurface,
+                  borderRadius: 6,
+                  paddingHorizontal: 6,
+                  paddingVertical: 3,
+                }}
+              >
+                <Label bold size={12}>
+                  {String(unit.batchOrdinal).padStart(2, '0')}
+                </Label>
               </View>
             ) : null}
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -338,7 +342,7 @@ export function Ticket() {
               />
             ) : null}
           </View>
-        </Panel>
+        </View>
       ))}
       {open && live ? (
         <View style={{ gap: 12 }}>
@@ -362,5 +366,57 @@ export function Ticket() {
         </View>
       ) : null}
     </>
+  );
+}
+
+export function TicketActions() {
+  const { desk, s, t, locale, checkout } = useDesk();
+  if (s.page === 'tickets' && s.list?.businessDay && !s.cachedAt)
+    return (
+      <BottomBar>
+        <Action
+          testID="create"
+          icon="plus"
+          label={t('new')}
+          disabled={s.busy}
+          onPress={() => desk.create()}
+        />
+      </BottomBar>
+    );
+  const ticket = s.ticket;
+  if (s.page !== 'detail' || !ticket || ticket.mergedInto) return null;
+  const open = ticket.status === 'OPEN' || ticket.status === 'BILL_REQUESTED';
+  const canCollect =
+    !s.cachedAt && ticket.portionCount > 0 && ticket.status !== 'CANCELLED' ? checkout : undefined;
+  if (!open && !canCollect) return null;
+  return (
+    <BottomBar>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {open ? (
+          <View style={{ flexGrow: 1, flexBasis: 125 }}>
+            <Action
+              testID="menu"
+              icon="plus"
+              label={t('addFood')}
+              disabled={s.busy}
+              secondary={!!canCollect && ticket.status === 'BILL_REQUESTED'}
+              onPress={() => void desk.menu()}
+            />
+          </View>
+        ) : null}
+        {canCollect ? (
+          <View style={{ flexGrow: 1, flexBasis: 125 }}>
+            <Action
+              testID="checkout"
+              icon="wallet"
+              disabled={s.busy}
+              secondary={ticket.status === 'OPEN'}
+              label={cashText(locale)(ticket.status === 'CLOSED' ? 'history' : 'title')}
+              onPress={canCollect}
+            />
+          </View>
+        ) : null}
+      </View>
+    </BottomBar>
   );
 }

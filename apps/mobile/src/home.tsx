@@ -1,14 +1,106 @@
-import { inboxText } from './inbox/labels';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View } from 'react-native';
 import { adminLabels } from './admin/labels';
-import { kitchenText } from './kitchen/labels';
-import { translator, problemText } from './orders/labels';
-import { useState } from 'react';
-import { Pressable, View, useWindowDimensions } from 'react-native';
+import { Mark } from './art';
 import { copy, type Locale } from './copy';
+import { inboxText } from './inbox/labels';
+import { kitchenText } from './kitchen/labels';
 import { Text } from './native-typography';
+import { Label, Search } from './orders/components';
+import type { Summary } from './orders/gateway';
+import { money, number, problemText, translator } from './orders/labels';
 import type { Home, Session } from './session';
-import { Action, Badge, Icon, Language, Top, useColors } from './ui';
+import {
+  Action,
+  Badge,
+  BottomBar,
+  Icon,
+  IconButton,
+  type IconName,
+  Language,
+  PageHeader,
+  Tab,
+  useColors,
+} from './ui';
 
+function DockItem({
+  id,
+  label,
+  icon,
+  press,
+  selected,
+  unread = 0,
+  accessibilityLabel,
+}: {
+  id: string;
+  label: string;
+  icon: IconName;
+  press: () => void;
+  selected?: boolean;
+  unread?: number;
+  accessibilityLabel?: string;
+}) {
+  const p = useColors();
+  const color = selected ? p.accent : p.muted;
+  return (
+    <Pressable
+      testID={id}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ selected }}
+      onPress={press}
+      style={({ pressed }) => ({
+        flex: 1,
+        minWidth: 48,
+        minHeight: 52,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 3,
+        opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      <View
+        style={{
+          minWidth: 36,
+          minHeight: 25,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: 8,
+          backgroundColor: selected ? p.tint : 'transparent',
+        }}
+      >
+        <Icon name={icon} color={color} size={17} />
+        {unread ? (
+          <View
+            testID="home-unread-dot"
+            style={{
+              position: 'absolute',
+              width: 6,
+              height: 6,
+              top: 3,
+              right: 6,
+              borderRadius: 3,
+              backgroundColor: p.primary,
+            }}
+          />
+        ) : null}
+      </View>
+      <Text
+        style={{
+          color,
+          fontSize: 11,
+          lineHeight: 18,
+          textAlign: 'center',
+          fontWeight: selected ? '700' : '400',
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+type Filter = 'all' | 'open' | 'pay';
 export function Dashboard({
   home,
   session,
@@ -20,167 +112,336 @@ export function Dashboard({
   locale: Locale;
   select: (v: Locale) => void;
 }) {
-  const { width, fontScale } = useWindowDimensions();
-  const wide = width / fontScale > 700;
-  const [open, expand] = useState(false);
-  const { active, identity, overview } = home;
-  const t = copy[locale],
-    p = useColors();
-  const desk = session.ordering,
-    labels = translator(locale);
-  const waiting = desk?.snapshot().outbox?.jobs.length ?? 0;
-  const production = active.role === 'PRODUCTION',
-    owner = active.role === 'OWNER';
-  const stations = identity.stations.filter((row) => row.locationId === active.locationId);
-  const items = production ? overview.units : overview.tickets;
+  const p = useColors(),
+    t = copy[locale],
+    words = translator(locale);
+  const desk = session.ordering;
+  const { identity, active, overview } = home;
+  const { tickets, units, unreadCount } = overview;
+  const production = active.role === 'PRODUCTION';
+  const stationNames = new Map(
+    identity.stations
+      .filter((entry) => entry.locationId === active.locationId)
+      .map((entry) => [entry.stationId, entry.stationName]),
+  );
+  const [section, setSection] = useState<'home' | 'tools'>('home');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [choosing, choose] = useState(false);
+  const [summary, saveSummary] = useState<Summary[]>([]);
+  const state = desk?.snapshot();
+  const working = !!state?.busy;
+  const tools = section === 'tools';
+
+  useEffect(() => {
+    if (!desk || !tickets.length) return;
+    let current = true;
+    void desk
+      .dashboardTickets()
+      .then((rows) => {
+        if (current) saveSummary(rows);
+      })
+      .catch(() => {
+        if (current) saveSummary([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [desk, tickets]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !tools) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (choosing) choose(false);
+      else setSection('home');
+      return true;
+    });
+    return () => listener.remove();
+  }, [tools, choosing]);
+
+  const amounts = new Map(summary.map((row) => [row.id, row]));
+  const visibleTickets = tickets.filter(
+    (row) => filter === 'all' || (filter === 'open' ? row.status === 'OPEN' : row.status !== 'OPEN'),
+  );
+  const listCount = production ? units.length : tickets.length;
   const truncated = production ? overview.unitsTruncated : overview.ticketsTruncated;
-  const label = production ? t.work : t.tickets;
+  const rows = production ? units : visibleTickets;
+  const roleName = (scope: typeof active) => `${scope.locationName} · ${t[scope.role]}`;
   const multiple = identity.roles.length > 1;
-  const scope = (role: typeof active) => `${role.locationName} · ${t[role.role]}`;
-  const number = (count: number, extra = false) => String(count) + (extra ? '+' : '');
-  const stats = [
-    { key: 'bill', name: label, value: number(items.length, truncated) },
-    ...(owner
-      ? ([
-          { key: 'PRODUCTION', name: t.work, value: number(overview.units.length, overview.unitsTruncated) },
-        ] as const)
-      : []),
-    { key: 'bell', name: t.unread, value: number(overview.unreadCount) },
-  ] as const;
+  const openTickets = () => void desk?.tickets();
+  const unreadLabel = [inboxText(locale)('title'), `${unreadCount} ${t.unread}`].join(', ');
   return (
-    <>
-      <Top>
-        <Language locale={locale} select={select} />
-      </Top>
-      <View style={{ width: '100%', maxWidth: 894, padding: wide ? 22 : 10, gap: 10, alignSelf: 'center' }}>
-        <View style={{ gap: 8 }}>
-          <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Text
-              testID="greeting"
-              accessibilityRole="header"
-              style={{ fontSize: 19, lineHeight: 29, fontWeight: '700', color: p.ink, flexShrink: 1 }}
-            >
-              {identity.displayName}
-            </Text>
+    <View testID="dashboard" style={{ flex: 1, backgroundColor: p.canvas }}>
+      <PageHeader
+        start={
+          <View style={{ paddingLeft: 7, paddingRight: 2 }}>
+            <Mark size={34} color={p.accent} />
           </View>
-          <Pressable
-            testID="scope"
-            disabled={!multiple}
-            accessibilityRole={multiple ? 'button' : 'text'}
-            accessibilityHint={multiple ? t.switch : undefined}
-            accessibilityState={multiple ? { expanded: open } : undefined}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 9,
-              minHeight: multiple ? 48 : 28,
-              alignSelf: 'flex-start',
-              maxWidth: '100%',
-              paddingHorizontal: multiple ? 12 : 0,
-              backgroundColor: multiple ? p.paper : 'transparent',
-              borderWidth: multiple ? 1 : 0,
-              borderColor: p.line,
-              borderRadius: 12,
-            }}
-            onPress={() => expand(!open)}
-          >
-            <Icon name="branch" size={19} color={p.accent} />
-            <Text style={{ color: p.accent, fontSize: 15, flexShrink: 1, lineHeight: 26, fontWeight: '700' }}>
-              {scope(active)}
-            </Text>
-            {multiple ? <Icon name="down" color={p.accent} size={16} /> : null}
-          </Pressable>
-          {open ? (
+        }
+        title="Kanghan POS"
+        detail={roleName(active)}
+        end={
+          <IconButton
+            id="refresh"
+            name="refresh"
+            label={t.refresh}
+            framed
+            disabled={working}
+            press={() => void session.refresh()}
+          />
+        }
+      />
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        style={{ flex: 1, minHeight: 0 }}
+        contentContainerStyle={{
+          width: '100%',
+          maxWidth: 690,
+          alignSelf: 'center',
+          paddingHorizontal: 14,
+          paddingTop: 9,
+          paddingBottom: 18,
+          gap: 8,
+        }}
+      >
+        {working ? <ActivityIndicator color={p.accent} /> : null}
+        {state?.problem ? (
+          <Text accessibilityRole="alert" style={{ color: p.alert, fontSize: 14, lineHeight: 22 }}>
+            {problemText(locale, state.problem)}
+          </Text>
+        ) : null}
+        {tools ? (
+          <View testID="workspace-tools" style={{ gap: 12, paddingTop: 5 }}>
+            <View style={{ gap: 2 }}>
+              <Label bold size={22}>
+                {t.tools}
+              </Label>
+              <Label tone={p.muted}>{identity.displayName}</Label>
+            </View>
+            {multiple ? (
+              <View style={{ borderBottomWidth: 1, borderColor: p.line }}>
+                <Pressable
+                  testID="scope"
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: choosing }}
+                  onPress={() => choose(!choosing)}
+                  style={{
+                    minHeight: 48,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 9,
+                  }}
+                >
+                  <Icon name="branch" color={p.accent} size={19} />
+                  <View style={{ flex: 1 }}>
+                    <Label bold>{t.switch}</Label>
+                  </View>
+                  <Icon name="down" color={p.muted} size={16} />
+                </Pressable>
+                {choosing
+                  ? identity.roles.map((entry) => {
+                      const selected = entry.role === active.role && entry.locationId === active.locationId;
+                      return (
+                        <Pressable
+                          key={`${entry.locationId}-${entry.role}`}
+                          testID={`scope-${entry.locationId}-${entry.role}`}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          onPress={() => {
+                            choose(false);
+                            void session.refresh(entry);
+                          }}
+                          style={{
+                            minHeight: 48,
+                            gap: 8,
+                            alignItems: 'center',
+                            flexDirection: 'row',
+                            paddingHorizontal: 8,
+                            borderRadius: 10,
+                            backgroundColor: selected ? p.tint : 'transparent',
+                          }}
+                        >
+                          <Icon name={entry.role} color={p.accent} size={18} />
+                          <View style={{ flex: 1 }}>
+                            <Label>{roleName(entry)}</Label>
+                          </View>
+                          {selected ? <Icon name="check" color={p.accent} size={17} /> : null}
+                        </Pressable>
+                      );
+                    })
+                  : null}
+              </View>
+            ) : null}
             <View
               style={{
-                backgroundColor: p.paper,
-                borderRadius: 14,
+                borderBottomWidth: 1,
                 borderColor: p.line,
-                borderWidth: 1,
-                padding: 10,
-                gap: 5,
-              }}
-            >
-              <Text style={{ padding: 4, color: p.muted, fontSize: 14, lineHeight: 23 }}>{t.workspace}</Text>
-              {identity.roles.map((row) => {
-                const current = row.role === active.role && row.locationId === active.locationId;
-                const id = `${row.locationId}-${row.role}`;
-                return (
-                  <Pressable
-                    key={id}
-                    testID={`scope-${id}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: current }}
-                    onPress={() => {
-                      expand(false);
-                      void session.refresh(row);
-                    }}
-                    style={{
-                      flexDirection: 'row',
-                      minHeight: 48,
-                      backgroundColor: current ? p.tint : 'transparent',
-                      alignItems: 'center',
-                      padding: 10,
-                      borderRadius: 10,
-                      gap: 8,
-                    }}
-                  >
-                    <Icon name={row.role} color={p.accent} />
-                    <Text style={{ color: p.ink, lineHeight: 25, flex: 1, fontSize: 15 }}>{scope(row)}</Text>
-                    {current ? <Icon name="check" color={p.accent} /> : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
-        </View>
-        <View
-          style={{
-            backgroundColor: p.mutedSurface,
-            borderRadius: 11,
-            flexDirection: 'row',
-            flexWrap: 'wrap',
-            paddingVertical: 11,
-            rowGap: 12,
-          }}
-        >
-          {stats.map((item, i) => (
-            <Pressable
-              disabled={item.key !== 'bell' || !session.inbox}
-              accessibilityRole={item.key === 'bell' && session.inbox ? 'button' : 'text'}
-              accessibilityLabel={
-                item.key === 'bell'
-                  ? [inboxText(locale)('title'), item.name, item.value].join(', ')
-                  : undefined
-              }
-              onPress={() => session.openInbox()}
-              key={item.name}
-              testID={`stat-${item.key}`}
-              style={{
-                flex: 1,
-                minWidth: 90 * fontScale,
-                alignItems: 'center',
                 gap: 4,
-                borderLeftWidth: i ? 1 : 0,
-                borderColor: p.line,
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                alignItems: 'center',
               }}
             >
-              <Icon name={i === 0 && production ? 'PRODUCTION' : item.key} color={p.accent} size={22} />
-              <Text style={{ color: p.ink, fontWeight: '800', fontSize: 22, lineHeight: 27 }}>
-                {item.value}
+              <Label bold>{t.language}</Label>
+              <Language locale={locale} select={select} openByDefault />
+            </View>
+            <Action testID="logout" secondary icon="logout" label={t.signOut} onPress={session.logout} />
+          </View>
+        ) : (
+          <>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text
+                accessibilityRole="header"
+                testID="greeting"
+                style={{ flex: 1, color: p.ink, fontSize: 23, lineHeight: 35, fontWeight: '700' }}
+              >
+                {production ? t.work : t.tickets}
               </Text>
-              <Text style={{ color: p.muted, fontSize: 13, lineHeight: 22, textAlign: 'center' }}>
-                {item.name}
-                {item.key === 'bell' && session.inbox ? '  ›' : ''}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        {session.hasAdmin ? (
-          <Action testID="open-admin" label={adminLabels[locale].title} icon="OWNER"
-            secondary onPress={session.openAdmin} />
+              <View style={{ paddingHorizontal: 9, borderRadius: 8, backgroundColor: p.mutedSurface }}>
+                <Label bold size={13} tone={p.muted}>
+                  {truncated ? `${listCount}+` : listCount}
+                </Label>
+              </View>
+            </View>
+            {desk ? (
+              <>
+                <Search label={words('findTicket')} go={(search) => void desk.tickets({ search })} />
+                <View
+                  accessibilityRole="tablist"
+                  style={{ flexDirection: 'row', borderBottomWidth: 1, borderColor: p.line }}
+                >
+                  {(['all', 'open', 'pay'] as const).map((view) => (
+                    <Tab
+                      key={view}
+                      id={`home-filter-${view}`}
+                      selected={filter === view}
+                      grow
+                      label={view === 'all' ? words('all') : view === 'open' ? t.OPEN : t.awaitingPayment}
+                      press={() => setFilter(view)}
+                    />
+                  ))}
+                </View>
+              </>
+            ) : null}
+            <View testID="items">
+              {rows.length ? (
+                rows.map((row) => {
+                  const isTicket = 'ticketNo' in row;
+                  const data = isTicket ? amounts.get(row.id) : undefined;
+                  const verified = data?.version === row.version ? data : undefined;
+                  return (
+                    <Pressable
+                      key={row.id}
+                      testID="row"
+                      accessibilityRole={desk && isTicket ? 'button' : 'text'}
+                      disabled={!desk || !isTicket || working}
+                      onPress={() => void desk?.detail(row.id)}
+                      style={({ pressed }) => ({
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 9,
+                        minHeight: 62,
+                        borderBottomWidth: 1,
+                        borderColor: p.line,
+                        paddingVertical: 6,
+                        opacity: pressed ? 0.7 : 1,
+                      })}
+                    >
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Label bold size={16}>
+                          {row.position}
+                        </Label>
+                        <Label tone={p.muted} size={12}>
+                          {isTicket
+                            ? `${number(row.ticketNo)}${verified ? ` · ${verified.portionCount} ${words('count')}` : ''}`
+                            : stationNames.get(row.stationId)}
+                        </Label>
+                      </View>
+                      <View style={{ alignItems: 'flex-end', maxWidth: '54%' }}>
+                        {verified ? (
+                          <Label bold size={15}>
+                            {money(verified.itemSubtotalLak)}
+                          </Label>
+                        ) : null}
+                        <Badge
+                          text={t[row.status]}
+                          gold={row.status === 'BILL_REQUESTED' || row.status === 'PENDING'}
+                        />
+                      </View>
+                    </Pressable>
+                  );
+                })
+              ) : (
+                <View style={{ paddingVertical: 23, alignItems: 'center' }}>
+                  <Label tone={p.muted}>
+                    {production && !stationNames.size
+                      ? t.noStation
+                      : filter === 'all'
+                        ? t.empty
+                        : words('noMatch')}
+                  </Label>
+                </View>
+              )}
+              {truncated ? (
+                <View style={{ paddingVertical: 8 }}>
+                  <Label size={12} tone={p.muted}>
+                    {t.more}
+                  </Label>
+                </View>
+              ) : null}
+            </View>
+            {state?.outbox?.jobs.length ? (
+              <Action
+                testID="queue-link"
+                label={`${words('orderQueue')} · ${state.outbox.jobs.length}`}
+                icon="queue"
+                secondary
+                onPress={openTickets}
+              />
+            ) : null}
+            {session.hasAdmin || (!production && session.hasKitchen) ? (
+              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', paddingTop: 6 }}>
+                {!production && session.hasKitchen ? (
+                  <View style={{ flexGrow: 1, flexBasis: 124 }}>
+                    <Action
+                      testID="open-kitchen"
+                      icon="PRODUCTION"
+                      label={kitchenText(locale)('open')}
+                      secondary
+                      disabled={working}
+                      onPress={() => session.openKitchen()}
+                    />
+                  </View>
+                ) : null}
+                {session.hasAdmin ? (
+                  <View style={{ flexGrow: 1, flexBasis: 124 }}>
+                    <Action
+                      testID="open-admin"
+                      icon="OWNER"
+                      label={adminLabels[locale].title}
+                      secondary
+                      disabled={working}
+                      onPress={session.openAdmin}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+      <BottomBar>
+        {!tools && desk ? (
+          <Action
+            testID="new"
+            label={words('new')}
+            icon="plus"
+            disabled={working}
+            onPress={() => desk.create()}
+          />
         ) : null}
-        {session.hasKitchen ? (
+        {!tools && production && session.hasKitchen ? (
           <Action
             testID="open-kitchen"
             icon="PRODUCTION"
@@ -188,141 +449,33 @@ export function Dashboard({
             onPress={() => session.openKitchen()}
           />
         ) : null}
-        {desk ? (
-          <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-            <View style={{ flexGrow: 1, flexBasis: 140 }}>
-              <Action
-                testID="tickets"
-                label={labels('board')}
-                icon="bill"
-                secondary
-                onPress={() => void desk.tickets()}
-              />
-            </View>
-            <View style={{ flexGrow: 1, flexBasis: 140 }}>
-              <Action testID="new" label={labels('new')} icon="plus" onPress={() => desk.create()} />
-            </View>
-          </View>
-        ) : null}
-        {desk && waiting ? (
-          <Action
-            testID="queue-link"
-            label={`${labels('orderQueue')} · ${waiting}`}
-            icon="queue"
-            onPress={() => void desk.tickets()}
-            secondary
+        <View testID="home-dock" style={{ flexDirection: 'row', gap: 4 }}>
+          <DockItem
+            id={desk && !tools ? 'tickets' : 'dashboard-home'}
+            label={desk ? t.billTab : t.home}
+            icon={desk ? 'bill' : 'home'}
+            selected={!tools}
+            press={desk && !tools ? openTickets : () => setSection('home')}
           />
-        ) : null}
-        {desk?.snapshot().problem ? (
-          <Text accessibilityRole="alert" style={{ color: p.alert }}>
-            {problemText(locale, desk.snapshot().problem ?? '')}
-          </Text>
-        ) : null}
-        <View style={{ gap: 8 }}>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-            }}
-          >
-            <Text style={{ fontSize: 17, lineHeight: 25, color: p.ink, fontWeight: '700' }}>{label}</Text>
-            <Pressable
-              testID="refresh"
-              accessibilityRole="button"
-              onPress={() => void session.refresh()}
-              style={{
-                minHeight: 44,
-                paddingHorizontal: 4,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              <Icon name="refresh" size={17} color={p.accent} />
-              <Text style={{ fontSize: 14, lineHeight: 23, fontWeight: '700', color: p.accent }}>
-                {t.refresh}
-              </Text>
-            </Pressable>
-          </View>
-          <View
-            testID="items"
-            style={{
-              backgroundColor: p.paper,
-              borderRadius: 18,
-              borderWidth: 1,
-              borderColor: p.line,
-              paddingHorizontal: 16,
-            }}
-          >
-            {items.length === 0 ? (
-              <Text
-                style={{
-                  color: p.muted,
-                  paddingVertical: 30,
-                  lineHeight: 28,
-                  fontSize: 16,
-                  textAlign: 'center',
-                }}
-              >
-                {production && !stations.length ? t.noStation : t.empty}
-              </Text>
-            ) : (
-              items.map((item, index) => {
-                const secondary =
-                  'ticketNo' in item
-                    ? `#${String(item.ticketNo).padStart(4, '0')}`
-                    : stations.find((x) => x.stationId === item.stationId)?.stationName;
-                return (
-                  <Pressable
-                    accessibilityRole={production ? 'text' : 'button'}
-                    disabled={production || !desk}
-                    onPress={() => void desk?.detail(item.id)}
-                    key={item.id}
-                    testID="row"
-                    style={{
-                      flexDirection: 'row',
-                      gap: 10,
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      paddingVertical: 13,
-                      borderBottomColor: p.line,
-                      borderBottomWidth: index === items.length - 1 ? 0 : 1,
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: 12,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: p.tint,
-                      }}
-                    >
-                      <Icon name={production ? 'PRODUCTION' : 'bill'} color={p.accent} />
-                    </View>
-                    <View style={{ flexGrow: 1, flexBasis: 84 }}>
-                      <Text style={{ color: p.ink, fontSize: 16, lineHeight: 26, fontWeight: '700' }}>
-                        {item.position}
-                      </Text>
-                      <Text style={{ color: p.muted, fontSize: 14, lineHeight: 22 }}>{secondary}</Text>
-                    </View>
-                    <Badge
-                      text={t[item.status]}
-                      gold={item.status === 'BILL_REQUESTED' || item.status === 'PENDING'}
-                    />
-                  </Pressable>
-                );
-              })
-            )}
-          </View>
-          {truncated ? <Text style={{ color: p.muted, lineHeight: 23 }}>{t.more}</Text> : null}
+          {session.inbox ? (
+            <DockItem
+              id="stat-bell"
+              label={inboxText(locale)('title')}
+              icon="bell"
+              unread={unreadCount}
+              press={() => session.openInbox()}
+              accessibilityLabel={unreadLabel}
+            />
+          ) : null}
+          <DockItem
+            id="more-actions"
+            label={t.tools}
+            icon="menu"
+            selected={tools}
+            press={() => setSection(tools ? 'home' : 'tools')}
+          />
         </View>
-        <Action testID="logout" secondary icon="logout" label={t.signOut} onPress={session.logout} />
-      </View>
-    </>
+      </BottomBar>
+    </View>
   );
 }

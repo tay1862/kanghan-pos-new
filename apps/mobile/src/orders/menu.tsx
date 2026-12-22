@@ -9,30 +9,15 @@ import { money } from './labels';
 function Thumbnail({ uri }: { uri?: string | null }) {
   const p = useColors();
   const [failed, fail] = useState(false);
+  if (!uri || failed) return null;
   return (
-    <View
-      style={{
-        width: 50,
-        height: 47,
-        borderRadius: 9,
-        overflow: 'hidden',
-        backgroundColor: p.mutedSurface,
-        justifyContent: 'center',
-        alignItems: 'center',
-      }}
-    >
-      {uri && !failed ? (
-        <Image
-          source={{ uri }}
-          resizeMode="cover"
-          accessible={false}
-          onError={() => fail(true)}
-          style={{ width: '100%', height: '100%' }}
-        />
-      ) : (
-        <Icon name="image" size={18} color={p.muted} />
-      )}
-    </View>
+    <Image
+      source={{ uri }}
+      resizeMode="cover"
+      accessible={false}
+      onError={() => fail(true)}
+      style={{ width: 46, height: 46, borderRadius: 10, backgroundColor: p.mutedSurface }}
+    />
   );
 }
 
@@ -42,7 +27,7 @@ export function Catalog() {
   if (!products) return null;
   return (
     <View style={{ flex: 1, minWidth: 0 }}>
-      <View style={{ paddingHorizontal: 9, paddingTop: 6, gap: 2 }}>
+      <View style={{ paddingHorizontal: 13, paddingTop: 8, gap: 3 }}>
         <Search
           label={t('findFood')}
           value={s.filter.search}
@@ -59,7 +44,7 @@ export function Catalog() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         style={{ flex: 1, minHeight: 0 }}
-        contentContainerStyle={{ paddingHorizontal: 9, paddingBottom: 8 }}
+        contentContainerStyle={{ paddingHorizontal: 13, paddingBottom: 8 }}
       >
         {!products.products.length ? (
           <View style={{ paddingVertical: 20 }}>
@@ -80,7 +65,7 @@ export function Catalog() {
               disabled={!allowed || s.needsReview || s.busy}
               onPress={() => desk.add(product)}
               style={({ pressed }) => ({
-                minHeight: 61,
+                minHeight: 57,
                 paddingVertical: 6,
                 borderBottomWidth: 1,
                 borderColor: p.line,
@@ -95,9 +80,8 @@ export function Catalog() {
                 <Label size={15} bold>
                   {name}
                 </Label>
-                <Label size={14} bold tone={allowed ? p.ink : p.muted}>
+                <Label size={13} tone={p.muted}>
                   {money(product.priceLak)}
-                  {qty ? ` · ${qty}×` : ''}
                 </Label>
                 {allowed ? null : (
                   <Label size={12} bold tone={p.alert}>
@@ -105,6 +89,13 @@ export function Catalog() {
                   </Label>
                 )}
               </View>
+              {qty ? (
+                <View style={{ borderRadius: 7, backgroundColor: p.tint, paddingHorizontal: 6 }}>
+                  <Label tone={p.accent} size={12} bold>
+                    {qty}×
+                  </Label>
+                </View>
+              ) : null}
               <View
                 style={{ width: touch, minHeight: touch, alignItems: 'center', justifyContent: 'center' }}
               >
@@ -113,8 +104,8 @@ export function Catalog() {
                     style={{
                       width: 34,
                       height: 34,
-                      backgroundColor: p.tint,
-                      borderRadius: 9,
+                      backgroundColor: qty ? p.tint : p.mutedSurface,
+                      borderRadius: 10,
                       alignItems: 'center',
                       justifyContent: 'center',
                     }}
@@ -340,7 +331,7 @@ function SummaryBar({
         paddingVertical: 5,
         gap: 5,
         backgroundColor: disabled ? p.mutedSurface : p.primary,
-        borderRadius: 11,
+        borderRadius: 14,
         opacity: pressed ? 0.82 : 1,
       })}
     >

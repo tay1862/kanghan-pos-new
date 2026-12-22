@@ -2,7 +2,7 @@ import { createContext, type ReactNode, useContext, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { type Locale, copy } from '../copy';
 import { Text, TextInput } from '../native-typography';
-import { Icon, type IconName, useColors } from '../ui';
+import { Icon, type IconName, radius, Tab, useColors } from '../ui';
 import type { Desk, DeskState } from './desk';
 import { translator } from './labels';
 
@@ -54,7 +54,7 @@ export function Panel({ children }: { children: ReactNode }) {
       style={{
         gap: 8,
         padding: 10,
-        borderRadius: 11,
+        borderRadius: radius,
         borderWidth: 1,
         borderColor: p.line,
         backgroundColor: p.paper,
@@ -161,16 +161,17 @@ export function Field({
 }
 export function Search({ label, value, go }: { label: string; value?: string; go: (q: string) => void }) {
   const [text, set] = useState(value ?? '');
+  const [focused, focus] = useState(false);
   const p = useColors();
   return (
     <View
       style={{
-        paddingHorizontal: 5,
+        paddingHorizontal: 0,
         minHeight: 50,
         alignItems: 'center',
         flexDirection: 'row',
-        backgroundColor: p.paper,
-        borderColor: p.line,
+        backgroundColor: p.mutedSurface,
+        borderColor: focused ? p.accent : p.line,
         borderRadius: 14,
         borderWidth: 1,
       }}
@@ -181,7 +182,9 @@ export function Search({ label, value, go }: { label: string; value?: string; go
         accessibilityLabel={label}
         autoCorrect={false}
         placeholderTextColor={p.muted}
-        style={{ color: p.ink, fontSize: 15, paddingVertical: 6, flex: 1 }}
+        style={{ color: p.ink, fontSize: 15, paddingVertical: 6, paddingRight: 6, flex: 1, minWidth: 0 }}
+        onFocus={() => focus(true)}
+        onBlur={() => focus(false)}
         placeholder={label}
         maxLength={80}
         returnKeyType="search"
@@ -219,34 +222,18 @@ export function Filters({
       horizontal
       keyboardShouldPersistTaps="handled"
       showsHorizontalScrollIndicator={false}
-      style={{ flexGrow: 0 }}
-      contentContainerStyle={{ gap: 7 }}
+      style={{ flexGrow: 0, borderBottomWidth: 1, borderColor: p.line }}
+      contentContainerStyle={{ gap: 4 }}
     >
-      {[{ id: '', name: t('all') }, ...options].map((o) => {
-        const current = (active ?? '') === o.id;
-        return (
-          <Pressable
-            key={o.id}
-            testID={`filter-${o.id || 'all'}`}
-            accessibilityState={{ selected: current }}
-            accessibilityRole="button"
-            onPress={() => choose(o.id || undefined)}
-            style={{
-              justifyContent: 'center',
-              borderRadius: 22,
-              minHeight: 48,
-              paddingHorizontal: 15,
-              borderWidth: 1,
-              borderColor: current ? p.primary : p.line,
-              backgroundColor: current ? p.primary : p.paper,
-            }}
-          >
-            <Label size={14} bold tone={current ? p.onPrimary : p.muted}>
-              {o.name}
-            </Label>
-          </Pressable>
-        );
-      })}
+      {[{ id: '', name: t('all') }, ...options].map((option) => (
+        <Tab
+          key={option.id}
+          id={`filter-${option.id || 'all'}`}
+          label={option.name}
+          selected={(active ?? '') === option.id}
+          press={() => choose(option.id || undefined)}
+        />
+      ))}
     </ScrollView>
   );
 }

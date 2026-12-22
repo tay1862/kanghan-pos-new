@@ -12,132 +12,142 @@ import {
 import type { Locale } from '../copy';
 import { Label, Panel, Tap } from '../orders/components';
 import type { Home, Session } from '../session';
-import { Action, Icon, Language, Top } from '../ui';
+import { Action, BottomBar, Icon, IconButton, PageHeader } from '../ui';
 import type { Board } from './board';
 import { Cards, Queue } from './cards';
 import { StationContext, useStation } from './context';
+import { clock } from './labels';
 import { Products, StockEdit } from './stock';
 import { Filters, Tabs } from './toolbar';
 
 type Props = { home: Home; session: Session; board: Board; locale: Locale; select: (locale: Locale) => void };
-function Header({ home, session, locale }: Pick<Props, 'home' | 'session' | 'locale'>) {
-  const { s, p, board, c } = useStation();
+function Header({
+  home,
+  session,
+  locale,
+  select,
+  searchOpen,
+  toggleSearch,
+}: Omit<Props, 'board'> & {
+  searchOpen: boolean;
+  toggleSearch: () => void;
+}) {
+  const { s, p, board, c, order } = useStation();
   const [choose, show] = useState(false);
   const locked = s.selected.length > 0 || !!s.pending || !!s.product;
   const multiple = s.stations.length > 1 && !locked;
-  const name = (station: typeof s.active) =>
-    station?.name ?? c.work;
+  const name = s.active?.name ?? c.work;
+  const time = s.page?.asOf ?? s.readAt;
   return (
     <View style={{ backgroundColor: p.paper }}>
-      <View
-        style={{
-          width: '100%',
-          maxWidth: 1170,
-          alignSelf: 'center',
-          paddingHorizontal: 9,
-          paddingVertical: 10,
-          gap: 8,
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {!s.pending ? (
-            <Tap
+      <PageHeader
+        titleId="station-switch"
+        detail={home.active.locationName}
+        language={{ locale, select }}
+        start={
+          !s.pending ? (
+            <IconButton
               id="board-back"
-              icon="back"
-              iconOnly
+              name="back"
               label={c.back}
               press={() => (choose ? show(false) : board.back())}
             />
-          ) : null}
-          <Pressable
-            style={{ flex: 1, gap: 1, minHeight: 48, justifyContent: 'center' }}
-            testID="station-switch"
-            accessibilityRole={multiple ? 'button' : 'text'}
-            disabled={!multiple}
-            accessibilityState={multiple ? { expanded: choose } : undefined}
-            onPress={() => show(!choose)}
-          >
-            <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-              <Icon name="PRODUCTION" size={18} color={p.accent} />
-              <Label bold size={20}>
-                {name(s.active)}
-              </Label>
-              {multiple ? <Icon name="down" color={p.accent} size={18} /> : null}
-            </View>
-            <Label size={13} tone={p.muted}>
-              {home.active.locationName}
-            </Label>
-          </Pressable>
-          {session.inbox && !locked && !s.busy ? (
+          ) : null
+        }
+        title={
+          multiple ? (
             <Pressable
+              testID="station-switch"
               accessibilityRole="button"
-              testID="station-notices"
-              accessibilityLabel={[inboxText(locale)('title'), c.unread, home.overview.unreadCount].join(', ')}
-              style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}
-              onPress={() => session.openInbox()}
+              accessibilityLabel={`${c.switch} · ${name}`}
+              accessibilityState={{ expanded: choose }}
+              onPress={() => show(!choose)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 48 }}
             >
-              <Icon name="bell" color={p.accent} size={24} />
-              {home.overview.unreadCount ? (
-                <View
-                  style={{
-                    position: 'absolute',
-                    right: 0,
-                    top: 0,
-                    paddingHorizontal: 5,
-                    borderRadius: 10,
-                    backgroundColor: p.sand,
-                  }}
-                >
-                  <Label size={12} tone={p.warning} bold>
-                    {home.overview.unreadCount > 99 ? '99+' : home.overview.unreadCount}
-                  </Label>
-                </View>
-              ) : null}
+              <Label bold size={18}>
+                {name}
+              </Label>
+              <Icon name="down" color={p.accent} size={14} />
             </Pressable>
-          ) : null}
-          {s.busy ? (
-            <ActivityIndicator color={p.accent} style={{ width: 44 }} />
-          ) : !locked ? (
-            <Tap
-              id="station-refresh"
-              icon="refresh"
-              label={c.refresh}
-              iconOnly
-              press={() => void board.refresh()}
-            />
-          ) : null}
-        </View>
-        {choose && multiple ? (
-          <ScrollView style={{ maxHeight: 180 }} keyboardShouldPersistTaps="handled">
-            {s.stations.map((station) => (
+          ) : (
+            name
+          )
+        }
+        end={
+          !locked ? (
+            <>
+              {s.active ? (
+                <IconButton
+                  id="station-search"
+                  name={searchOpen ? 'close' : 'search'}
+                  framed
+                  label={order(s.filters.view === 'stock' ? 'findFood' : 'findTicket')}
+                  selected={searchOpen}
+                  press={toggleSearch}
+                />
+              ) : null}
+              {session.inbox && !s.busy ? (
+                <IconButton
+                  id="station-notices"
+                  name="bell"
+                  label={[inboxText(locale)('title'), c.unread, home.overview.unreadCount].join(', ')}
+                  filled={home.overview.unreadCount > 0}
+                  press={() => session.openInbox()}
+                />
+              ) : null}
+            </>
+          ) : null
+        }
+      />
+      {choose && multiple ? (
+        <ScrollView
+          style={{ maxHeight: 180 }}
+          contentContainerStyle={{ maxWidth: 730, width: '100%', alignSelf: 'center', paddingHorizontal: 8 }}
+          keyboardShouldPersistTaps="handled"
+        >
+          {s.stations.map((station) => {
+            const selected = station.id === s.active?.id;
+            return (
               <Pressable
                 key={station.id}
                 testID={`station-${station.id}`}
                 accessibilityRole="button"
-                accessibilityState={{ selected: station.id === s.active?.id }}
+                accessibilityState={{ selected }}
                 onPress={() => {
                   show(false);
                   void board.switchStation(station.id);
                 }}
                 style={{
-                  minHeight: 50,
-                  alignItems: 'center',
+                  minHeight: 48,
                   flexDirection: 'row',
-                  paddingHorizontal: 17,
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingHorizontal: 8,
                   borderRadius: 10,
-                  gap: 12,
-                  backgroundColor: station.id === s.active?.id ? p.tint : p.paper,
+                  backgroundColor: selected ? p.tint : p.paper,
                 }}
               >
-                <Icon name="branch" color={p.accent} />
-                <Label bold>{name(station)}</Label>
-                {station.id === s.active?.id ? <Icon name="check" color={p.accent} /> : null}
+                <Icon name="branch" color={p.accent} size={16} />
+                <View style={{ flex: 1 }}>
+                  <Label bold>{station.name}</Label>
+                </View>
+                {selected ? <Icon name="check" color={p.accent} size={16} /> : null}
               </Pressable>
-            ))}
-          </ScrollView>
-        ) : null}
-      </View>
+            );
+          })}
+        </ScrollView>
+      ) : null}
       {s.active && !locked ? <Tabs /> : null}
+      {!s.active && !locked && !s.busy && !time && !s.problem ? (
+        <View style={{ alignSelf: 'flex-end' }}>
+          <IconButton
+            id="station-refresh"
+            name="refresh"
+            label={c.refresh}
+            press={() => void board.refresh()}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -146,26 +156,24 @@ function Footer() {
   if (!s.selected.length || s.pending) return null;
   const action = s.selected[0].status === 'PENDING' ? 'start' : 'finish';
   return (
-    <View style={{ borderTopWidth: 1, borderTopColor: p.line, backgroundColor: p.paper, padding: 12 }}>
-      <View style={{ width: '100%', maxWidth: 660, alignSelf: 'center', gap: 8 }}>
-        {!s.review ? (
-          <Label tone={p.muted} size={13}>
-            {t('multiple')}
-          </Label>
-        ) : null}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-          <Tap id="cancel-selection" icon="back" label={t('cancel')} iconOnly press={() => board.back()} />
-          <View style={{ flex: 1 }}>
-            <Action
-              testID={s.review ? 'confirm-batch' : 'review-batch'}
-              label={`${s.review ? `${order('confirm')} · ${t(action)}` : t('review')} (${s.selected.length})`}
-              icon={s.review ? 'check' : 'arrow'}
-              onPress={() => (s.review ? void board.confirm() : board.review())}
-            />
-          </View>
+    <BottomBar>
+      {!s.review ? (
+        <Label tone={p.muted} size={13}>
+          {t('multiple')}
+        </Label>
+      ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+        <Tap id="cancel-selection" icon="back" label={t('cancel')} iconOnly press={() => board.back()} />
+        <View style={{ flex: 1 }}>
+          <Action
+            testID={s.review ? 'confirm-batch' : 'review-batch'}
+            label={`${s.review ? `${order('confirm')} · ${t(action)}` : t('review')} (${s.selected.length})`}
+            icon={s.review ? 'check' : 'arrow'}
+            onPress={() => (s.review ? void board.confirm() : board.review())}
+          />
         </View>
       </View>
-    </View>
+    </BottomBar>
   );
 }
 function RetryDetails() {
@@ -189,7 +197,7 @@ function RetryDetails() {
     </>
   );
 }
-function Body({ session }: { session: Session }) {
+function Body({ session, searchOpen }: { session: Session; searchOpen: boolean }) {
   const { s, p, t, order, c, wide, board } = useStation();
   const compact = !!(s.product || s.pending || s.review);
   const live = s.filters.view === 'queue';
@@ -206,16 +214,22 @@ function Body({ session }: { session: Session }) {
   return (
     <ScrollView
       key={
-        s.product ? 'reason' : s.review ? 'review' : s.pending ? 'pending' : `${s.active?.id}-${s.filters.view}`
+        s.product
+          ? 'reason'
+          : s.review
+            ? 'review'
+            : s.pending
+              ? 'pending'
+              : `${s.active?.id}-${s.filters.view}`
       }
-      style={{ flex: 1 }}
+      style={{ flex: 1, minHeight: 0 }}
       contentContainerStyle={{
         width: '100%',
         alignSelf: 'center',
         maxWidth: compact ? 600 : wide && !s.filters.status ? 1170 : 740,
-        padding: wide ? 16 : 9,
-        gap: 8,
-        paddingBottom: 34,
+        padding: wide ? 17 : 12,
+        gap: 7,
+        paddingBottom: 20,
       }}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
@@ -259,27 +273,9 @@ function Body({ session }: { session: Session }) {
               <Tap id="reload" icon="refresh" label={c.refresh} press={() => void board.refresh()} />
             </Panel>
           ) : null}
-          {s.success ? (
-            <View
-              accessibilityRole="alert"
-              style={{
-                alignItems: 'center',
-                backgroundColor: p.tint,
-                borderRadius: 10,
-                flexDirection: 'row',
-                padding: 10,
-                gap: 8,
-              }}
-            >
-              <Icon name="check" color={p.accent} />
-              <Label tone={p.accent} testID="board-success" bold>
-                {t(s.success)}
-              </Label>
-            </View>
-          ) : null}
           {s.active ? (
             <>
-              {!s.selected.length ? <Filters /> : null}
+              {!s.selected.length ? <Filters showSearch={searchOpen} /> : null}
               {s.page && !s.problem ? <Queue /> : s.stock && !s.problem ? <Products /> : null}
               {empty && !s.problem ? (
                 <View style={{ paddingVertical: 36, alignItems: 'center', gap: 12 }}>
@@ -332,14 +328,59 @@ export function Kitchen({ board, home, session, locale, select }: Props) {
   );
 }
 function Surface({ home, session, locale, select }: Omit<Props, 'board'>) {
-  const { p } = useStation();
+  const { p, s, board, c, t } = useStation();
+  const [searchOpen, changeSearch] = useState(false);
+  const time = s.page?.asOf ?? s.readAt;
+  const operations = !s.pending && !s.product && !s.selected.length && !s.review;
   return (
     <View style={{ flex: 1, backgroundColor: p.canvas }}>
-      <Top>
-        <Language locale={locale} select={select} />
-      </Top>
-      <Header home={home} session={session} locale={locale} />
-      <Body session={session} />
+      <Header
+        home={home}
+        session={session}
+        locale={locale}
+        select={select}
+        searchOpen={searchOpen}
+        toggleSearch={() => changeSearch(!searchOpen)}
+      />
+      <Body session={session} searchOpen={searchOpen} />
+      {s.active && operations ? (
+        <View style={{ borderTopWidth: 1, borderColor: p.line, backgroundColor: p.paper }}>
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 740,
+              alignSelf: 'center',
+              paddingLeft: 12,
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 9,
+            }}
+          >
+            {s.success && !s.problem ? (
+              <Label size={13} tone={p.accent} testID="board-success" bold>
+                {t(s.success)}
+              </Label>
+            ) : time ? (
+              <Label size={12} tone={p.muted}>
+                {t('updated')} {clock(time)}
+              </Label>
+            ) : (
+              <View />
+            )}
+            {s.busy ? (
+              <ActivityIndicator color={p.accent} style={{ width: 48, height: 48 }} />
+            ) : (
+              <IconButton
+                id="station-refresh"
+                name="refresh"
+                label={c.refresh}
+                press={() => void board.refresh()}
+              />
+            )}
+          </View>
+        </View>
+      ) : null}
       <Footer />
     </View>
   );

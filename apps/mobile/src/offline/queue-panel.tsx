@@ -25,7 +25,7 @@ function QueueCard({ job }: { job: Job }) {
     <View
       testID={`queued-${no}`}
       style={{
-        borderRadius: 11,
+        borderRadius: 14,
         overflow: 'hidden',
         borderWidth: 1,
         borderColor: p.line,
@@ -63,7 +63,7 @@ function QueueCard({ job }: { job: Job }) {
           </Label>
         </View>
       </View>
-      <View style={{ padding: 15, gap: 12 }}>
+      <View style={{ padding: 11, gap: 8 }}>
         {cart.lines.map(({ id, product, quantity, note }) => (
           <View key={id} style={row}>
             <View style={{ flex: 1 }}>
@@ -185,14 +185,14 @@ export function QueuePanel() {
             style={({ pressed }) => ({
               ...row,
               padding: 15,
-              borderRadius: 11,
+              borderRadius: 14,
               backgroundColor: p.tint,
               opacity: pressed ? 0.75 : 1,
             })}
           >
             <View
               style={{
-                borderRadius: 11,
+                borderRadius: 14,
                 width: 38,
                 height: 38,
                 alignItems: 'center',

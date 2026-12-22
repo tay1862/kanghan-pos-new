@@ -86,7 +86,7 @@ export function Field({
           borderWidth: 1,
           borderColor: p.line,
           borderRadius: 13,
-          backgroundColor: p.canvas,
+          backgroundColor: p.mutedSurface,
           paddingHorizontal: 13,
         }}
       >
@@ -98,7 +98,7 @@ export function Field({
           autoCorrect={false}
           autoCapitalize={name === 'reference' ? 'characters' : 'none'}
           keyboardType={numeric ? 'number-pad' : 'default'}
-          placeholder={numeric ? '0' : name === 'reference' ? 'TX-0001' : label}
+          placeholder={numeric ? '0' : label}
           placeholderTextColor={p.muted}
           maxLength={name === 'reason' ? 250 : name === 'reference' ? 80 : 24}
           style={{

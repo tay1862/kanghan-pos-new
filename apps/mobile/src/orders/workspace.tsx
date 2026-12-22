@@ -13,13 +13,13 @@ import {
 import type { Locale } from '../copy';
 import { Dashboard } from '../home';
 import type { Home, Session } from '../session';
-import { Action, Icon, Language, Top } from '../ui';
+import { Action, BottomBar, Icon, IconButton, PageHeader } from '../ui';
 import { amount, count } from './basket';
 import { Context, Label, Panel, Tap, useDesk } from './components';
 import type { Desk } from './desk';
 import { money, number, problemText } from './labels';
 import { CartFooter, CartLines, Catalog, OrderAlternatives } from './menu';
-import { Entry, Ticket, TicketList } from './tickets';
+import { Entry, Ticket, TicketActions, TicketList } from './tickets';
 
 function Confirm() {
   const { desk, s, p, t, c } = useDesk();
@@ -195,13 +195,6 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
   const wide = width >= 900 && width / fontScale >= 790;
   const pinned =
     page === 'cart' || page === 'queueReview' || (page === 'confirm' && s.confirm?.kind === 'send');
-  const footer = {
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    backgroundColor: p.paper,
-    borderTopWidth: 1,
-    borderColor: p.line,
-  } as const;
   const busy = s.busy;
   const list = useRef<ScrollViewInstance>(null);
   const latestReceipt = s.outbox?.sent[0]?.batch;
@@ -233,42 +226,17 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
     });
     return () => listener.remove();
   }, [desk, page]);
-  if (page === 'home')
-    return (
-      <ScrollView style={{ flex: 1, backgroundColor: p.canvas }} contentContainerStyle={{ flexGrow: 1 }}>
-        <Dashboard home={home} session={session} locale={locale} select={select} />
-        {busy ? <ActivityIndicator color={p.accent} /> : null}
-      </ScrollView>
-    );
+  if (page === 'home') return <Dashboard home={home} session={session} locale={locale} select={select} />;
   return (
     <View style={{ flex: 1, backgroundColor: p.canvas }}>
-      <Top>
-        <Language locale={locale} select={select} />
-      </Top>
+      <PageHeader
+        title={title}
+        detail={scope}
+        language={{ locale, select }}
+        start={<IconButton id="back" name="back" label={c.back} press={() => desk.back()} />}
+        end={<IconButton id="home" name="home" label={c.home} press={() => desk.home()} />}
+      />
       <View style={{ flex: 1, width: '100%', maxWidth: 1300, alignSelf: 'center' }}>
-        <View
-          style={{
-            backgroundColor: p.paper,
-            paddingHorizontal: 8,
-            paddingVertical: 9,
-            borderBottomWidth: 1,
-            borderColor: p.line,
-            flexDirection: 'row',
-            gap: 8,
-            alignItems: 'center',
-          }}
-        >
-          <Tap id="back" icon="back" label={c.back} iconOnly press={() => desk.back()} />
-          <View style={{ flex: 1 }}>
-            <Label size={18} bold>
-              {title}
-            </Label>
-            <Label size={13} tone={p.muted}>
-              {scope}
-            </Label>
-          </View>
-          <Tap id="home" icon="home" iconOnly label={c.home} press={() => desk.home()} />
-        </View>
         <LocalStatus />
         {busy ? <ActivityIndicator color={p.accent} style={{ paddingVertical: 4 }} /> : null}
         {s.pending && s.problem ? (
@@ -310,14 +278,14 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
                       <OrderAlternatives />
                       <SaveLater />
                     </ScrollView>
-                    <View style={footer}>
+                    <BottomBar>
                       <CartFooter />
-                    </View>
+                    </BottomBar>
                   </View>
                 ) : (
-                  <View style={footer}>
+                  <BottomBar>
                     <CartFooter compact />
-                  </View>
+                  </BottomBar>
                 )}
               </View>
             ) : (
@@ -332,18 +300,20 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
                   contentContainerStyle={{
                     width: '100%',
                     maxWidth: 670,
-                    padding: 9,
-                    gap: 8,
+                    padding: 13,
+                    gap: 10,
                     alignSelf: 'center',
                   }}
                 >
                   <Content />
                 </ScrollView>
                 {pinned ? (
-                  <View style={footer}>
+                  <BottomBar>
                     <CartFooter />
-                  </View>
-                ) : null}
+                  </BottomBar>
+                ) : (
+                  <TicketActions />
+                )}
               </>
             )}
           </>

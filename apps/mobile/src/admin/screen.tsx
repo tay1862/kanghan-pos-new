@@ -12,9 +12,9 @@ import { ClientError } from '../api';
 import { copy, type Locale } from '../copy';
 import { Text } from '../native-typography';
 import { OrderIssue } from '../orders/gateway';
-import { Badge, Icon, type IconName, Language, Top, useColors } from '../ui';
+import { Badge, Icon, type IconName, IconButton, PageHeader, Tab, useColors } from '../ui';
 import { CatalogForm, kip, type References } from './catalog-form';
-import { Button, Feedback, Field, Label, Title, row } from './controls';
+import { Button, Feedback, Field, Label, row } from './controls';
 import { type AdminAccess, type AdminApi, type PendingChange, checkAdmin, commitAdmin } from './gateway';
 import { adminLabels, type AdminLabels } from './labels';
 import { StaffForm } from './staff-form';
@@ -164,15 +164,14 @@ function EntryCard({
         alignItems: 'center',
         gap: 11,
         padding: 9,
-        minHeight: 68,
-        borderWidth: 1,
-        borderColor: selected ? p.accent : p.line,
-        borderRadius: 14,
-        backgroundColor: selected ? p.tint : p.paper,
+        minHeight: 64,
+        borderBottomWidth: 1,
+        borderColor: p.line,
+        backgroundColor: selected ? p.tint : 'transparent',
         opacity: pressed ? 0.78 : 1,
       })}
     >
-      <View style={{ padding: 9, borderRadius: 11, backgroundColor: p.tint }}>
+      <View style={{ padding: 7, borderRadius: 9, backgroundColor: p.mutedSurface }}>
         <Icon name={adminIcons[entry.kind]} color={p.accent} size={20} />
       </View>
       <View style={{ flex: 1, gap: 4, minWidth: 0 }}>
@@ -180,7 +179,7 @@ function EntryCard({
         <Label tone="muted">{detail.subtitle}</Label>
         <View style={row}>
           {detail.amount ? (
-            <Text style={{ color: p.accent, fontSize: 15, lineHeight: 24, fontWeight: '700' }}>
+            <Text style={{ color: p.ink, fontSize: 15, lineHeight: 24, fontWeight: '700' }}>
               {detail.amount}
             </Text>
           ) : null}
@@ -210,7 +209,6 @@ export function Administration({
   const t = adminLabels[locale];
   const { width, fontScale } = useWindowDimensions();
   const wide = width / fontScale >= 880;
-  const narrow = width / fontScale < 590;
   const [kind, pick] = useState<AdminKind>('product');
   const [search, filter] = useState('');
   const [request, cursor] = useState<{ after?: string }>({});
@@ -446,131 +444,124 @@ export function Administration({
   );
 
   return (
-    <ScrollView
-      ref={scroll}
-      testID="admin-screen"
-      style={{ flex: 1, backgroundColor: p.canvas }}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-    >
-      <Top>
-        <Language locale={locale} select={select} />
-      </Top>
-      <View style={{ alignSelf: 'center', width: '100%', maxWidth: 1120, padding: wide ? 18 : 9, gap: 9 }}>
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-            borderBottomWidth: 1,
-            borderBottomColor: p.line,
-            paddingBottom: 13,
-          }}
-        >
-          <Button id="admin-back" label={copy[locale].back} icon="back" small disabled={busy} press={back} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Title size={narrow ? 18 : 22}>{t.title}</Title>
-            <Label tone="muted">{location}</Label>
-          </View>
-          {!narrow ? <Icon name="OWNER" color={p.accent} size={27} /> : null}
-        </View>
-        {!editor || wide ? (
-          <View accessibilityRole="tablist" style={row}>
-            {tabs.map((tabKind) => (
-              <View key={tabKind} style={{ flexGrow: 1, flexBasis: narrow ? '44%' : 110 }}>
-                <Button
+    <View style={{ flex: 1, backgroundColor: p.canvas }}>
+      <PageHeader
+        title={t.title}
+        detail={location}
+        language={{ locale, select }}
+        start={
+          <IconButton id="admin-back" label={copy[locale].back} name="back" disabled={busy} press={back} />
+        }
+      />
+      <ScrollView
+        ref={scroll}
+        testID="admin-screen"
+        style={{ flex: 1, minHeight: 0 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
+        <View style={{ alignSelf: 'center', width: '100%', maxWidth: 1120, padding: wide ? 18 : 12, gap: 9 }}>
+          {!editor || wide ? (
+            <ScrollView
+              horizontal
+              accessibilityRole="tablist"
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+              style={{ borderBottomWidth: 1, borderColor: p.line }}
+            >
+              {tabs.map((tabKind) => (
+                <Tab
+                  key={tabKind}
                   id={`admin-tab-${tabKind}`}
                   label={t[tabKind]}
-                  icon={adminIcons[tabKind]}
                   selected={kind === tabKind}
-                  tab
                   disabled={busy}
                   press={() => tab(tabKind)}
                 />
-              </View>
-            ))}
-          </View>
-        ) : null}
-        {success ? (
-          <View testID="admin-success">
-            <Feedback tone="good">{t.saved}</Feedback>
-          </View>
-        ) : null}
-        {pending ? (
-          <View testID="admin-pending" style={{ gap: 8 }}>
-            <Feedback tone="warn">{pendingMessage}</Feedback>
-            <View style={row}>
-              <Button
-                id="admin-lookup"
-                label={t.lookup}
-                icon="refresh"
-                disabled={busy}
-                press={() => lookup()}
-              />
-              {missing && !loading && page ? (
+              ))}
+            </ScrollView>
+          ) : null}
+          {success ? (
+            <View testID="admin-success">
+              <Feedback tone="good">{t.saved}</Feedback>
+            </View>
+          ) : null}
+          {pending ? (
+            <View testID="admin-pending" style={{ gap: 8 }}>
+              <Feedback tone="warn">{pendingMessage}</Feedback>
+              <View style={row}>
                 <Button
-                  id="admin-clear"
-                  label={clear ? t.clearConfirm : t.clear}
+                  id="admin-lookup"
+                  label={t.lookup}
+                  icon="refresh"
                   disabled={busy}
-                  press={() => (clear ? lookup(true) : askClear(true))}
+                  press={() => lookup()}
                 />
-              ) : null}
+                {missing && !loading && page ? (
+                  <Button
+                    id="admin-clear"
+                    label={clear ? t.clearConfirm : t.clear}
+                    disabled={busy}
+                    press={() => (clear ? lookup(true) : askClear(true))}
+                  />
+                ) : null}
+              </View>
             </View>
-          </View>
-        ) : null}
-        {problem ? (
-          <View testID="admin-problem">
-            <Feedback tone="bad">{t[problem]}</Feedback>
-          </View>
-        ) : null}
-        <View
-          style={{
-            flexDirection: wide && editor ? 'row' : 'column',
-            alignItems: wide && editor ? 'flex-start' : 'stretch',
-            gap: 18,
-          }}
-        >
-          {!editor || wide ? list : null}
-          {editor && (
-            <View
-              key={editor.item?.id ?? kind}
-              style={{
-                flex: wide ? 1.2 : undefined,
-                minWidth: 0,
-                backgroundColor: p.paper,
-                borderRadius: 11,
-                borderWidth: 1,
-                borderColor: p.line,
-                padding: wide ? 13 : 9,
-              }}
-            >
-              {kind === 'staff' ? (
-                <StaffForm
-                  t={t}
-                  item={editor.item?.kind === 'staff' ? editor.item : undefined}
-                  stations={editor.refs.stations}
-                  busy={busy || pending !== null}
-                  save={save}
-                  inspect={top}
-                  close={() => setEditor(undefined)}
-                />
-              ) : (
-                <CatalogForm
-                  t={t}
-                  kind={kind}
-                  item={editor.item?.kind !== 'staff' ? editor.item : undefined}
-                  refs={editor.refs}
-                  version={editor.version}
-                  busy={busy || pending !== null}
-                  save={save}
-                  inspect={top}
-                  close={() => setEditor(undefined)}
-                />
-              )}
+          ) : null}
+          {problem ? (
+            <View testID="admin-problem">
+              <Feedback tone="bad">{t[problem]}</Feedback>
             </View>
-          )}
+          ) : null}
+          <View
+            style={{
+              flexDirection: wide && editor ? 'row' : 'column',
+              alignItems: wide && editor ? 'flex-start' : 'stretch',
+              gap: 18,
+            }}
+          >
+            {!editor || wide ? list : null}
+            {editor && (
+              <View
+                key={editor.item?.id ?? kind}
+                style={{
+                  flex: wide ? 1.2 : undefined,
+                  minWidth: 0,
+                  backgroundColor: p.paper,
+                  borderRadius: 14,
+                  borderWidth: 1,
+                  borderColor: p.line,
+                  padding: wide ? 13 : 9,
+                }}
+              >
+                {kind === 'staff' ? (
+                  <StaffForm
+                    t={t}
+                    item={editor.item?.kind === 'staff' ? editor.item : undefined}
+                    stations={editor.refs.stations}
+                    busy={busy || pending !== null}
+                    save={save}
+                    inspect={top}
+                    close={() => setEditor(undefined)}
+                  />
+                ) : (
+                  <CatalogForm
+                    t={t}
+                    kind={kind}
+                    item={editor.item?.kind !== 'staff' ? editor.item : undefined}
+                    refs={editor.refs}
+                    version={editor.version}
+                    busy={busy || pending !== null}
+                    save={save}
+                    inspect={top}
+                    close={() => setEditor(undefined)}
+                  />
+                )}
+              </View>
+            )}
+          </View>
         </View>
-      </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }

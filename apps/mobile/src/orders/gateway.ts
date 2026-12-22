@@ -25,7 +25,7 @@ export type Summary = Tickets['tickets'][number];
 export type Detail = ReturnType<typeof ticketDetail.parse>;
 export type Portion = Detail['portions'][number];
 export type Filter = 'OPEN' | 'BILL_REQUESTED' | 'CHECKOUT' | 'READY' | 'CLOSED';
-export type TicketSearch = { after?: number; search?: string; status?: Filter };
+export type TicketSearch = { limit?: number; after?: number; search?: string; status?: Filter };
 export type MenuSearch = { after?: string; category?: string; search?: string; ids?: string[] };
 export type Change =
   | { kind: 'day'; body: ReturnType<typeof openDayInput.parse> }
@@ -80,8 +80,8 @@ function orderReceipt(change: Submission, data: unknown): Receipt {
 
 export function endpoint(call: Call): OrdersApi {
   return {
-    async tickets({ after, search, status }) {
-      return ticketList.parse(await call(`/tickets?${params({ limit: 20, after, search, status })}`));
+    async tickets({ limit = 20, after, search, status }) {
+      return ticketList.parse(await call(`/tickets?${params({ limit, after, search, status })}`));
     },
     async detail(id) {
       const result = ticketDetail.parse(await call(`/tickets/${pathId(id)}?ordinals=1`));

@@ -12,7 +12,7 @@ import { copy, type Locale } from '../copy';
 import { clock, finished } from '../kitchen/labels';
 import { Label, Panel, Tap } from '../orders/components';
 import type { Home, Session } from '../session';
-import { Badge, Icon, Language, Top, useColors } from '../ui';
+import { Badge, Icon, IconButton, PageHeader, Tab, useColors } from '../ui';
 import type { Notice } from './gateway';
 import type { Inbox, InboxState } from './inbox';
 import { dateLabel, day, inboxText } from './labels';
@@ -30,10 +30,10 @@ function SymbolTile({ row }: { row: Notice }) {
   return (
     <View
       style={{
-        width: 44,
-        height: 44,
-        borderRadius: 14,
-        backgroundColor: bill ? p.sand : p.tint,
+        width: 38,
+        height: 38,
+        borderRadius: 10,
+        backgroundColor: bill ? p.sand : p.mutedSurface,
         alignItems: 'center',
         justifyContent: 'center',
       }}
@@ -157,82 +157,58 @@ export function Notifications(props: Props) {
   }, [box, session]);
   return (
     <View style={{ flex: 1, backgroundColor: p.canvas }}>
-      <Top>
-        <Language locale={locale} select={select} />
-      </Top>
+      <PageHeader
+        title={t('title')}
+        titleId="inbox-title"
+        detail={`${home.active.locationName} · ${c[home.active.role]}`}
+        language={{ locale, select }}
+        start={
+          <IconButton
+            id="inbox-back"
+            name="back"
+            label={c.back}
+            press={() => (!wide && s.selected ? box.collapse() : session.closeInbox())}
+          />
+        }
+        end={
+          <IconButton id="inbox-refresh" name="refresh" label={c.refresh} press={() => void box.refresh()} />
+        }
+      />
       <View
         style={{
           flex: 1,
+          minHeight: 0,
           width: '100%',
           maxWidth: 1060,
           alignSelf: 'center',
-          padding: wide ? 28 : 14,
-          gap: 16,
+          padding: wide ? 20 : 12,
+          gap: 10,
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Tap id="inbox-back" icon="back" label={c.back} iconOnly press={() => session.closeInbox()} />
-          <View style={{ flex: 1 }}>
-            <Label testID="inbox-title" bold size={24}>
-              {t('title')}
-            </Label>
-            <Label size={13} tone={p.muted}>
-              {home.active.locationName} · {c[home.active.role]}
-            </Label>
-          </View>
-          <Tap id="inbox-refresh" icon="refresh" iconOnly label={c.refresh} press={() => void box.refresh()} />
-        </View>
         <View style={{ flex: 1, flexDirection: 'row', gap: 20 }}>
           <ScrollView
             key={`${s.unreadOnly}/${s.history.length}`}
             style={{ flex: 1.2 }}
-            contentContainerStyle={{ gap: 10, paddingBottom: 14 }}
+            contentContainerStyle={{ gap: 6, paddingBottom: 14 }}
           >
             <View
-              style={{
-                flexDirection: 'row',
-                borderRadius: 15,
-                padding: 4,
-                backgroundColor: p.paper,
-                borderWidth: 1,
-                borderColor: p.line,
-              }}
+              accessibilityRole="tablist"
+              style={{ flexDirection: 'row', borderBottomWidth: 1, borderColor: p.line }}
             >
-              {[false, true].map((unread) => {
-                const selected = unread === s.unreadOnly;
-                return (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    testID={unread ? 'unread-only' : 'all-notices'}
-                    key={String(unread)}
-                    onPress={() => void box.list(unread)}
-                    style={({ pressed }) => ({
-                      flex: 1,
-                      minHeight: 46,
-                      padding: 6,
-                      borderRadius: 11,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 7,
-                      backgroundColor: selected ? p.primary : p.paper,
-                      opacity: pressed ? 0.75 : 1,
-                    })}
-                  >
-                    <Label bold tone={selected ? p.onPrimary : p.muted}>
-                      {unread ? c.unread : t('all')}
-                    </Label>
-                    {unread ? (
-                      <View style={{ paddingHorizontal: 9, borderRadius: 10, backgroundColor: p.sand }}>
-                        <Label testID="inbox-count" bold tone={p.warning} size={14}>
-                          {count}
-                        </Label>
-                      </View>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
+              <Tab
+                id="all-notices"
+                label={t('all')}
+                selected={!s.unreadOnly}
+                grow
+                press={() => void box.list(false)}
+              />
+              <Tab
+                id="unread-only"
+                label={`${c.unread} · ${count}`}
+                selected={s.unreadOnly}
+                grow
+                press={() => void box.list(true)}
+              />
             </View>
             {s.storageFailed ? <Label tone={p.warning}>{t('storage')}</Label> : null}
             {s.offline || s.error === 'page' ? (
@@ -275,19 +251,14 @@ export function Notifications(props: Props) {
                       <Label size={15} bold tone={p.muted}>
                         {dateLabel(date, locale)}
                       </Label>
-                      {!i && !s.offline ? (
-                        <Badge
-                          text={s.live ? t('live') : t('polling')}
-                        />
-                      ) : null}
+                      {!i && !s.offline ? <Badge text={s.live ? t('live') : t('polling')} /> : null}
                     </View>
                   ) : null}
                   <View
                     style={{
-                      backgroundColor: p.paper,
-                      borderRadius: 17,
-                      borderWidth: 1,
-                      borderColor: selected ? p.accent : p.line,
+                      backgroundColor: selected ? p.tint : 'transparent',
+                      borderBottomWidth: 1,
+                      borderColor: p.line,
                     }}
                   >
                     <Pressable
@@ -297,7 +268,9 @@ export function Notifications(props: Props) {
                       accessibilityLabel={[topic(row), finished(row.occurredAt), label].join(', ')}
                       onPress={() => (selected ? box.collapse() : void box.select(row))}
                       style={({ pressed }) => ({
-                        padding: 14,
+                        paddingVertical: 7,
+                        paddingHorizontal: 5,
+                        minHeight: 58,
                         alignItems: 'center',
                         flexDirection: 'row',
                         gap: 12,
@@ -306,10 +279,12 @@ export function Notifications(props: Props) {
                     >
                       <SymbolTile row={row} />
                       <View style={{ flex: 1, gap: 3 }}>
-                        <Label size={17} bold={!read} tone={read ? p.muted : p.ink}>
+                        <Label size={16} bold={!read} tone={read ? p.muted : p.ink}>
                           {topic(row)}
                         </Label>
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
+                        <View
+                          style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}
+                        >
                           <Label size={14} tone={p.muted}>
                             {clock(Date.parse(row.occurredAt)).slice(0, 5)}
                           </Label>
@@ -341,7 +316,9 @@ export function Notifications(props: Props) {
                 </Fragment>
               );
             })}
-            <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <View
+              style={{ flexDirection: 'row', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}
+            >
               {s.history.length ? (
                 <Tap
                   id="newer"

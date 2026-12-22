@@ -2,7 +2,7 @@ import { View } from 'react-native';
 import { Label, Panel, Tap } from '../orders/components';
 import { finished } from '../kitchen/labels';
 import { money, number } from '../orders/labels';
-import { Action, Badge, Icon } from '../ui';
+import { Action, Badge, BottomBar, Icon, IconButton } from '../ui';
 import { Amount, Problem, Rule, line, useTill } from './controls';
 import type { Account, Bill } from './gateway';
 
@@ -12,7 +12,16 @@ export function Balance({ account, compact }: { account: Account; compact: boole
   const closed = sheet.status === 'CLOSED';
   const paid = sheet.dueLak === 0;
   return (
-    <View style={{ backgroundColor: p.mutedSurface, borderRadius: 12, padding: compact ? 10 : 13, gap: 6 }}>
+    <View
+      style={{
+        backgroundColor: p.paper,
+        borderRadius: 16,
+        borderColor: p.line,
+        borderWidth: 1,
+        padding: compact ? 11 : 15,
+        gap: 6,
+      }}
+    >
       <View style={line}>
         <View style={{ flexDirection: 'row', gap: 7, alignItems: 'center', flexShrink: 1 }}>
           <Icon name={closed ? 'check' : 'wallet'} size={22} color={p.accent} />
@@ -146,7 +155,12 @@ export function Overview() {
     <>
       <Problem />
       {locked && sheet.dueLak === 0 ? (
-        <Action testID="close-ticket" icon="check" label={t('close')} onPress={() => cashier.begin('close')} />
+        <Action
+          testID="close-ticket"
+          icon="check"
+          label={t('close')}
+          onPress={() => cashier.begin('close')}
+        />
       ) : null}
       {sheet.bills.map((bill) => (
         <BillCard key={bill.billId} bill={bill} />
@@ -237,7 +251,7 @@ export function History() {
   );
 }
 export function Review() {
-  const { s, t, p, cashier, c } = useTill();
+  const { s, t, p, c } = useTill();
   const { review, account } = s;
   if (!review || !account) return null;
   const { change, warning, plan, quote } = review;
@@ -304,14 +318,35 @@ export function Review() {
         ) : null}
       </Panel>
       <Problem />
-      <Action
-        testID={warning ? 'confirm-work' : 'cash-confirm'}
-        label={warning ? t('accept') : `${t('confirm')} · ${t(change.kind)}`}
-        icon="check"
-        onPress={() => void cashier.confirm(!!warning)}
-      />
-      <Tap id="cash-revise" label={c.back} icon="back" press={() => cashier.back()} />
     </>
+  );
+}
+
+export function ReviewActions() {
+  const { s, t, c, cashier } = useTill();
+  if (s.stage !== 'review' || !s.review || s.pending) return null;
+  const { warning, change } = s.review;
+  return (
+    <BottomBar>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <IconButton
+          id="cash-revise"
+          label={c.back}
+          name="back"
+          disabled={s.busy}
+          press={() => cashier.back()}
+        />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Action
+            testID={warning ? 'confirm-work' : 'cash-confirm'}
+            label={warning ? t('accept') : `${t('confirm')} · ${t(change.kind)}`}
+            icon="check"
+            disabled={s.busy}
+            onPress={() => void cashier.confirm(!!warning)}
+          />
+        </View>
+      </View>
+    </BottomBar>
   );
 }
 export function Receipt() {

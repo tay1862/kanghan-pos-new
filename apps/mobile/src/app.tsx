@@ -39,7 +39,7 @@ export function Configuration() {
             backgroundColor: p.paper,
             borderColor: p.line,
             borderWidth: 1,
-            borderRadius: 11,
+            borderRadius: 16,
           }}
         >
           <Icon name="offline" color={p.accent} />
@@ -104,6 +104,12 @@ export function App({ session, active = true, onLocaleChange }: AppProps) {
         <Workspace {...props} desk={session.ordering} home={screen} />
       </Colors.Provider>
     );
+  if (screen.page === 'home')
+    return (
+      <Colors.Provider value={p}>
+        <Dashboard {...props} home={screen} />
+      </Colors.Provider>
+    );
   return (
     <Colors.Provider value={p}>
       <ScrollView
@@ -120,8 +126,6 @@ export function App({ session, active = true, onLocaleChange }: AppProps) {
           </View>
         ) : screen.page === 'login' ? (
           <Login {...props} notices={() => showNotices(true)} problem={screen.problem} />
-        ) : screen.page === 'home' ? (
-          <Dashboard {...props} home={screen} />
         ) : (
           <>
             <Top>

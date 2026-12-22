@@ -46,11 +46,11 @@ export function LocalStatus() {
     <View
       style={{
         paddingHorizontal: 14,
-        paddingVertical: 6,
+        paddingVertical: 4,
         gap: 5,
         borderBottomWidth: 1,
         borderColor: p.line,
-        backgroundColor: stale ? p.sand : p.paper,
+        backgroundColor: stale ? p.sand : p.canvas,
       }}
     >
       <View style={{ ...line, justifyContent: 'space-between' }}>
@@ -101,12 +101,12 @@ function SaveState() {
   const { s, p, t, desk, c } = useDesk();
   if (!s.saving) return null;
   const failed = s.saving === 'failed';
-  const ink = failed ? p.alert : p.accent;
+  const ink = failed ? p.alert : p.muted;
   return (
     <View testID="draft-status" accessibilityLiveRegion="polite" style={{ ...line, flexShrink: 1 }}>
-      <Icon name={failed ? 'offline' : s.saving === 'saved' ? 'bookmark' : 'timer'} color={ink} size={18} />
+      <Icon name={failed ? 'offline' : s.saving === 'saved' ? 'bookmark' : 'timer'} color={ink} size={15} />
       <View style={{ flexShrink: 1 }}>
-        <Label bold size={14} tone={ink} testID={`draft-${s.saving}`}>
+        <Label size={12} tone={ink} testID={`draft-${s.saving}`}>
           {t(s.saving)}
           {s.saving === 'saved' && s.savedAt ? ` · ${time(s.savedAt)}` : ''}
         </Label>
@@ -141,7 +141,7 @@ export function Drafts() {
             style={({ pressed }) => ({
               backgroundColor: p.mutedSurface,
               padding: 10,
-              borderRadius: 11,
+              borderRadius: 14,
               gap: 10,
               opacity: pressed ? 0.83 : 1,
             })}
