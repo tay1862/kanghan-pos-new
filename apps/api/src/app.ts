@@ -1,6 +1,7 @@
 import { healthResponse } from '@kanghan/contracts';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { registerAdministration } from './admin/routes';
 import { authHandler, authHeaders, currentUser } from './auth/routes';
 import { authFor } from './auth/config';
 import { registerBilling } from './billing/routes';
@@ -70,11 +71,15 @@ app.get('/api/v1/me',currentUser);
 app.get('/api/v1/commands/:key',async c=>{
   const key=uuid.safeParse(c.req.param('key'));
   if (!key.success) throw new ApiError('INVALID_INPUT',400);
-  const row = await readReceipt({ db: c.get('db'), location: c.get('location'), actor: c.get('actor'), key: key.data.toLowerCase() });
+  const row = await readReceipt(
+    { db: c.get('db'), location: c.get('location'), actor: c.get('actor'), key: key.data.toLowerCase() },
+    true,
+  );
   if(!row) throw new ApiError('NOT_FOUND',404);
   return json(c,{state:'COMMITTED',result:JSON.parse(row.result_json) as unknown});
 });
 registerMenu(app);
+registerAdministration(app);
 registerProductEdits(app);
 registerTicketReads(app);
 registerBilling(app);

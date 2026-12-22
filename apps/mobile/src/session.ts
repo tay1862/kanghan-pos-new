@@ -1,4 +1,5 @@
 import { Cashier } from './checkout/cashier';
+import type { AdminAccess } from './admin/gateway';
 import { Inbox } from './inbox/inbox';
 import { Board } from './kitchen/board';
 import { Desk } from './orders/desk';
@@ -17,6 +18,7 @@ export type Home = {
   overview: Overview;
   board?: Board;
   cashier?: Cashier;
+  administration?: AdminAccess;
   showInbox?: boolean;
 };
 export type Screen =
@@ -53,6 +55,31 @@ function restrict(data: Overview, me: MobileIdentity, active: Assignment): Overv
 // No password or bearer belongs in React state. A later sign-out supersedes an in-flight read.
 // Serialize vault operations so a slow save can never land after a subsequent erase.
 export class Session {
+  get hasAdmin() {
+    return !!this.api.admin && this.state.page === 'home' && this.state.active.role === 'OWNER';
+  }
+  openAdmin = () => {
+    const state = this.state;
+    if (
+      !this.awake || state.page !== 'home' || state.active.role !== 'OWNER' || state.administration ||
+      !this.token || !this.api.admin || this.board || this.till || state.showInbox ||
+      (this.desk && this.desk.snapshot().page !== 'home')
+    ) return;
+    const access: AdminAccess = {
+      ...this.api.admin(this.token, state.active, state.identity.userId),
+      uuid: this.uuid,
+      live: () => this.awake && this.state.page === 'home' && this.state.administration === access,
+      denied: (code) => {
+        if (access.live()) void this.erase(code);
+      },
+    };
+    this.show({ ...state, administration: access });
+  };
+  closeAdmin = () => {
+    if (this.state.page !== 'home' || !this.state.administration) return;
+    this.desk?.invalidate();
+    this.show({ ...this.state, administration: undefined });
+  };
   private till?: Cashier;
   private stopCheckout() {
     this.till?.dispose();
@@ -66,7 +93,8 @@ export class Session {
       !this.api.checkout ||
       this.board ||
       this.till ||
-      this.state.showInbox
+      this.state.showInbox ||
+      this.state.administration
     )
       return;
     const desk = this.desk,
@@ -138,7 +166,7 @@ export class Session {
     this.messages = inbox;
   }
   openInbox() {
-    if (!this.messages || this.state.page !== 'home' || this.state.showInbox) return;
+    if (!this.messages || this.state.page !== 'home' || this.state.showInbox || this.state.administration) return;
     const station = this.board?.snapshot(),
       desk = this.desk?.snapshot();
     if (
@@ -171,6 +199,7 @@ export class Session {
       !this.api.kitchen ||
       this.state.page !== 'home' ||
       this.state.active.role === 'STAFF' ||
+      this.state.administration ||
       this.board
     )
       return;

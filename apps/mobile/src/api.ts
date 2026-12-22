@@ -1,4 +1,5 @@
 import type { Archive, LocalFactory } from './offline/archive';
+import { adminApi, type AdminFactory, type adminReceipts } from './admin/gateway';
 import { checkoutApi, type CheckoutFactory, PendingWork } from './checkout/gateway';
 import type { Checkpoints } from './inbox/cursor';
 import { notificationApi, type InboxFactory } from './inbox/gateway';
@@ -17,6 +18,7 @@ import { endpoint, OrderIssue, type OrdersFactory } from './orders/gateway';
 
 export type Overview = ReturnType<typeof syncSnapshot.parse>;
 export interface SessionApi {
+  admin?: AdminFactory;
   localOrders?: LocalFactory;
   checkout?: CheckoutFactory;
   inbox?: InboxFactory;
@@ -75,6 +77,7 @@ export function createApi(
   timeoutMs = 12000,
   storage?: Checkpoints,
   local?: Archive,
+  ownerReceipts?: ReturnType<typeof adminReceipts>,
 ): SessionApi & {
   orders: OrdersFactory;
   kitchen: StationFactory;
@@ -153,6 +156,13 @@ export function createApi(
     }
   }
   return {
+    admin: ownerReceipts ? (token, scope, userId) => {
+      if (scope.role !== 'OWNER') throw new ClientError('denied');
+      return {
+        api: adminApi((path, body, key) => request(path, (data) => data, token, body, scope, key)),
+        receipts: ownerReceipts(origin, userId, scope.locationId),
+      };
+    } : undefined,
     localOrders: local ? (user, role) => local.scope(origin, user, role) : undefined,
     checkout: (token, scope, id) =>
       checkoutApi(id, async (path, body, key) => {

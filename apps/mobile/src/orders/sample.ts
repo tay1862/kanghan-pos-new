@@ -1,4 +1,5 @@
 import { SampleCheckout } from '../checkout/sample';
+import { SampleAdministration } from '../admin/sample';
 import { SampleInbox } from '../inbox/sample';
 import { SampleKitchen } from '../kitchen/sample';
 import type { MenuProduct, SubmitOrder } from '@kanghan/contracts';
@@ -74,6 +75,8 @@ function totals(ticket: Detail) {
 export class SampleRestaurant implements OrdersApi {
   private records: Detail[] = [];
   private dishes = dishes.slice();
+  private categories = categories.slice();
+  readonly administration: SampleAdministration;
   readonly inbox: SampleInbox;
   private finance: SampleCheckout;
   checkout(id: string) {
@@ -84,6 +87,8 @@ export class SampleRestaurant implements OrdersApi {
     this.dishes,
     totals,
     (ticket, station) => this.inbox.emit('production.ready', ticket, [station]),
+    () => this.administration.directory(),
+    (dish) => this.administration.primary(dish),
   );
   private saved = new Map<string, Receipt>();
   private day: Tickets['businessDay'] = null;
@@ -93,6 +98,11 @@ export class SampleRestaurant implements OrdersApi {
   ) {
     this.inbox = new SampleInbox(uuid);
     this.finance = new SampleCheckout(uuid);
+    this.administration = new SampleAdministration(
+      uuid, this.dishes, this.categories, () => this.kitchen.version, () => ++this.kitchen.version,
+      (station) => this.current().some((ticket) => ticket.portions.some((part) =>
+        part.stationId === station && (part.status === 'PENDING' || part.status === 'PREPARING'))),
+    );
     if (!garden) return;
     this.start();
     for (const position of ['ສວນ 5', 'ລິມນ້ຳ 12', 'ສວນ 8', 'ລະບຽງ 3'])
@@ -251,7 +261,7 @@ export class SampleRestaurant implements OrdersApi {
           Object.values(d.names).some((n) => n.toLowerCase().includes(search.trim().toLowerCase())),
       );
     return {
-      categories,
+      categories: this.categories,
       products: found.slice(0, 12),
       catalogVersion: this.kitchen.version,
       nextCursor: found.length > 12 ? found[11].id : null,

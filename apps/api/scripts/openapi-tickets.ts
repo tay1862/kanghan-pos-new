@@ -1,5 +1,6 @@
 import {
   productionStations, availabilityInput, availabilityQuery, availabilityPage, availabilityChanged,
+  adminAck, adminChange, adminPage, adminQuery, adminReceipt,
   catalogQuery, menuPage, mobileAck, mobileSignIn, mobileIdentity, venueRole, signedSession,
   closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, settlementWithPortions, ticketClosed,
   billSummary, checkoutInput, splitInput, splitPreview,
@@ -450,11 +451,48 @@ const mobileHeaders = [
   { name:'X-Kanghan-Client', in:'header', required:true, schema:{ type:'string', const:'mobile' } },
 ];
 const mobileErrors = { ...writeErrors, 429:failure('Wait before trying again.', 'RATE_LIMITED') };
+const adminExample = { id: 'kitchen', action: 'station.save', version: 13 } as const;
+const adminPaths = {
+  '/admin/entries': {
+    get: {
+      operationId: 'listOwnerRecords', summary: 'List branch catalog and managed staff as Owner',
+      description: 'Choose one kind. Use nextCursor as after with the same search. Combine catalog pages at the same catalogVersion.',
+      parameters: [...queryParameters(adminQuery), selectedRole].map((parameter) =>
+        parameter.name === 'kind' ? { ...parameter, required: true } : parameter),
+      responses: { ...common, 200: success('Scoped management records.', adminPage, {
+        kind: 'station', catalogVersion: 12, nextCursor: null,
+        entries: [{ kind: 'station', id: 'kitchen', name: 'ຄົວ', code: 'kitchen', version: 1, active: true }],
+      }) },
+    },
+  },
+  '/admin/changes': {
+    post: {
+      operationId: 'changeOwnerRecord', summary: 'Apply one reviewed administration change as Owner',
+      description: 'Catalog changes require the exact catalog version and a reason. Staff changes require the exact account version. A credential change can be confirmed through its receipt. Never replay a password change after an uncertain response.',
+      parameters: [...mutationHeaders, selectedRole],
+      requestBody: body(adminChange, { action: 'station.save', id: 'kitchen', code: 'kitchen',
+        name: 'ຄົວຫຼັກ', active: true, expectedCatalogVersion: 12, reason: 'Update the station label' }),
+      responses: { ...writeErrors, 200: success('Committed administration change.', adminAck, adminExample),
+        409: failure('CATALOG_CONFLICT, STAFF_CONFLICT, IDEMPOTENCY_MISMATCH or RECEIPT_REQUIRED.', 'CATALOG_CONFLICT'),
+        422: failure('Invalid route or station assignment, category with products or station with unfinished work.', 'STATION_HAS_WORK'),
+      },
+    },
+  },
+  '/admin/commands/{key}': {
+    get: {
+      operationId: 'getOwnerReceipt', summary: 'Read the current Owner’s administration receipt for this branch',
+      parameters: [location, selectedRole, { ...ticketId, name: 'key', example: requestId }],
+      responses: { ...common, 404: reference('NotFound'),
+        200: success('Confirmed administration change.', adminReceipt, { state: 'COMMITTED', result: adminExample }),
+      },
+    },
+  },
+};
 const mobilePaths = {
   '/commands/{key}': {
     get: {
       operationId: 'getCommandReceipt', summary: 'Look up a committed command for this account and location',
-      description: 'Read only. Result has the original command response shape. A missing receipt is not proof of rejection. A client must verify the result before removing a pending order.',
+      description: 'Read only. Use the Owner receipt route for administration. Check that an order receipt matches the original request before clearing that order.',
       parameters: [location, selectedRole, { ...ticketId, name: 'key', example: requestId }],
       responses: { ...common, 404: reference('NotFound'),
         200: success('Persisted command receipt', z.object({state:z.literal('COMMITTED'), result:z.record(z.string(),z.unknown())}), {
@@ -513,7 +551,7 @@ const mobilePaths = {
 
 const api = {
   openapi: '3.1.0',
-  info: { title: 'Kanghan POS · Mobile sessions, orders, production, notifications, billing and payments', version: '1.10.0' },
+  info: { title: 'Kanghan POS · Mobile sessions, orders, production, billing and administration', version: '1.11.0' },
   servers: [{ url: '/api/v1' }],
   security: [{ session: [] }, { signedSession: [] }],
   components: { securitySchemes: { session: {
@@ -527,6 +565,7 @@ const api = {
   } }, responses },
   paths: {
     ...mobilePaths,
+    ...adminPaths,
     ...paymentPaths,
     ...billingPaths,
     ...notificationPaths,

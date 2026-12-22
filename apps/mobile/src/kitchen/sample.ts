@@ -18,6 +18,8 @@ export class SampleKitchen {
     private dishes: MenuProduct[],
     private totals: (ticket: Detail) => void,
     private ready?: (ticket: Detail, station: string) => void,
+    private directory = () => [kitchen, bar],
+    private primary = (product: MenuProduct) => product.destinationStationId,
   ) {}
   seed(u: Portion, age: number, started?: number, finished?: number) {
     const before = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
@@ -82,7 +84,7 @@ export class SampleKitchen {
   private apply(change: Change) {
     if (change.kind === 'stock') {
       const { stationId, available, expectedCatalogVersion, reason } = change.body;
-      const i = this.dishes.findIndex((p) => p.id === change.productId && p.destinationStationId === stationId);
+      const i = this.dishes.findIndex((p) => p.id === change.productId && this.primary(p) === stationId);
       if (
         i < 0 ||
         !reason.trim() ||
@@ -127,20 +129,20 @@ export class SampleKitchen {
     if (!start) this.ready?.(ticket, change.stationId);
   }
   access(owner: boolean): StationApi {
-    const stations = owner ? [kitchen, bar] : [kitchen];
+    const stations = () => this.directory().filter((station) => owner || station.id === 'kitchen');
     const get = (id: string) => {
-      const station = stations.find((s) => s.id === id);
+      const station = stations().find((s) => s.id === id);
       if (!station) throw new ClientError('denied');
       return station;
     };
     return {
-      stations: async () => stations,
+      stations: async () => stations(),
       tasks: async (id, query) => ({ station: get(id), ...this.list(id, query) }),
       products: async (id, { search = '', after, limit = 24 }) => {
         get(id);
         const matches = this.dishes.filter(
           (p) =>
-            p.destinationStationId === id &&
+            this.primary(p) === id &&
             Object.values(p.names).some((n) => n.toLowerCase().includes(search.toLowerCase())),
         );
         const start = after ? matches.findIndex((p) => p.id === after) + 1 : 0;

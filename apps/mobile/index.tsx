@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { AppState, KeyboardAvoidingView, Platform, StatusBar, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { createApi, storeKey } from './src/api';
+import { adminReceipts } from './src/admin/gateway';
 import { App } from './src/app';
 import { copy } from './src/copy';
 import { createDemo } from './src/demo';
@@ -24,13 +25,15 @@ function configuredSession() {
   try {
     const key = storeKey(origin);
     const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+    const storage = sqliteStorage(() => openDatabaseAsync('kanghan-orders-v1.db'));
     return new Session(
       createApi(
         origin,
         fetch,
         undefined,
         checkpoints(() => openDatabaseAsync('replay.db')),
-        archive(sqliteStorage(() => openDatabaseAsync('kanghan-orders-v1.db'))),
+        archive(storage),
+        adminReceipts(storage),
       ),
       {
         read: () => SecureStore.getItemAsync(key, options),

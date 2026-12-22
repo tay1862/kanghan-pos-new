@@ -36,13 +36,15 @@ export function guard(c: Pick<Command, 'db'>, predicate: string, ...values: SqlV
   return statement(c.db, `INSERT INTO command_guard(assertion) SELECT 0 WHERE (${predicate}) IS NOT TRUE`, ...values);
 }
 
-export function readReceipt(c: CommandScope) {
+export function readReceipt(c: CommandScope, excludeAdmin = false) {
   return statement(c.db, `SELECT request_hash,result_json FROM command_receipts cr
     WHERE cr.location_id=? AND cr.actor_id=? AND cr.command_id=?
+    AND (?=0 OR NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.location_id=cr.location_id
+      AND a.actor_id=cr.actor_id AND a.command_id=cr.command_id AND a.action LIKE 'admin.%'))
     AND (NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.location_id=cr.location_id
       AND a.actor_id=cr.actor_id AND a.command_id=cr.command_id AND a.action LIKE 'billing.%')
       OR EXISTS(SELECT 1 FROM active_roles r WHERE r.location_id=cr.location_id
-        AND r.user_id=cr.actor_id AND r.role='OWNER'))`, ...scope(c)).first<Receipt>();
+        AND r.user_id=cr.actor_id AND r.role='OWNER'))`, ...scope(c), Number(excludeAdmin)).first<Receipt>();
 }
 
 export type CommandPlan = {
@@ -56,6 +58,7 @@ export type CommandPlan = {
     version: number;
     body: Record<string, unknown>;
     before?: Record<string, unknown>;
+    auditAfter?: Record<string, unknown>;
     reason?: string;
   };
   result?: { sql: string; args: readonly SqlValue[] };
@@ -71,7 +74,7 @@ function record(c: Command, hash: string, event: CommandPlan['event'], resultSql
       VALUES(?,?,?,?,${resultSql},?)`, ...scope(c), hash, ...resultArgs, c.time),
     statement(c.db, `INSERT INTO audit_logs(id,location_id,actor_id,action,entity_id,request_id,command_id,created_at,before_json,after_json,reason)
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`, auditId, c.location, c.actor, event.action, event.entity, c.requestId, c.key, c.time,
-      event.before ? JSON.stringify(event.before) : null, payload, event.reason ?? null),
+      event.before ? JSON.stringify(event.before) : null, JSON.stringify(event.auditAfter ?? event.body), event.reason ?? null),
     statement(c.db, `INSERT INTO outbox_events(id,location_id,event_type,entity_id,entity_version,correlation_id,payload_json,created_at,command_actor_id)
       VALUES(?,?,?,?,?,?,?,?,?)`, eventId, c.location, event.eventType, event.entity, event.version, c.key, payload, c.time, c.actor),
     guard(c, `EXISTS(SELECT 1 FROM audit_logs WHERE id=?) AND EXISTS(SELECT 1 FROM outbox_events WHERE id=?)`, auditId, eventId),
@@ -89,6 +92,7 @@ export async function execute(
   input: unknown,
   buildPlan: () => Promise<CommandPlan>,
   conflict: () => Promise<ApiError>,
+  options?: { receiptOnly?: boolean },
 ) {
   const hash = await commandHash(input);
   const replay = (receipt: Receipt) => {
@@ -96,7 +100,11 @@ export async function execute(
     return JSON.parse(receipt.result_json) as unknown;
   };
   const prior = await readReceipt(c);
-  if (prior) return replay(prior);
+  const duplicate = (receipt: Receipt) => {
+    if (options?.receiptOnly && receipt.request_hash === hash) throw new ApiError('RECEIPT_REQUIRED', 409);
+    return replay(receipt);
+  };
+  if (prior) return duplicate(prior);
   try {
     const plan = await buildPlan();
     const writes = [
@@ -109,7 +117,7 @@ export async function execute(
     await c.db.batch([activeSession, ...writes]);
   } catch (error) {
     const winner = await readReceipt(c);
-    if (winner) return replay(winner);
+    if (winner) return duplicate(winner);
     if (error instanceof Error && error.message.includes('protected_order_bill')) throw new ApiError('BILL_PROTECTED', 409);
     if (error instanceof Error && error.message.includes('notification_incomplete')) throw new ApiError('DEPENDENCY_UNAVAILABLE', 503);
     if (!(error instanceof ApiError) && error instanceof Error && /constraint/i.test(error.message)) throw await conflict();

@@ -1,4 +1,5 @@
 import { archive } from './offline/archive';
+import { adminReceipts } from './admin/gateway';
 import { memoryStorage } from './offline/storage';
 import { SampleRestaurant, sampleId } from './orders/sample';
 import type { Assignment, VenueRole } from '@kanghan/contracts';
@@ -16,8 +17,14 @@ export function createDemo(uuid = sampleId) {
   const restaurant = new SampleRestaurant(true, uuid),
     river = new SampleRestaurant(false, uuid);
   const venue = (active: Assignment) => (active.locationId === 'river' ? river : restaurant);
-  const local = archive(memoryStorage(), Date.now, true);
+  const storage = memoryStorage();
+  const local = archive(storage, Date.now, true);
+  const receipts = adminReceipts(storage);
   const api: SessionApi = {
+    admin: (user, active) => {
+      if (user !== profiles.OWNER.username || active.role !== 'OWNER') throw new ClientError('denied');
+      return { api: venue(active).administration.api(), receipts: receipts('demo', user, active.locationId) };
+    },
     localOrders: (user, role) => local.scope('demo', user, role),
     async login(username) {
       if (!Object.values(profiles).some((p) => p.username === username)) throw new ClientError('invalid');

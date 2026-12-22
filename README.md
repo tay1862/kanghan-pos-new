@@ -385,3 +385,23 @@ For the populated upgrade, run `check:local-api` in a separate T22 checkout at `
 ```sh
 node spikes/t01/worker/probes/mobile.mjs --queue /absolute/path/to/t22/apps/api/dist/local/local-test-worker.js
 ```
+
+## T24 · Owner administration
+
+Sign in as Owner, select the branch and open **Manage restaurant**. The same screen has Products, Categories, Stations and Staff. Search the current list or open a record to edit it. Review the change before saving. The standalone demo uses the same screen against sample data, including the effects of prices and routes on the sample Staff menu.
+
+- Products have whole-kip prices, a main label with optional Thai and English labels, a category, an effective primary station and ordered fallback stations. Archive a product to remove it from the order menu. Open its archived record to restore it with reviewed settings. Order items already on bills retain their original names, prices and destinations.
+- Categories can set a default station and display order. Move or archive their live products before archiving the category. Each station has a code, label and active state. Resolve pending or preparing portions before pausing a station. New orders use the first available configured route. A sold-out product stays unavailable even if it has a fallback.
+- An Owner can create managed staff in the selected branch, grant order-taking and production access, select stations, disable or reactivate the account and reset its password. Updating a staff account or resetting its password revokes its sessions. The next sign-in loads the current access.
+- A short confirmation record is saved by server, branch and Owner in the existing local SQLite database before sending a change. It contains the UUID, operation, record ID when present and version. **Check result** reads the Owner receipt using the original key. Password entry stays in the form and the live request. The database stores the authentication library’s password hash in the credential account.
+
+OpenAPI 1.11.0 documents `GET /admin/entries`, `POST /admin/changes` and `GET /admin/commands/{key}`. The [Worker](apps/api/src/admin/routes.ts) checks Owner authorization and uses versioned D1 transactions with an audit entry and outbox event. The [new migration](apps/api/migrations/0017_managed_staff.sql) adds the relationship for branch-managed accounts. Existing identities and memberships remain available through their current sign-in workflow. New management records are created by Owner provisioning.
+
+```sh
+bun run check
+bun run --cwd apps/api check:local-api
+bun run --cwd apps/mobile demo /tmp/kanghan-t24.html
+python3 spikes/t24/check_demo.py /tmp/kanghan-t24.html /tmp/kanghan-t24-screens
+```
+
+To run the [populated upgrade probe](spikes/t01/worker/probes/admin.mjs), first generate the local Worker in a separate T23 checkout at `a3bddcf` with `bun run --cwd apps/api check:local-api`. Then run `node spikes/t01/worker/probes/admin.mjs /absolute/path/to/t23/apps/api/dist/local/local-test-worker.js` from T24 after generating the current test Worker. The probe uses a temporary D1 database and synthetic accounts. The browser review and export checks run locally. Device acceptance and Owner sign-off remain pending.

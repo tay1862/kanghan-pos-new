@@ -1,4 +1,5 @@
 import { inboxText } from './inbox/labels';
+import { adminLabels } from './admin/labels';
 import { kitchenText } from './kitchen/labels';
 import { translator, problemText } from './orders/labels';
 import { useState } from 'react';
@@ -176,6 +177,10 @@ export function Dashboard({
             </Pressable>
           ))}
         </View>
+        {session.hasAdmin ? (
+          <Action testID="open-admin" label={adminLabels[locale].title} icon="OWNER"
+            secondary onPress={session.openAdmin} />
+        ) : null}
         {session.hasKitchen ? (
           <Action
             testID="open-kitchen"
