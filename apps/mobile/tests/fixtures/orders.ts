@@ -287,6 +287,7 @@ export class SampleRestaurant implements OrdersApi {
     return result;
   }
   private apply(change: Change): Receipt {
+    if (change.kind === 'closing') throw new OrderIssue('NOT_FOUND');
     if (change.kind === 'day') {
       if (this.day) throw new OrderIssue('BUSINESS_DAY_CONFLICT');
       this.start();

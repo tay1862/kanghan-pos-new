@@ -3,6 +3,8 @@ import { maxAge } from '../offline/storage';
 import { orderFor, queued, type DraftRecord, type Job, type Shelf } from '../offline/archive';
 import { OrderReads, type Page as PageResult } from '../offline/reads';
 import {
+  type DayBook,
+  closeDayInput,
   type MenuPage,
   type MenuProduct,
   createTicketInput,
@@ -30,6 +32,7 @@ type Page =
   | 'tickets'
   | 'new'
   | 'day'
+  | 'closing'
   | 'detail'
   | 'menu'
   | 'cart'
@@ -48,6 +51,7 @@ export type DeskState = {
   pending?: Draft;
   duplicate?: number;
   list?: Tickets;
+  dayBook?: DayBook;
   query: TicketSearch;
   ticket?: Detail;
   menu?: MenuPage;
@@ -370,13 +374,40 @@ export class Desk {
   }
   async dashboardTickets() {
     try {
-      const page = await this.api.tickets({ limit: 50 });
-      return page.tickets;
+      return await this.api.tickets({ limit: 50 });
     } catch (error) {
       if (error instanceof ClientError && (error.code === 'expired' || error.code === 'denied'))
         this.error(error);
       throw error;
     }
+  }
+  async closing() {
+    if (!this.owner || !this.api.dayBook || this.blocked || this.state.cart.lines.length) return;
+    this.visit('closing', { ticket: undefined, cachedAt: undefined, dayBook: undefined, needsReview: false });
+    await this.read(async () => this.set({ dayBook: await this.api.dayBook?.() }));
+  }
+
+  async closeDay(counted: string, reason: string) {
+    const { dayBook, page, outbox } = this.state;
+    const day = dayBook?.current;
+    if (
+      !this.owner ||
+      page !== 'closing' ||
+      !day ||
+      day.openTickets ||
+      day.pendingPortions ||
+      outbox?.jobs.some((job) => job.day === day.id)
+    )
+      return;
+    if (!/^\d+$/.test(counted)) return this.bad();
+    const parsed = closeDayInput.safeParse({
+      id: day.id,
+      expectedRevision: day.revision,
+      countedCashLak: Number(counted),
+      reason: reason.trim() || undefined,
+    });
+    if (!parsed.success) return this.bad();
+    await this.write({ kind: 'closing', body: parsed.data });
   }
   async tickets(query: TicketSearch = {}, merge = false, more = false, create = false) {
     if (this.blocked || this.state.cart.lines.length || (merge && this.stale)) return;
@@ -609,6 +640,7 @@ export class Desk {
     switch (page) {
       case 'home':
       case 'tickets':
+      case 'closing':
         return this.home();
       case 'cart':
       case 'discard':
@@ -778,6 +810,7 @@ export class Desk {
       this.invalidate();
       this.visit('success', {
         success: { action: change.kind, receipt },
+        ...(change.kind === 'closing' ? { list: undefined } : {}),
         record: undefined,
         saving: undefined,
         checkDraft: false,
@@ -822,7 +855,8 @@ export class Desk {
   async follow() {
     const success = this.state.success;
     if (!success) return;
-    if (success.receipt.ticket) await this.detail(success.receipt.ticket, success.action === 'create');
+    if (success.action === 'closing') await this.closing();
+    else if (success.receipt.ticket) await this.detail(success.receipt.ticket, success.action === 'create');
     else await this.tickets();
   }
 }

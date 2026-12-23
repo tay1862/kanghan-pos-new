@@ -1,8 +1,12 @@
 import {
   type Assignment,
+  type DayBook,
   type MenuPage,
   billRequested,
+  closeDayInput,
+  closedDay,
   createTicketInput,
+  dayBook,
   menuPage,
   mergeTicketsInput,
   moveTicketInput,
@@ -29,6 +33,7 @@ export type TicketSearch = { limit?: number; after?: number; search?: string; st
 export type MenuSearch = { after?: string; category?: string; search?: string; ids?: string[] };
 export type Change =
   | { kind: 'day'; body: ReturnType<typeof openDayInput.parse> }
+  | { kind: 'closing'; body: ReturnType<typeof closeDayInput.parse> }
   | { kind: 'create'; body: ReturnType<typeof createTicketInput.parse> }
   | { kind: 'move'; ticket: string; body: ReturnType<typeof moveTicketInput.parse> }
   | { kind: 'merge'; body: ReturnType<typeof mergeTicketsInput.parse> }
@@ -38,6 +43,7 @@ export type Change =
 export type Submission = Extract<Change, { kind: 'send' }>;
 export type Receipt = { ticket?: string; amount?: number; batch?: string };
 export interface OrdersApi {
+  dayBook?(): Promise<DayBook>;
   tickets(query: TicketSearch): Promise<Tickets>;
   detail(id: string): Promise<Detail>;
   menu(query: MenuSearch): Promise<MenuPage>;
@@ -80,6 +86,9 @@ function orderReceipt(change: Submission, data: unknown): Receipt {
 
 export function endpoint(call: Call): OrdersApi {
   return {
+    async dayBook() {
+      return dayBook.parse(await call('/business-days/closing'));
+    },
     async tickets({ limit = 20, after, search, status }) {
       return ticketList.parse(await call(`/tickets?${params({ limit, after, search, status })}`));
     },
@@ -112,6 +121,16 @@ export function endpoint(call: Call): OrdersApi {
         case 'day':
           openedDay.parse(await send('/business-days/open', openDayInput.parse(change.body)));
           return {};
+        case 'closing': {
+          const row = closedDay.parse(await send('/business-days/close', closeDayInput.parse(change.body)));
+          if (
+            row.id !== change.body.id ||
+            row.countedCashLak !== change.body.countedCashLak ||
+            row.reason !== change.body.reason
+          )
+            throw new Error('Invalid day closing receipt');
+          return { amount: row.countedCashLak };
+        }
         case 'create': {
           const row = ticketCreated.parse(await send('/tickets', createTicketInput.parse(change.body)));
           if (row.id !== change.body.clientTicketId) throw new Error('Invalid ticket receipt');

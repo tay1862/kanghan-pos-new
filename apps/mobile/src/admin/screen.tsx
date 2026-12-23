@@ -422,7 +422,9 @@ export function Administration({
           press={() => openEditor(entry)}
         />
       ))}
-      {page && !page.entries.length ? <Label tone="muted">{t.empty}</Label> : null}
+      {page && !page.entries.length ? (
+        <Label tone="muted">{kind === 'product' && !search ? t.setupMenu : t.empty}</Label>
+      ) : null}
       {page?.nextCursor ? (
         <Button
           id="admin-more"

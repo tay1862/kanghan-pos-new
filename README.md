@@ -70,7 +70,7 @@ GitHub Actions runs validation jobs with read-only access. For internal distribu
 
 The integration probe bundles the actual API plus a separate loopback-only fixture entry point. It creates a disposable D1 database, applies every migration, generates test credentials at runtime and calls the API as Owner, Staff and Production. It never reaches a hosted Worker, external database, real accounts or payments. The default Worker profile has no database binding, public Worker URL or secrets.
 
-The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Item subtotals exclude tax and discounts. Owners can record synthetic payments and refunds. Live payment integration, printed receipts and daily close remain pending. Local tests exercise per-account inboxes, WSS refresh, HTTP replay and simulated push delivery.
+The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Owners record cash and externally verified transfers in whole kip. Business day close reconciles counted cash, records variance reasons and preserves the seven latest reports for review in the app. The local probes cover per-account inboxes, WSS refresh, HTTP replay and simulated push delivery. Printed receipts and on-site acceptance remain pending.
 
 Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Use a dedicated D1 for the pilot. Physical device acceptance, settlement policy and printing remain release gates.
 
@@ -195,7 +195,7 @@ The [calculator](packages/domain/src/split-snapshot.ts) groups stored portion am
 
 ## Owner payment and refund ledger
 
-The local [settlement API](apps/api/src/payments/routes.ts) records synthetic whole-kip entries. It does not contact a bank, verify a bank statement or move funds. The test amount is the saved item subtotal. Tax, discounts, customer receipts, reconciliation, live credentials, native mobile checkout and day close remain pending.
+The [settlement API](apps/api/src/payments/routes.ts) records whole-kip entries against the saved item subtotal. The cashier verifies transfers against the bank before recording them. Refunds are available while the original business day is open. Customer receipts, cross-day refunds, tax and discounts remain pending.
 
 All routes below use `/api/v1/tickets/:id`, an authenticated Owner session and `X-Location-Id`. POST requires the configured Origin. Every mutation also needs a UUID `Idempotency-Key` and the exact current `expectedVersion`. Keep the original key and body to recover a lost response. A new command after 409 requires a fresh read. A transfer reference is required for both incoming and returned transfers. It is trimmed, uppercased, hashed and unique per location. Enter a local test reference only.
 

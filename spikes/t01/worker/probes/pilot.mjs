@@ -136,9 +136,16 @@ async function migrateCatalog() {
 }
 
 async function provision() {
-  const api = await localApi();
+  const bundle = process.env.KANGHAN_RELEASE_WORKER;
+  const api = await localApi({ bundle });
   try {
     for (const name of api.migrations) await api.applyMigration(name);
+    const clean = await readFile(new URL('../../../../apps/api/scripts/check-empty-trial.sql', import.meta.url), 'utf8');
+    const { results: areas } = await api.db.prepare(clean).all();
+    assert.equal(areas.length, 19);
+    assert.ok(areas.every(({ records }) => records === 0));
+    if (bundle) await api.check(await api.send('/test-fixtures', { method: 'POST' }), 404, 'NOT_FOUND');
+    console.log(`PASS: all ${areas.length} operational areas start empty after migrations`);
     const passwordFile = join(dir, 'owner.password');
     const out = join(dir, 'owner.sql');
     const username = 'new.' + randomUUID().slice(0, 8);

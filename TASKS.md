@@ -32,7 +32,7 @@ This recovery branch starts at T05. Earlier local work on T06–T10 could not be
 | T23 | Ready for review (local recovery) | Reviewed orders on existing tickets, durable SQLite queue, foreground dispatch, server receipt lookup and conflict review. Signed loopback, T22 data, price and ticket races and a three-language demo verified. Physical UAT, offline ticket creation and offline kitchen writes pending. |
 | T24 | Ready for review (local recovery) | Owner-only trilingual product, category, station and staff administration. Audited catalog changes, archived history, access and password management, receipt recovery and populated T23 migration verified locally. Device UAT and Owner sign-off pending. |
 | Mobile pilot UI | Local release candidate | Compact screens in Lao, Thai and English. Configured HTTPS sessions, pinned cart, individual portion notes, kitchen labels, menu photos and first Owner provisioning. Dedicated pilot deployment and physical device acceptance pending. |
-| T25–T28 | Not started | Receipt, hardware print, reconciliation, reporting and daily close. |
+| T25–T28 | Partial | Owner day close, cash variance reconciliation and seven recent closing reports. Receipt printing, cross-day refunds and field acceptance remain pending. |
 | T29–T32 | Not started | Full control, reliability, recovery, performance, localization and accessibility acceptance. |
 | T33–T37 | Not started | Signed builds, store distribution, staff UAT, pilot and production handoff. |
 

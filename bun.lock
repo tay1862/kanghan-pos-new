@@ -28,7 +28,7 @@
     },
     "apps/mobile": {
       "name": "@kanghan/mobile",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "dependencies": {
         "@expo-google-fonts/noto-sans-lao": "0.4.2",
         "@expo-google-fonts/noto-sans-thai": "0.4.2",

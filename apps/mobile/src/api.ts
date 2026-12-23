@@ -193,7 +193,7 @@ export function createApi(
       }),
     orders: (token, scope) =>
       endpoint((path, body, key) => {
-        if (scope.role === 'PRODUCTION' || (path === '/business-days/open' && scope.role !== 'OWNER'))
+        if (scope.role === 'PRODUCTION' || (path.startsWith('/business-days/') && scope.role !== 'OWNER'))
           throw new ClientError('denied');
         return request(path, (data) => data, token, body, scope, key);
       }),

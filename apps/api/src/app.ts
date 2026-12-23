@@ -16,6 +16,7 @@ import { registerSyncRoutes } from './notifications/sync';
 import { registerPayments } from './payments/routes';
 import { registerProduction } from './production/routes';
 import { submitOrder } from './submit-order';
+import { registerDayClose } from './tickets/day-close';
 import { registerTicketReads } from './tickets/read';
 import { registerTicketWrites } from './tickets/write';
 
@@ -74,6 +75,7 @@ app.get('/api/v1/commands/:key',async c=>{
   const row = await readReceipt(
     { db: c.get('db'), location: c.get('location'), actor: c.get('actor'), key: key.data.toLowerCase() },
     true,
+    c.get('roles').includes('OWNER'),
   );
   if(!row) throw new ApiError('NOT_FOUND',404);
   return json(c,{state:'COMMITTED',result:JSON.parse(row.result_json) as unknown});
@@ -82,6 +84,7 @@ registerMenu(app);
 registerAdministration(app);
 registerProductEdits(app);
 registerTicketReads(app);
+registerDayClose(app);
 registerBilling(app);
 registerPayments(app);
 app.post('/api/v1/tickets/:id/orders', submitOrder);

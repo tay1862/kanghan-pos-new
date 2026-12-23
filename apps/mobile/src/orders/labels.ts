@@ -66,18 +66,31 @@ const words = {
   canceled: ['ຍົກເລີກແລ້ວ', 'ยกเลิกแล้ว', 'Cancelled'],
   new: ['ເປີດບິນໃໝ່', 'เปิดบิลใหม่', 'New ticket'],
   day: ['ເປີດມື້ຂາຍ', 'เปิดวันขาย', 'Open business day'],
+  closing: ['ຍອດມື້ຂາຍ', 'ยอดวันขาย', 'Day totals'],
+  dayClosed: ['ປິດມື້ຂາຍແລ້ວ', 'ปิดวันขายแล้ว', 'Business day closed'],
+  dayChanged: [
+    'ຍອດປ່ຽນແລ້ວ ໂຫຼດຄືນແລ້ວກວດອີກຄັ້ງ',
+    'ยอดเปลี่ยนแล้ว โหลดใหม่แล้วตรวจอีกครั้ง',
+    'Totals changed. Reload and review.',
+  ],
+  dayReason: ['ລະບຸເຫດຜົນທີ່ຍອດເງິນຕ່າງກັນ', 'ระบุเหตุผลที่ยอดเงินต่างกัน', 'Enter a reason for the cash difference.'],
   float: ['ເງິນທອນເລີ່ມຕົ້ນ (₭)', 'เงินทอนเริ่มต้น (₭)', 'Opening cash (₭)'],
   closed: ['ລໍຖ້າເຈົ້າຂອງເປີດມື້ຂາຍ', 'รอเจ้าของเปิดวันขาย', 'Waiting for the owner to open the day'],
+  noDay: ['ມື້ຂາຍຍັງບໍ່ເປີດ', 'วันขายยังไม่เปิด', 'No business day open'],
   findTicket: ['ຄົ້ນຫາຈຸດນັ່ງ ຫຼື ເລກບິນ', 'ค้นหาที่นั่งหรือเลขบิล', 'Search by position or ticket no.'],
   findFood: ['ຄົ້ນຫາເມນູ', 'ค้นหาเมนู', 'Find a menu item'],
+  noMenu: [
+    'ຍັງບໍ່ມີເມນູ. ໃຫ້ເຈົ້າຂອງເພີ່ມໃນໜ້າຈັດການຮ້ານ.',
+    'ยังไม่มีเมนู ให้เจ้าของเพิ่มในหน้าจัดการร้าน',
+    'Ask the owner to add menu items in Manage restaurant.',
+  ],
   noMatch: ['ບໍ່ພົບລາຍການ', 'ไม่พบรายการ', 'No matching items'],
   more: ['ໂຫຼດເພີ່ມ', 'โหลดเพิ่ม', 'Load more'],
   position: ['ຈຸດນັ່ງ', 'ที่นั่ง', 'Position'],
-  example: ['ເຊັ່ນ ລິມນ້ຳ 7', 'เช่น ริมน้ำ 7', 'e.g. Riverside 7'],
   people: ['ຈຳນວນຄົນ', 'จำนวนคน', 'Guests'],
+  moreDetails: ['ຊື່ແຂກ ແລະ ໝາຍເຫດ', 'ชื่อแขกและหมายเหตุ', 'Guest name and note'],
   guest: ['ຊື່ລູກຄ້າ', 'ชื่อลูกค้า', 'Guest name'],
   note: ['ໝາຍເຫດ', 'หมายเหตุ', 'Note'],
-  optional: ['ບໍ່ບັງຄັບ', 'ไม่บังคับ', 'Optional'],
   same: ['ມີບິນຢູ່ຈຸດນີ້ແລ້ວ', 'มีบิลอยู่ที่นี่แล้ว', 'This position already has a ticket'],
   anyway: ['ຢືນຢັນໃຊ້ຈຸດດຽວກັນ', 'ยืนยันใช้ที่นั่งเดียวกัน', 'Confirm shared position'],
   detail: ['ລາຍລະອຽດບິນ', 'รายละเอียดบิล', 'Ticket details'],
@@ -86,9 +99,6 @@ const words = {
   order: ['ສົ່ງອໍເດີ', 'ส่งออเดอร์', 'Send order'],
   sold: ['ໝົດແລ້ວ', 'หมดแล้ว', 'Sold out'],
   unavailable: ['ສັ່ງບໍ່ໄດ້', 'สั่งไม่ได้', 'Unavailable'],
-  rice: ['ເຂົ້າ', 'ข้าว', 'Rice'],
-  dish: ['ກັບເຂົ້າ', 'กับข้าว', 'Dishes'],
-  drink: ['ເຄື່ອງດື່ມ', 'เครื่องดื่ม', 'Drinks'],
   splitOne: ['ແຍກ 1 ຈານ', 'แยก 1 จาน', 'Split one portion'],
   noSpice: ['ບໍ່ເຜັດ', 'ไม่เผ็ด', 'No spice'],
   sideSauce: ['ແຍກນ້ຳຈິ້ມ', 'แยกน้ำจิ้ม', 'Sauce on the side'],
@@ -102,7 +112,6 @@ const words = {
   total: ['ລວມຄັ້ງນີ້', 'รวมครั้งนี้', 'New items'],
   subtotal: ['ຍອດລວມໃນບິນ', 'ยอดรวมในบิล', 'Ticket subtotal'],
   count: ['ລາຍການ', 'รายการ', 'items'],
-  itemNote: ['ເຊັ່ນ ບໍ່ເຜັດ', 'เช่น ไม่เผ็ด', 'e.g. mild'],
   remove: ['ເອົາອອກ', 'ลบรายการ', 'Remove'],
   minus: ['ຫຼຸດຈຳນວນ', 'ลดจำนวน', 'Decrease'],
   plus: ['ເພີ່ມຈຳນວນ', 'เพิ่มจำนวน', 'Increase'],
@@ -164,6 +173,9 @@ export function problemText(l: Locale, code: string, review?: boolean) {
   if (code === 'REVIEW') return t('updated');
   if (code === 'LIMIT') return t('limit');
   if (code === 'DAY_CLOSED') return t('closed');
+  if (code === 'CASH_VARIANCE_REASON') return t('dayReason');
+  if (code === 'DAY_CLOSING_CHANGED' || code === 'DAY_WORK_REMAINS' || code === 'BUSINESS_DAY_CONFLICT')
+    return t('dayChanged');
   if (code === 'INVALID_INPUT' || code === 'INVALID_TOTAL' || code === 'POSITION_UNCHANGED')
     return t('invalid');
   if (code === 'offline' || code === 'protocol' || code === 'limited') return copy[l][code];

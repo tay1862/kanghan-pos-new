@@ -1,0 +1,21 @@
+SELECT key AS area, value AS records FROM json_each(json_object(
+  'account', (SELECT COUNT(*) FROM account),
+  'user', (SELECT COUNT(*) FROM user),
+  'session', (SELECT COUNT(*) FROM session),
+  'organizations', (SELECT COUNT(*) FROM organizations),
+  'business_locations', (SELECT COUNT(*) FROM business_locations),
+  'memberships', (SELECT COUNT(*) FROM memberships),
+  'stations', (SELECT COUNT(*) FROM stations),
+  'categories', (SELECT COUNT(*) FROM categories),
+  'products', (SELECT COUNT(*) FROM products),
+  'business_days', (SELECT COUNT(*) FROM business_days),
+  'business_day_closures', (SELECT COUNT(*) FROM business_day_closures),
+  'tickets', (SELECT COUNT(*) FROM tickets),
+  'order_batches', (SELECT COUNT(*) FROM order_batches),
+  'production_units', (SELECT COUNT(*) FROM production_units),
+  'bills', (SELECT COUNT(*) FROM bills),
+  'payment_entries', (SELECT COUNT(*) FROM payment_entries),
+  'notifications', (SELECT COUNT(*) FROM notifications),
+  'audit_logs', (SELECT COUNT(*) FROM audit_logs),
+  'outbox_events', (SELECT COUNT(*) FROM outbox_events)
+));

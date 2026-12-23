@@ -2,6 +2,7 @@ import {
   productionStations, availabilityInput, availabilityQuery, availabilityPage, availabilityChanged,
   adminAck, adminChange, adminPage, adminQuery, adminReceipt,
   catalogQuery, menuPage, mobileAck, mobileSignIn, mobileIdentity, venueRole, signedSession,
+  closeDayInput, closedDay, dayBook,
   closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, settlementWithPortions, ticketClosed,
   billSummary, checkoutInput, splitInput, splitPreview,
   deviceInput, deviceRevoked, deviceSaved, inboxPage, inboxQuery, noticeDetail, noticeRead,
@@ -14,6 +15,10 @@ import {
 import { z } from 'zod';
 
 const day = { id: '50000000-0000-4000-8000-000000000001', date: '2026-12-14', status: 'OPEN' };
+const dayTotals = {
+  id: day.id, date: day.date, openingFloatLak: 100000, cashPaidLak: 50000, cashRefundedLak: 0,
+  transferPaidLak: 25000, transferRefundedLak: 0, expectedCashLak: 150000, closedTickets: 2,
+};
 const ticket = {
   id: '50000000-0000-4000-8000-000000000002', ticketNo: 42, position: 'ລິມສະ 12', guestCount: 3,
   guestName: 'ກຸ່ມ A', note: '', status: 'OPEN', version: 1, businessDayId: day.id, createdAt: '2026-12-14T04:30:00.000Z',
@@ -576,6 +581,25 @@ const api = {
         requestBody: body(openDayInput, { openingFloatLak: 100000 }),
         responses: { ...writeErrors, 201: success('Day opened.', openedDay, { ...day, openingFloatLak: 100000 }),
           409: failure('Day already opened or command changed.', 'BUSINESS_DAY_CONFLICT') },
+      },
+    },
+    '/business-days/closing': {
+      get: {
+        operationId: 'reviewDayClose', summary: 'Review the open day and recent closures', parameters: [location, selectedRole],
+        responses: { ...common, 200: success('Owner business day totals and the last seven closures.', dayBook, {
+          today: day.date, current: { ...dayTotals, revision: 6, openTickets: 0, emptyTickets: 0, pendingPortions: 0 }, recent: [],
+        }) },
+      },
+    },
+    '/business-days/close': {
+      post: {
+        operationId: 'closeDay', summary: 'Owner closes a reconciled business day', parameters: [...mutationHeaders, selectedRole],
+        description: 'All served tickets must be settled and kitchen work complete. Empty tickets are cancelled. Supply a reason for any difference in the counted cash.',
+        requestBody: body(closeDayInput, { id: day.id, expectedRevision: 6, countedCashLak: 150000 }),
+        responses: { ...writeErrors, 200: success('Day totals and audit committed.', closedDay, {
+          ...dayTotals, closedAt: '2026-12-14T14:00:00.000Z', countedCashLak: 150000, varianceLak: 0, cancelledTickets: 0,
+        }), 409: failure('The day changed or has open work.', 'DAY_CLOSING_CHANGED'),
+        422: failure('Cash differences require a reason.', 'CASH_VARIANCE_REASON') },
       },
     },
     '/tickets': {

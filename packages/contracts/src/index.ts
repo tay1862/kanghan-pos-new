@@ -13,3 +13,4 @@ export * from './billing';
 export * from './payments';
 export * from './catalog';
 export * from './admin';
+export * from './business-day';

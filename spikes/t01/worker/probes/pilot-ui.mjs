@@ -19,6 +19,13 @@ async function seed() {
   try {
     const f = await notificationFixture(api);
     await f.expect(f.submit([{ productId: 'rice', quantity: 2 }]), 201);
+    await api.db.batch([
+      f.sql("UPDATE business_locations SET name='ສາຂາຫຼັກ' WHERE id='restaurant'"),
+      f.sql(`INSERT INTO business_locations(id,organization_id,name)
+        SELECT 'trial-clean',organization_id,'ສາຂາລອງໃຊ້' FROM business_locations WHERE id='restaurant'`),
+      f.sql("INSERT INTO memberships(location_id,user_id) VALUES('trial-clean',?)", f.ownerId),
+      f.sql("INSERT INTO user_roles(location_id,user_id,role) VALUES('trial-clean',?,'OWNER')", f.ownerId),
+    ]);
     return f.accounts;
   } finally {
     await api.dispose();

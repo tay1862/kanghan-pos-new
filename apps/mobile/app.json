@@ -2,20 +2,20 @@
   "expo": {
     "name": "Kanghan POS",
     "slug": "kanghan-pos",
-    "version": "0.2.1",
+    "version": "0.3.0",
     "platforms": ["ios", "android"],
     "scheme": "kanghan-pos",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "org.kanghan.pos",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "supportsTablet": true
     },
     "android": {
       "allowBackup": false,
       "package": "org.kanghan.pos",
-      "versionCode": 3,
+      "versionCode": 4,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon-foreground.png",

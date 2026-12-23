@@ -130,7 +130,7 @@ export function Field({
   numeric?: boolean;
   max?: number;
 }) {
-  const { p, t } = useDesk();
+  const { p } = useDesk();
   return (
     <View style={{ gap: 5 }}>
       <Label bold>{title}</Label>
@@ -138,7 +138,7 @@ export function Field({
         value={value}
         testID={id}
         accessibilityLabel={title}
-        placeholder={placeholder ?? t('optional')}
+        placeholder={placeholder}
         maxLength={max}
         keyboardType={numeric ? 'number-pad' : 'default'}
         autoCorrect={false}

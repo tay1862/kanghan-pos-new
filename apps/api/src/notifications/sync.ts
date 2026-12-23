@@ -81,7 +81,11 @@ export function registerSyncRoutes(app: Hono<Env>) {
       limit + 1,
     ).first<{ floor: number; watermark: number; records: string }>();
     if (!page) throw new ApiError('FORBIDDEN', 403);
-    if (after < page.floor || after > page.watermark) {
+    const raw = JSON.parse(page.records) as (Pick<ReplayEvent, 'eventId' | 'occurredAt' | 'sequence'> & {
+      type: ReplayEvent['type'] | 'business_day.closed';
+      visible: number;
+    })[];
+    if (after < page.floor || after > page.watermark || raw.some((event) => event.type === 'business_day.closed')) {
       return json(c, {
         events: [],
         nextCursor: page.watermark,
@@ -90,9 +94,6 @@ export function registerSyncRoutes(app: Hono<Env>) {
         resyncRequired: true,
       });
     }
-    const raw = JSON.parse(page.records) as (Pick<ReplayEvent, 'eventId' | 'type' | 'occurredAt' | 'sequence'> & {
-      visible: number;
-    })[];
     const hasMore = raw.length > limit;
     const window = raw.slice(0, limit);
     // Advance over hidden rows. An empty, full window can still have more pages.

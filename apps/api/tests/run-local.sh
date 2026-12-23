@@ -27,3 +27,4 @@ node probes/mobile.mjs --queue
 
 node probes/admin.mjs
 node probes/pilot.mjs
+node probes/day-close.mjs

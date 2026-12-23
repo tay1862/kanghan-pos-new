@@ -132,6 +132,7 @@ export function Entry() {
     [guests, setGuests] = useState(''),
     [name, setName] = useState(''),
     [note, setNote] = useState('');
+  const [details, showDetails] = useState(false);
   const isNew = s.page === 'new';
   if (s.page === 'day')
     return (
@@ -154,14 +155,7 @@ export function Entry() {
         <Label bold size={18}>
           {s.unit.name} · {money(s.unit.unitPriceLak)}
         </Label>
-        <Field
-          id="reason"
-          title={`${t('reason')} *`}
-          value={note}
-          set={setNote}
-          max={250}
-          placeholder={t('reason')}
-        />
+        <Field id="reason" title={`${t('reason')} *`} value={note} set={setNote} max={250} />
         <Tap
           id="void-preview"
           icon="trash"
@@ -184,24 +178,29 @@ export function Entry() {
     );
   return (
     <Panel>
-      <Field
-        id="position"
-        title={`${t('position')} *`}
-        value={position}
-        set={set}
-        placeholder={t('example')}
-      />
+      <Field id="position" title={`${t('position')} *`} value={position} set={set} />
       {isNew ? (
         <>
           <Field id="guests" title={t('people')} value={guests} set={setGuests} numeric max={3} />
-          <Field id="guest-name" title={t('guest')} value={name} set={setName} />
-          <Field id="ticket-note" title={t('note')} value={note} set={setNote} max={250} />
+          <Tap
+            id="ticket-fields"
+            label={t('moreDetails')}
+            icon={details ? 'close' : 'note'}
+            press={() => showDetails(!details)}
+          />
+          {details ? (
+            <>
+              <Field id="guest-name" title={t('guest')} value={name} set={setName} />
+              <Field id="ticket-note" title={t('note')} value={note} set={setNote} max={250} />
+            </>
+          ) : null}
         </>
       ) : null}
       <Action
         testID="save"
         icon={isNew ? 'plus' : 'move'}
         label={isNew ? t('new') : t('move')}
+        disabled={!position.trim() || s.busy}
         onPress={() => void desk.savePosition(position, guests, name, note)}
       />
     </Panel>

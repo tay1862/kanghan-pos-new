@@ -7,7 +7,7 @@ import { inboxText } from './inbox/labels';
 import { kitchenText } from './kitchen/labels';
 import { Text } from './native-typography';
 import { Label, Search } from './orders/components';
-import type { Summary } from './orders/gateway';
+import type { Tickets } from './orders/gateway';
 import { money, number, problemText, translator } from './orders/labels';
 import type { Home, Session } from './session';
 import {
@@ -127,26 +127,27 @@ export function Dashboard({
   const [section, setSection] = useState<'home' | 'tools'>('home');
   const [filter, setFilter] = useState<Filter>('all');
   const [choosing, choose] = useState(false);
-  const [summary, saveSummary] = useState<Summary[]>([]);
+  const [summary, saveSummary] = useState<{ page: Tickets; watermark: number }>();
+  const { watermark } = overview;
   const state = desk?.snapshot();
   const working = !!state?.busy;
   const tools = section === 'tools';
 
   useEffect(() => {
-    if (!desk || !tickets.length) return;
+    if (!desk) return;
     let current = true;
     void desk
       .dashboardTickets()
-      .then((rows) => {
-        if (current) saveSummary(rows);
+      .then((page) => {
+        if (current) saveSummary({ page, watermark });
       })
       .catch(() => {
-        if (current) saveSummary([]);
+        if (current) saveSummary(undefined);
       });
     return () => {
       current = false;
     };
-  }, [desk, tickets]);
+  }, [desk, watermark]);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !tools) return;
@@ -158,7 +159,8 @@ export function Dashboard({
     return () => listener.remove();
   }, [tools, choosing]);
 
-  const amounts = new Map(summary.map((row) => [row.id, row]));
+  const amounts = new Map(summary?.page.tickets.map((row) => [row.id, row]));
+  const noDay = !tickets.length && summary?.watermark === watermark && summary.page.businessDay === null;
   const visibleTickets = tickets.filter(
     (row) => filter === 'all' || (filter === 'open' ? row.status === 'OPEN' : row.status !== 'OPEN'),
   );
@@ -218,6 +220,15 @@ export function Dashboard({
               </Label>
               <Label tone={p.muted}>{identity.displayName}</Label>
             </View>
+            {desk?.owner ? (
+              <Action
+                testID="day-totals"
+                secondary
+                icon="wallet"
+                label={words('closing')}
+                onPress={() => void desk.closing()}
+              />
+            ) : null}
             {multiple ? (
               <View style={{ borderBottomWidth: 1, borderColor: p.line }}>
                 <Pressable
@@ -298,13 +309,15 @@ export function Dashboard({
               >
                 {production ? t.work : t.tickets}
               </Text>
-              <View style={{ paddingHorizontal: 9, borderRadius: 8, backgroundColor: p.mutedSurface }}>
-                <Label bold size={13} tone={p.muted}>
-                  {truncated ? `${listCount}+` : listCount}
-                </Label>
-              </View>
+              {noDay ? null : (
+                <View style={{ paddingHorizontal: 9, borderRadius: 8, backgroundColor: p.mutedSurface }}>
+                  <Label bold size={13} tone={p.muted}>
+                    {truncated ? `${listCount}+` : listCount}
+                  </Label>
+                </View>
+              )}
             </View>
-            {desk ? (
+            {desk && !noDay ? (
               <>
                 <Search label={words('findTicket')} go={(search) => void desk.tickets({ search })} />
                 <View
@@ -375,11 +388,15 @@ export function Dashboard({
               ) : (
                 <View style={{ paddingVertical: 23, alignItems: 'center' }}>
                   <Label tone={p.muted}>
-                    {production && !stationNames.size
-                      ? t.noStation
-                      : filter === 'all'
-                        ? t.empty
-                        : words('noMatch')}
+                    {noDay
+                      ? desk?.owner
+                        ? words('noDay')
+                        : words('closed')
+                      : production && !stationNames.size
+                        ? t.noStation
+                        : filter === 'all'
+                          ? t.empty
+                          : words('noMatch')}
                   </Label>
                 </View>
               )}
@@ -432,13 +449,13 @@ export function Dashboard({
         )}
       </ScrollView>
       <BottomBar>
-        {!tools && desk ? (
+        {!tools && desk && (!noDay || desk.owner) ? (
           <Action
-            testID="new"
-            label={words('new')}
-            icon="plus"
+            testID={noDay ? 'day-start' : 'new'}
+            label={words(noDay ? 'day' : 'new')}
+            icon={noDay ? 'branch' : 'plus'}
             disabled={working}
-            onPress={() => desk.create()}
+            onPress={() => (noDay ? void desk.closing() : desk.create())}
           />
         ) : null}
         {!tools && production && session.hasKitchen ? (

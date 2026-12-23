@@ -98,7 +98,7 @@ export function Field({
           autoCorrect={false}
           autoCapitalize={name === 'reference' ? 'characters' : 'none'}
           keyboardType={numeric ? 'number-pad' : 'default'}
-          placeholder={numeric ? '0' : label}
+          placeholder={numeric ? '0' : undefined}
           placeholderTextColor={p.muted}
           maxLength={name === 'reason' ? 250 : name === 'reference' ? 80 : 24}
           style={{

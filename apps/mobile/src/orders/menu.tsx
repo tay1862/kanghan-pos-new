@@ -48,7 +48,7 @@ export function Catalog() {
       >
         {!products.products.length ? (
           <View style={{ paddingVertical: 20 }}>
-            <Label tone={p.muted}>{t('noMatch')}</Label>
+            <Label tone={p.muted}>{t(s.filter.search || s.filter.category ? 'noMatch' : 'noMenu')}</Label>
           </View>
         ) : null}
         {products.products.map((product) => {
@@ -250,7 +250,7 @@ export function CartLines({ readonly = false }: { readonly?: boolean }) {
                       value={note}
                       onChangeText={(value) => desk.edit(index, quantity, value)}
                       accessibilityLabel={`${t('note')} · ${name} · ${plate}`}
-                      placeholder={t('itemNote')}
+                      placeholder={t('note')}
                       maxLength={250}
                       placeholderTextColor={p.muted}
                       editable={!s.busy}

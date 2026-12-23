@@ -16,6 +16,7 @@ import type { Home, Session } from '../session';
 import { Action, BottomBar, Icon, IconButton, PageHeader } from '../ui';
 import { amount, count } from './basket';
 import { Context, Label, Panel, Tap, useDesk } from './components';
+import { DayClosing } from './day-closing';
 import type { Desk } from './desk';
 import { money, number, problemText } from './labels';
 import { CartFooter, CartLines, Catalog, OrderAlternatives } from './menu';
@@ -105,6 +106,8 @@ function Content() {
     case 'void':
     case 'day':
       return <Entry />;
+    case 'closing':
+      return <DayClosing />;
     case 'detail':
       return <Ticket />;
     case 'cart':
@@ -152,7 +155,11 @@ function Content() {
                 <Icon name="check" size={26} color={p.accent} />
               </View>
               <Label bold size={19}>
-                {success?.action === 'send' ? t('sent') : t('success')}
+                {success?.action === 'send'
+                  ? t('sent')
+                  : success?.action === 'closing'
+                    ? t('dayClosed')
+                    : t('success')}
               </Label>
               {success?.action === 'send' ? (
                 <Label size={17}>
@@ -172,7 +179,9 @@ function Content() {
                   ? t('addFood')
                   : success?.action === 'day'
                     ? t('board')
-                    : t('follow')
+                    : success?.action === 'closing'
+                      ? t('closing')
+                      : t('follow')
               }
               icon="arrow"
               onPress={() => void desk.follow()}
@@ -212,7 +221,7 @@ function Layout({ home, session, select }: { home: Home; session: Session; selec
             ? t('review')
             : t(page);
   const scope =
-    ticket && !['new', 'day', 'tickets', 'success'].includes(page)
+    ticket && !['new', 'day', 'closing', 'tickets', 'success'].includes(page)
       ? `${ticket.position} · ${number(ticket.ticketNo)}`
       : s.record && page !== 'tickets'
         ? `${s.record.position} · ${number(s.record.no)}`

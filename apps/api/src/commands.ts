@@ -36,15 +36,15 @@ export function guard(c: Pick<Command, 'db'>, predicate: string, ...values: SqlV
   return statement(c.db, `INSERT INTO command_guard(assertion) SELECT 0 WHERE (${predicate}) IS NOT TRUE`, ...values);
 }
 
-export function readReceipt(c: CommandScope, excludeAdmin = false) {
+export function readReceipt(c: CommandScope, excludeAdmin = false, allowBilling = true) {
   return statement(c.db, `SELECT request_hash,result_json FROM command_receipts cr
     WHERE cr.location_id=? AND cr.actor_id=? AND cr.command_id=?
     AND (?=0 OR NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.location_id=cr.location_id
       AND a.actor_id=cr.actor_id AND a.command_id=cr.command_id AND a.action LIKE 'admin.%'))
     AND (NOT EXISTS(SELECT 1 FROM audit_logs a WHERE a.location_id=cr.location_id
       AND a.actor_id=cr.actor_id AND a.command_id=cr.command_id AND a.action LIKE 'billing.%')
-      OR EXISTS(SELECT 1 FROM active_roles r WHERE r.location_id=cr.location_id
-        AND r.user_id=cr.actor_id AND r.role='OWNER'))`, ...scope(c), Number(excludeAdmin)).first<Receipt>();
+      OR (?=1 AND EXISTS(SELECT 1 FROM active_roles r WHERE r.location_id=cr.location_id
+        AND r.user_id=cr.actor_id AND r.role='OWNER')))`, ...scope(c), Number(excludeAdmin), Number(allowBilling)).first<Receipt>();
 }
 
 export type CommandPlan = {
