@@ -14,8 +14,11 @@ export interface Storage {
 }
 export const maxAge = 24 * 60 * 60 * 1000;
 const limit = 80;
-export function sqliteStorage(open: () => Promise<Database>): Storage {
+export function sqliteStorage(open: () => Promise<Database>, clock: () => number = Date.now): Storage {
   let instance: Promise<Database> | undefined;
+  const purgeExpiredPages = (sql: Database) =>
+    sql.runAsync("DELETE FROM order_local_v1 WHERE kind='page' AND saved<=?", clock() - maxAge);
+
   function db() {
     instance ??= open()
       .then(async (sql) => {
@@ -23,7 +26,9 @@ export function sqliteStorage(open: () => Promise<Database>): Storage {
         scope TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('page','draft')),name TEXT NOT NULL,
         value TEXT NOT NULL,saved INTEGER NOT NULL,lock TEXT NOT NULL,
         PRIMARY KEY(scope,kind,name)
-      ) WITHOUT ROWID`);
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS order_local_page_expiry ON order_local_v1(saved) WHERE kind='page'`);
+        await purgeExpiredPages(sql);
         return sql;
       })
       .catch((error) => {
@@ -35,6 +40,7 @@ export function sqliteStorage(open: () => Promise<Database>): Storage {
   return {
     async get(scope, kind, name) {
       const sql = await db();
+      if (kind === 'page') await purgeExpiredPages(sql);
       return sql.getAllAsync<Row>(
         `SELECT name,value,saved,lock FROM order_local_v1 WHERE scope=? AND kind=?${name === undefined ? '' : ' AND name=?'} ORDER BY saved DESC,name`,
         scope,
@@ -69,15 +75,16 @@ export function sqliteStorage(open: () => Promise<Database>): Storage {
             unlock,
           );
       if (result.changes !== 1) throw Error('Outstanding order');
-      if (kind === 'page')
+      if (kind === 'page') {
+        await purgeExpiredPages(sql);
         await sql.runAsync(
           `DELETE FROM order_local_v1 WHERE scope=? AND kind='page' AND
-        (saved<? OR name IN (SELECT name FROM order_local_v1 WHERE scope=? AND kind='page' ORDER BY saved DESC,name LIMIT -1 OFFSET ?))`,
+        name IN (SELECT name FROM order_local_v1 WHERE scope=? AND kind='page' ORDER BY saved DESC,name LIMIT -1 OFFSET ?)`,
           scope,
-          saved - maxAge,
           scope,
           limit,
         );
+      }
     },
     async remove(scope, name, unlock) {
       const sql = await db();

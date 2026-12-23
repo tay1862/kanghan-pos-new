@@ -15,18 +15,21 @@ import { SampleRestaurant, sampleId } from './fixtures/orders';
 
 const role: Assignment = { role: 'STAFF', locationId: 'garden', locationName: 'ສວນ' };
 const origin = 'https://shop.invalid';
-const local = (db: Database) =>
-  sqliteStorage(async () => ({
-    async execAsync(sql) {
-      db.exec(sql);
-    },
-    async getAllAsync<T>(sql: string, ...args: (string | number)[]) {
-      return db.query(sql).all(...args) as T[];
-    },
-    async runAsync(sql, ...args) {
-      return db.query(sql).run(...args);
-    },
-  }));
+const local = (db: Database, clock?: () => number) =>
+  sqliteStorage(
+    async () => ({
+      async execAsync(sql) {
+        db.exec(sql);
+      },
+      async getAllAsync<T>(sql: string, ...args: (string | number)[]) {
+        return db.query(sql).all(...args) as T[];
+      },
+      async runAsync(sql, ...args) {
+        return db.query(sql).run(...args);
+      },
+    }),
+    clock,
+  );
 function makeDesk(api: OrdersApi, shelf: Shelf) {
   return new Desk(
     api,
@@ -382,4 +385,27 @@ test('page retention is bounded independently of draft storage', async () => {
   } finally {
     sql.close();
   }
+});
+test('SQLite prunes expired snapshots across scopes and preserves unsent orders', async () => {
+  using sql = new Database(':memory:');
+  const initial = Date.now();
+  let now = initial;
+  const storage = local(sql, () => now);
+  const row = { name: 'snapshot', value: '{}', saved: now, lock: '' };
+  const order = { ...row, name: 'pending-order', lock: 'original-command' };
+  await storage.write('other-account', 'page', row, '');
+  await storage.write('other-account', 'draft', order, '');
+  await storage.write('active-account', 'page', { ...row, saved: initial + 1 }, '');
+
+  now = initial + maxAge;
+  const reopened = local(sql, () => now);
+  expect(await reopened.get('other-account', 'draft')).toEqual([order]);
+  expect(sql.query("SELECT scope FROM order_local_v1 WHERE kind='page'").all()).toEqual([
+    { scope: 'active-account' },
+  ]);
+
+  now++;
+  expect(await reopened.get('other-account', 'page')).toEqual([]);
+  expect(sql.query("SELECT scope FROM order_local_v1 WHERE kind='page'").all()).toEqual([]);
+  expect(await reopened.get('other-account', 'draft')).toEqual([order]);
 });

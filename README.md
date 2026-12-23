@@ -39,6 +39,12 @@ Use a dedicated local Worker/D1 and temporary test accounts. After `check:local-
 node spikes/t01/worker/probes/pilot-ui.mjs /tmp/kanghan-pilot-screens
 ```
 
+For the order-volume check, run the following from the repository root after `check:local-api`. It reports latency for up to 32 concurrent clients on a disposable local Worker and D1, including staff reads, kitchen queues and payment reconciliation.
+
+```sh
+node spikes/t01/worker/probes/order-load.mjs
+```
+
 For a populated T24 migration check, build the local fixture Worker in a separate checkout at `2146780` and supply its absolute path to `node spikes/t01/worker/probes/pilot.mjs`. The probe checks compatibility before and after migration 0018. The [pilot guide](docs/pos-pilot.md) covers a dedicated hosted database, first Owner account, HTTPS Worker and signed internal builds.
 
 ## Worker environments

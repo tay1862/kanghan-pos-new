@@ -19,7 +19,7 @@
         "@kanghan/domain": "workspace:*",
         "better-auth": "1.7.29",
         "drizzle-orm": "0.45.4",
-        "hono": "4.13.23",
+        "hono": "4.13.26",
         "zod": "4.6.7",
       },
       "devDependencies": {
@@ -28,7 +28,7 @@
     },
     "apps/mobile": {
       "name": "@kanghan/mobile",
-      "version": "0.1.0",
+      "version": "0.2.1",
       "dependencies": {
         "@expo-google-fonts/noto-sans-lao": "0.4.2",
         "@expo-google-fonts/noto-sans-thai": "0.4.2",
@@ -853,7 +853,7 @@
 
     "hermes-parser": ["hermes-parser@0.36.1", "", { "dependencies": { "hermes-estree": "0.36.1" } }, "sha512-GApNk4zLHi2UWoWZZkx7LNCOSzLSc5lB55pZ/PhK7ycFeg7u5LcF88p/WbpIi1XUDtE0MpHE3uRR3u3KB7TjSQ=="],
 
-    "hono": ["hono@4.13.23", "", {}, "sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg=="],
+    "hono": ["hono@4.13.26", "", {}, "sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ=="],
 
     "hosted-git-info": ["hosted-git-info@7.0.2", "", { "dependencies": { "lru-cache": "^10.0.1" } }, "sha512-puUZAUKT5m8Zzvs72XWy3HtvVbTWljRE66cP60bxJzAqf2DgICo7lYTY2IHUmLnNpjYvw5bvmoHvPc0QO2a62w=="],
 
