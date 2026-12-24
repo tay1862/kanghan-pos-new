@@ -2,20 +2,21 @@ import json
 import os
 import sys
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as BrowserTimeout, expect, sync_playwright
 
-origin, accounts = json.load(sys.stdin)
+origin, accounts, certificate_pin = json.load(sys.stdin)
 owner, staff, kitchen, _ = accounts
 engine = os.environ.get('KANGHAN_WEB_ENGINE', 'chromium')
 sign_in = '/api/v1/auth/sign-in/username'
-errors = []
 
 
 def start(context):
     page = context.new_page()
     page.set_default_timeout(16000)
-    page.on('pageerror', lambda error: errors.append(str(error).splitlines()[0]))
-    page.add_init_script("""window.addEventListener('securitypolicyviolation', (event) => {
+    page.add_init_script("""window.shopErrors = [];
+    window.addEventListener('error', (event) => window.shopErrors.push(event.message));
+    window.addEventListener('unhandledrejection', (event) => window.shopErrors.push(String(event.reason)));
+    window.addEventListener('securitypolicyviolation', (event) => {
         const { violatedDirective, blockedURI, sourceFile, lineNumber, columnNumber } = event;
         window.shopCspViolations ??= [];
         window.shopCspViolations.push([violatedDirective, blockedURI, sourceFile, lineNumber, columnNumber]);
@@ -28,9 +29,13 @@ def start(context):
 
 
 def login(page, account):
+    page.bring_to_front()
     view = page.get_by_test_id
-    view('username').fill(account['username'])
-    view('password').fill(account['password'])
+    for name in ['username', 'password']:
+        field = view(name)
+        field.click()
+        field.press_sequentially(account[name])
+        expect(field).to_have_value(account[name])
     with page.expect_response(lambda result: result.url == origin + sign_in) as response:
         view('sign-in').click()
     result = response.value
@@ -53,10 +58,40 @@ def login(page, account):
 def check_policy(page):
     violations = page.evaluate('window.shopCspViolations ?? []')
     assert not violations, violations
+    errors = page.evaluate('window.shopErrors')
+    assert not errors, errors
+
+
+def transition(station, button, action):
+    def matches(url):
+        return '/production/units/' in url and url.endswith('/' + action)
+
+    attempts = []
+
+    def observe(request):
+        if request.method == 'POST' and matches(request.url):
+            attempts.append(request.url)
+
+    station.on('request', observe)
+    try:
+        try:
+            with station.expect_response(lambda result: matches(result.url), timeout=3500) as response:
+                button.tap()
+        except BrowserTimeout:
+            # A queue refresh can replace the button while the gesture is in progress.
+            assert not attempts, f'{action} request was sent but its outcome is unknown'
+            with station.expect_response(lambda result: matches(result.url)) as response:
+                button.press('Enter')
+        assert response.value.ok and len(attempts) == 1, (action, response.value.status, len(attempts))
+    finally:
+        station.remove_listener('request', observe)
 
 
 with sync_playwright() as tools:
-    options = {'executable_path': os.environ.get('CHROMIUM_PATH', '/usr/bin/chromium')} if engine == 'chromium' else {}
+    options = {}
+    if engine == 'chromium':
+        options['executable_path'] = os.environ.get('CHROMIUM_PATH', '/usr/bin/chromium')
+        options['args'] = ['--ignore-certificate-errors-spki-list=' + certificate_pin]
     browser = getattr(tools, engine).launch(headless=True, **options)
     # The ignored certificate policy is restricted to the disposable loopback test server.
     settings = dict(tools.devices['iPhone 13'], ignore_https_errors=True)
@@ -108,14 +143,10 @@ with sync_playwright() as tools:
     expect(ticket.get_by_test_id('portion-row')).to_have_count(2)
     portion = ticket.get_by_test_id('portion-row').filter(has_text='ບໍ່ເຜັດ')
     for action in ['start', 'ready']:
-        predicate = lambda response: '/production/units/' in response.url and response.url.endswith('/' + action)
-        with station.expect_response(predicate) as transition:
-            portion.get_by_test_id(action).click()
-        assert transition.value.ok, transition.value.status
+        transition(station, portion.get_by_test_id(action), action)
     expect(ticket.get_by_test_id('portion-row')).to_have_count(1)
     expect(portion).to_have_count(0)
     check_policy(station)
-    kitchen_context.close()
 
     cash = start(staff_context)
     owner_session = login(cash, owner)
@@ -149,11 +180,10 @@ with sync_playwright() as tools:
     expect(t('balance')).to_have_text('50,000 ₭')
     t('cash-home').click()
     t('more-actions').click()
-    t('sign-out').click()
+    t('logout').click()
     expect(t('sign-in')).to_be_visible()
     assert cash.evaluate("sessionStorage.getItem('kanghan.session.id')") is None
     assert cash.request.get(origin + '/api/v1/me').status == 401
     check_policy(cash)
-    assert not errors, errors
     browser.close()
     print(f'PASS {engine} kitchen, stale tab isolation, single cash payment, closed ticket and sign-out.', flush=True)
