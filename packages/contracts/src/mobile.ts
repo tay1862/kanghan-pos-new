@@ -15,6 +15,9 @@ export const mobileSignIn = z.strictObject({
   password: z.string().min(1).max(128),
 });
 export const mobileAck = z.strictObject({ ok: z.literal(true) });
+// A browser must present its cookie as well as this public session identifier.
+export const browserSessionId = id.regex(/^[a-z0-9_-]+$/i);
+export const browserSignIn = z.strictObject({ sessionId: browserSessionId });
 // Better Auth owns signature verification. Reject malformed or unsigned credentials before storage.
 export const signedSession = z
   .string()

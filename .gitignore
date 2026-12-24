@@ -2,6 +2,7 @@ node_modules/
 .expo/
 .wrangler/
 dist/
+dist-web/
 ios/
 android/
 *.local

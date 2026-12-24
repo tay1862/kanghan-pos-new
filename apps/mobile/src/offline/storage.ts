@@ -13,7 +13,7 @@ export interface Storage {
   clear(scope: string): Promise<void>;
 }
 export const maxAge = 24 * 60 * 60 * 1000;
-const limit = 80;
+export const pageLimit = 80;
 export function sqliteStorage(open: () => Promise<Database>, clock: () => number = Date.now): Storage {
   let instance: Promise<Database> | undefined;
   const purgeExpiredPages = (sql: Database) =>
@@ -82,7 +82,7 @@ export function sqliteStorage(open: () => Promise<Database>, clock: () => number
         name IN (SELECT name FROM order_local_v1 WHERE scope=? AND kind='page' ORDER BY saved DESC,name LIMIT -1 OFFSET ?)`,
           scope,
           scope,
-          limit,
+          pageLimit,
         );
       }
     },

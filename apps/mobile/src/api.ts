@@ -6,6 +6,8 @@ import { notificationApi, type InboxFactory } from './inbox/gateway';
 import { stationApi, type StationFactory } from './kitchen/gateway';
 import {
   type Assignment,
+  browserSessionId,
+  browserSignIn,
   type MobileIdentity,
   mobileAck,
   mobileIdentity,
@@ -18,6 +20,7 @@ import { endpoint, OrderIssue, type OrdersFactory } from './orders/gateway';
 
 export type Overview = ReturnType<typeof syncSnapshot.parse>;
 export interface SessionApi {
+  validSession?(token: string): boolean;
   admin?: AdminFactory;
   localOrders?: LocalFactory;
   checkout?: CheckoutFactory;
@@ -78,6 +81,7 @@ export function createApi(
   storage?: Checkpoints,
   local?: Archive,
   ownerReceipts?: ReturnType<typeof adminReceipts>,
+  client: 'mobile' | 'web' = 'mobile',
 ): SessionApi & {
   orders: OrdersFactory;
   kitchen: StationFactory;
@@ -85,6 +89,7 @@ export function createApi(
   checkout: CheckoutFactory;
 } {
   const origin = httpsOrigin(base);
+  const web = client === 'web';
   async function request<T>(
     path: string,
     read: (value: unknown, headers: Headers) => T,
@@ -95,15 +100,18 @@ export function createApi(
     method: 'POST' | 'PATCH' = 'POST',
   ) {
     const url = `${origin}/api/v1${path}`;
-    const headers: Record<string, string> = { 'X-Kanghan-Client': 'mobile', Accept: 'application/json' };
-    if (token !== undefined) headers.Authorization = `Bearer ${decode(signedSession, token)}`;
+    const headers: Record<string, string> = { 'X-Kanghan-Client': client, Accept: 'application/json' };
+    if (token !== undefined) {
+      if (web) headers['X-Kanghan-Session'] = decode(browserSessionId, token);
+      else headers.Authorization = `Bearer ${decode(signedSession, token)}`;
+    }
     if (assignment) {
       headers['X-Location-Id'] = assignment.locationId;
       headers['X-Kanghan-Role'] = assignment.role;
     }
     if (key) headers['Idempotency-Key'] = key;
     if (body) {
-      headers.Origin = origin;
+      if (!web) headers.Origin = origin;
       headers['Content-Type'] = 'application/json';
     }
     const cancel = new AbortController();
@@ -113,7 +121,7 @@ export function createApi(
         headers,
         method: body ? method : 'GET',
         body: body ? JSON.stringify(body) : undefined,
-        credentials: 'omit',
+        credentials: web ? 'same-origin' : 'omit',
         redirect: 'error',
         cache: 'no-store',
         signal: cancel.signal,
@@ -156,6 +164,7 @@ export function createApi(
     }
   }
   return {
+    validSession: web ? (value) => browserSessionId.safeParse(value).success : undefined,
     admin: ownerReceipts ? (token, scope, userId) => {
       if (scope.role !== 'OWNER') throw new ClientError('denied');
       return {
@@ -203,6 +212,7 @@ export function createApi(
       return request(
         '/auth/sign-in/username',
         (data, headers) => {
+          if (web) return decode(browserSignIn, data).sessionId;
           decode(mobileAck, data);
           return decode(signedSession, headers.get('set-auth-token'));
         },

@@ -44,6 +44,8 @@ app.use('/api/v1/*',async(c,next)=>{
   if(c.req.method!=='GET' && c.req.header('origin')!==new URL(c.env.BETTER_AUTH_URL as string).origin) throw new ApiError('FORBIDDEN',403);
   const session=await auth.api.getSession({headers:authHeaders(c)});
   if(!session) throw new ApiError('UNAUTHENTICATED',401);
+  if(c.req.header('X-Kanghan-Client')==='web' && c.req.header('X-Kanghan-Session')!==session.session.id)
+    throw new ApiError('UNAUTHENTICATED',401);
   c.set('db',c.env.DB); c.set('actor',session.user.id); c.set('session',session.session.id);
   if(c.req.path!=='/api/v1/me'){
     const id=c.req.header('X-Location-Id');

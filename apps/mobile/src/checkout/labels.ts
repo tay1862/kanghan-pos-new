@@ -57,6 +57,7 @@ const labels = {
   confirm: ['ຢືນຢັນ', 'ยืนยัน', 'Confirm'],
   saved: ['ບັນທຶກແລ້ວ', 'บันทึกแล้ว', 'Recorded'],
   view: ['ເບິ່ງຍອດລ່າສຸດ', 'ดูยอดล่าสุด', 'View current balance'],
+  viewReceipt: ['ເບິ່ງໃບຮັບເງິນ', 'ดูใบรับเงิน', 'View receipt'],
   more: ['ໂຫຼດເພີ່ມ', 'โหลดเพิ่ม', 'Load more'],
   empty: ['ຍັງບໍ່ມີການຊຳລະ', 'ยังไม่มีการชำระเงิน', 'No payments yet'],
   assign: [

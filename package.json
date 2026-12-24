@@ -4,7 +4,7 @@
   "packageManager": "bun@1.4.5",
   "workspaces": ["apps/*","packages/*"],
   "scripts": {
-    "lint": "biome lint apps/api/src apps/api/scripts/provision-owner.ts apps/mobile/index.tsx apps/mobile/src apps/mobile/tests apps/mobile/notification-sync*.ts packages",
+    "lint": "biome lint apps/api/src apps/api/scripts/provision-owner.ts apps/mobile/index.tsx apps/mobile/entry*.tsx apps/mobile/scripts apps/mobile/src apps/mobile/tests apps/mobile/notification-sync*.ts packages",
     "typecheck": "tsc --noEmit",
     "test": "bun test apps packages",
     "check": "bun run lint && bun run typecheck && bun run test"

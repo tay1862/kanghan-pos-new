@@ -1,11 +1,28 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 
 const app = new URL('../../../../apps/api/', import.meta.url);
 
-export async function localApi({ bundle = new URL('dist/local/local-test-worker.js', app), state, realtime, tls, pushKey } = {}) {
+export async function loopbackTls(dir) {
+  const files = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1',
+    '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', files[0], '-out', files[1],
+  ], { stdio: 'ignore' });
+  const [key, cert] = await Promise.all(files.map(file => readFile(file, 'utf8')));
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  return { key, cert, port };
+}
+
+export async function localApi({ bundle = new URL('dist/local/local-test-worker.js', app), state, realtime, tls, pushKey, assets } = {}) {
   const migrations = (await readdir(new URL('migrations/', app))).filter(name => name.endsWith('.sql')).sort();
   const mf = new Miniflare(await convertV4MiniflareOptions({
     modules: true,
@@ -15,6 +32,9 @@ export async function localApi({ bundle = new URL('dist/local/local-test-worker.
     d1Databases: { DB: 'kanghan-synthetic-api' },
     ...(realtime ? { durableObjects: { REALTIME: 'LocationRealtime' } } : {}),
     ...(tls ? { host: '127.0.0.1', port: tls.port ?? 0, https: true, httpsKey: tls.key, httpsCert: tls.cert } : {}),
+    ...(assets ? { assets: {
+      directory: assets, routerConfig: { has_user_worker: true }, run_worker_first: ['/api/*', '/health'],
+    } } : {}),
     ...(state ? { resourcePersistencePath: state } : {}),
     bindings: { BETTER_AUTH_SECRET: randomUUID() + randomUUID(), BETTER_AUTH_URL: tls?.port ? `https://127.0.0.1:${tls.port}` : 'http://localhost',
       ...(pushKey ? { PUSH_TOKEN_KEY: pushKey } : {}) },

@@ -1,6 +1,6 @@
 # Kanghan POS
 
-A mobile-first restaurant POS with a configured pilot build. This repository currently contains a trilingual React Native/Expo app with sign-in, role home, staff ordering with local drafts and a foreground order queue, kitchen/bar work, a foreground inbox and Owner checkout, a Hono development API with username sessions, tickets, order submission, station queues, notifications, unpaid bill splitting and a local settlement ledger, pure restaurant domain rules, and local Cloudflare probes. Use the pilot deployment and device verification guide to connect a dedicated shop trial. [Lao pilot guide](docs/pos-pilot.md)
+A trilingual restaurant POS for Android and mobile browsers. The app covers staff ordering, station queues, Owner checkout and daily cash reconciliation. The shop pilot uses one HTTPS Cloudflare Worker for the web and API, D1 for shop records, and Android's print system for settled receipts. [Lao pilot guide](docs/pos-pilot.md)
 
 ## Scope of this recovery branch
 
@@ -33,10 +33,12 @@ Worker bundle checks use `--dry-run`. The environment check migrates two separat
 
 ### Pilot UI verification
 
-Use a dedicated local Worker/D1 and temporary test accounts. After `check:local-api`, run the browser checks with Python Playwright and Chromium installed. The tool writes PNGs to your selected directory.
+Use a dedicated local Worker/D1 and temporary test accounts. After `check:local-api`, run the browser checks with Python Playwright and Chromium installed. The first command writes mobile UI screenshots. The Expo web check loads the actual export over loopback HTTPS, including session cookies and role-based workflows.
 
 ```sh
 node spikes/t01/worker/probes/pilot-ui.mjs /tmp/kanghan-pilot-screens
+bun run --cwd apps/mobile export:web
+node spikes/t01/worker/probes/shop-web.mjs
 ```
 
 For the order-volume check, run the following from the repository root after `check:local-api`. It reports latency for up to 32 concurrent clients on a disposable local Worker and D1, including staff reads, kitchen queues and payment reconciliation.
@@ -70,7 +72,7 @@ GitHub Actions runs validation jobs with read-only access. For internal distribu
 
 The integration probe bundles the actual API plus a separate loopback-only fixture entry point. It creates a disposable D1 database, applies every migration, generates test credentials at runtime and calls the API as Owner, Staff and Production. It never reaches a hosted Worker, external database, real accounts or payments. The default Worker profile has no database binding, public Worker URL or secrets.
 
-The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Owners record cash and externally verified transfers in whole kip. Business day close reconciles counted cash, records variance reasons and preserves the seven latest reports for review in the app. The local probes cover per-account inboxes, WSS refresh, HTTP replay and simulated push delivery. Printed receipts and on-site acceptance remain pending.
+The local API supports opening a day with floating cash, free-label LAK tickets, duplicate warnings and confirmation, moving or merging same-day unpaid tickets, requesting a bill, catalog reads, concurrent orders and one active charge per portion. Station queues support individual or bulk preparation, cancellation with a reason and Owner rerouting. Owners record cash and externally verified transfers in whole kip. Business day close reconciles counted cash, records variance reasons and preserves the seven latest reports for review in the app. The local probes cover per-account inboxes, WSS refresh, HTTP replay and simulated push delivery. Verify paper output on the shop's Android device and printer during on-site acceptance.
 
 Repeat a mutation with the original UUID idempotency key and same normalized body. A different command with the same key returns a conflict. An unknown outcome can be checked by the original actor and location at `GET /api/v1/commands/:key`. Use a dedicated D1 for the pilot. Physical device acceptance, settlement policy and printing remain release gates.
 

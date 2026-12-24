@@ -8,6 +8,7 @@ import {
   checkoutApi,
   validateAccount,
 } from '../src/checkout/gateway';
+import { receiptHtml } from '../src/checkout/receipt-html';
 import { testSession } from './fixtures/session';
 import { SampleRestaurant, sampleId } from './fixtures/orders';
 
@@ -73,6 +74,33 @@ test('account must match the ticket, portions, prices, payments and balances', a
     mutate(a);
     expect(() => validateAccount(a, ticket.id)).toThrow();
   }
+});
+test('receipt uses settled totals, retains price changes, and leaves private data off the page', async () => {
+  const { c, api } = await fixture();
+  const location = 'Kanghan & <Shop>';
+  const make = (account: Account) => receiptHtml({ account, location, locale: 'en' });
+  const open = await api.load();
+  expect(() => make(open)).toThrow('Print requires a closed ticket');
+  await cash(c);
+  await commit(c);
+  c.begin('close');
+  await c.confirm();
+  await c.confirm(true);
+  const account = await api.load();
+  const first = account.ticket.portions[0];
+  const name = 'Rice <with greens>';
+  account.ticket.portions = [
+    { ...first, unitPriceLak: 20000, note: 'private guest note', names: { ...first.names, en: name } },
+    { ...first, unitId: sampleId(), unitPriceLak: 25000, names: { ...first.names, en: name } },
+    { ...first, unitId: sampleId(), status: 'CANCELLED', names: { ...first.names, en: 'Voided dish' } },
+  ];
+  expect(make(account)).toContain('Kanghan &amp; &lt;Shop&gt;');
+  expect(make(account)).toContain('1 × Rice &lt;with greens&gt;</td><td>20,000 ₭');
+  expect(make(account)).toContain('1 × Rice &lt;with greens&gt;</td><td>25,000 ₭');
+  expect(make(account)).toContain('Net received</td><td>45,000 ₭');
+  expect(make(account)).not.toMatch(/private guest note|Voided dish/);
+  account.sheet.itemSubtotalLak++;
+  expect(() => make(account)).toThrow('Receipt items do not match the settled amount');
 });
 test('no transfer without verification, changing the details clears it and overpayment is blocked', async () => {
   const { c } = await fixture();

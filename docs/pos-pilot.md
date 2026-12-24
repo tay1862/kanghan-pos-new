@@ -1,21 +1,22 @@
-# Kanghan POS 0.3.0 · ຄູ່ມືລົງລະບົບແລະລອງໃຊ້ 7 ມື້
+# Kanghan POS 0.4.0 · ຄູ່ມືລົງລະບົບແລະລອງໃຊ້ 7 ມື້
 
 ສ້າງ D1 ໃໝ່ສຳລັບຮອບ 7 ມື້. ລົງ migrations, ກວດຈຳນວນແຖວໃຫ້ເປັນ 0, ສ້າງບັນຊີ Owner ແລະ ເພີ່ມສະເພາະເມນູກັບພະນັກງານຈິງຂອງຮ້ານ.
 
 ## ກຽມພື້ນທີ່ທົດລອງ
 
-ກຽມບັນຊີ Cloudflare, ໂດເມນທີ່ຢູ່ໃນ Cloudflare, ບັນຊີ Expo ແລະ ໂທລະສັບຫຼືແທັບເລັດຂອງຮ້ານ. ໃຊ້ subdomain ແລະ D1 ສະເພາະການທົດລອງ. ຈາກໂຟນເດີລະຫັດ ໃຊ້ Node 24.22.3 ແລະ Bun 1.4.5.
+ໃຊ້ Worker ແລະ D1 ສະເພາະຮອບລອງໃຊ້ໃນບັນຊີ Cloudflare ຂອງຮ້ານ. Worker ດຽວເປີດໜ້າເວັບທີ່ `/` ແລະ ຮັບ API ທີ່ `/api/v1/`. ໃຊ້ HTTPS origin ດຽວກັນສຳລັບ Safari ແລະ Android. ຈາກໂຟນເດີໂຄ້ດ ໃຊ້ Node 24.22.3 ແລະ Bun 1.4.5.
 
 ```bash
 bun install --frozen-lockfile
 bun run check
+bun run --cwd apps/mobile export:web
 cd apps/api
 bunx --no-install wrangler login
 bunx --no-install wrangler d1 create kanghan-pos-pilot
 cp wrangler.pilot.example.jsonc wrangler.pilot.local.jsonc
 ```
 
-ແກ້ `apps/api/wrangler.pilot.local.jsonc`. ໃສ່ D1 ID ທີ່ Cloudflare ຄືນມາໃນ `database_id`. ໃສ່ subdomain ຂອງຮ້ານໃນ `routes[0].pattern` ແລະ ໃສ່ HTTPS origin ຂອງໂດເມນດຽວກັນໃນ `BETTER_AUTH_URL`. ຕົວຢ່າງ origin ແມ່ນ `https://pos-pilot.your-domain.tld`. ກວດບັນຊີ Cloudflare ແລະ ຊື່ D1 ກ່ອນລົງ migrations.
+ແກ້ `apps/api/wrangler.pilot.local.jsonc`. ໃສ່ D1 ID ທີ່ Cloudflare ສົ່ງຄືນມາໃນ `database_id`. ຖ້າໃຊ້ໂດເມນຂອງຮ້ານເອງ ໃຫ້ໃສ່ host ໃນ `routes[0].pattern` ແລະ ໃສ່ HTTPS origin ຂອງ host ນັ້ນໃນ `BETTER_AUTH_URL`. ຖ້າໃຊ້ໂດເມນຂອງ Cloudflare ໃຫ້ຕັ້ງ `workers_dev: true`, ເອົາ `routes` ອອກ ແລະ ໃສ່ `https://kanghan-pos-pilot.<account-subdomain>.workers.dev` ໃນ `BETTER_AUTH_URL` ຕາມຊື່ Worker ແລະ subdomain ທີ່ Cloudflare ສະແດງ. ກວດບັນຊີ Cloudflare, ຊື່ Worker ແລະ ຊື່ D1 ກ່ອນລົງ migrations.
 
 ```bash
 bunx --no-install wrangler d1 migrations apply DB --config wrangler.pilot.local.jsonc --remote
@@ -49,9 +50,10 @@ bunx --no-install wrangler d1 execute DB --config wrangler.pilot.local.jsonc \
 
 ## Deploy Worker
 
-ສ້າງ Worker secret ສຳລັບ deploy ຄັ້ງທຳອິດ. ຈາກ `apps/api` ໃຊ້ Bash.
+ສ້າງ Worker secret ສຳລັບ deploy ຄັ້ງທຳອິດ. ຈາກ `apps/api` ໃຊ້ Bash ແລະ ປ່ຽນ `KANGHAN_ORIGIN` ໃຫ້ກົງກັບ `BETTER_AUTH_URL`.
 
 ```bash
+export KANGHAN_ORIGIN=https://pos-pilot.your-domain.tld
 (
   set -e
   umask 077
@@ -60,17 +62,22 @@ bunx --no-install wrangler d1 execute DB --config wrangler.pilot.local.jsonc \
   printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -hex 32)" > "$kanghan_secret_file"
   bunx --no-install wrangler deploy --config wrangler.pilot.local.jsonc --secrets-file "$kanghan_secret_file"
 )
-curl -fsS https://pos-pilot.your-domain.tld/health
+curl -fsS "$KANGHAN_ORIGIN/health"
+curl -fsS "$KANGHAN_ORIGIN/manifest.webmanifest"
 ```
 
-ສຳລັບຮ້ານທີ່ເລືອກອັບເດດ D1 ທີ່ມີຂໍ້ມູນແລ້ວ ໃຫ້ກວດຄິວອໍເດີຄ້າງ, ສຳຮອງຖານ ແລະ ລົງ migrations ຮອດ `0019_business_day_closures.sql`. ໃຊ້ Worker secret, HTTPS origin ແລະ ໃບເຊັນເດີມ. ຫຼັງ deploy ໃຫ້ກວດເຂົ້າລະບົບດ້ວຍບັນຊີຮ້ານ.
+ສຳລັບຮ້ານທີ່ອັບເດດ D1 ທີ່ມີຂໍ້ມູນ ໃຫ້ກວດຄິວຄ້າງ, ສຳຮອງຖານ ແລະ ລົງ migrations ຮອດ `0019_business_day_closures.sql`. ໃຊ້ Worker secret, HTTPS origin ແລະ ໃບເຊັນແອັບເດີມ. ຫຼັງ deploy ໃຫ້ກວດເຂົ້າລະບົບໃນເວັບດ້ວຍບັນຊີຮ້ານ.
 
-## ສ້າງແອັບເຊັນ
+## iPhone ແລະ iPad ໃຊ້ Safari
+
+ເປີດ URL ຂອງຮ້ານໃນ Safari. ກົດ **Share → Add to Home Screen** ເພື່ອເປີດເປັນໄອຄອນຢູ່ໜ້າຈໍ. ເຂົ້າລະບົບໃນໜ້າທີ່ຈະໃຊ້ຮັບອໍເດີ. ໃນເຄື່ອງໃຊ້ຮ່ວມ ໃຫ້ອອກຈາກລະບົບກ່ອນສົ່ງເຄື່ອງຕໍ່. ຖ້າເນັດຫຼຸດ ໃຫ້ເປີດໜ້າເວັບຄ້າງໄວ້, ຕໍ່ເນັດຄືນ ແລະ ກວດຄິວກ່ອນປິດໜ້າ. ການເປີດເວັບໃໝ່ຕ້ອງໃຊ້ເນັດ.
+
+## ສ້າງ APK ເຊັນສຳລັບ Android
 
 ຈາກໂຟນເດີລະຫັດ ປ່ຽນ origin ເປັນໂດເມນ Worker ຈິງ ແລ້ວກວດການ build.
 
 ```bash
-export EXPO_PUBLIC_KANGHAN_API_ORIGIN=https://pos-pilot.your-domain.tld
+export EXPO_PUBLIC_KANGHAN_API_ORIGIN="$KANGHAN_ORIGIN"
 bun run --cwd apps/mobile export:release
 cd apps/mobile
 npx eas-cli login
@@ -81,11 +88,13 @@ npx eas-cli init
 
 ```bash
 npx eas-cli build --platform android --profile pilot
-npx eas-cli device:create
-npx eas-cli build --platform ios --profile pilot
 ```
 
-Android ໃຊ້ APK ສຳລັບຕິດຕັ້ງພາຍໃນຮ້ານ. iPhone ແລະ iPad ໃຊ້ບັນຊີ Apple Developer ກັບ iOS Ad Hoc ແລະ ລົງທະບຽນເຄື່ອງກ່ອນ build. ກວດວ່າທຸກເຄື່ອງໃຊ້ Kanghan POS `0.3.0`, ແອັບ ID `org.kanghan.pos` ແລະ HTTPS origin ຂອງຮ້ານ.
+ໃຊ້ APK ເຊັນສຳລັບຕິດຕັ້ງພາຍໃນຮ້ານ. ກວດລຸ້ນ `0.4.0`, ແອັບ ID `org.kanghan.pos` ແລະ HTTPS origin ຂອງຮ້ານ. ເກັບໃບເຊັນໄວ້ໃນບັນຊີຮ້ານເພື່ອໃຊ້ອັບເດດ APK ລຸ້ນຕໍ່ໄປ.
+
+## ພິມໃບຮັບເງິນຈາກ Android
+
+ໃຫ້ Android ປະຈຳຈຸດຮັບເງິນເປັນເຄື່ອງພິມຫຼັກ. ຕິດຕັ້ງແລະເປີດ Android Print Service ທີ່ຜູ້ຜະລິດຮອງຮັບ. Owner ຮັບເງິນ, ປິດບິນ, ເລືອກ **ເບິ່ງໃບຮັບເງິນ → ພິມໃບຮັບເງິນ** ແລ້ວເລືອກເຄື່ອງໃນໜ້າພິມ Android. ກ່ອນໃຊ້ກັບລູກຄ້າ ໃຫ້ລອງພິມຈາກ DPDA M804 ຕົວຈິງ, ກວດຂອບເຈ້ຍ, ອັກສອນລາວ, ຍອດລວມ ແລະ ການຕໍ່ຄືນຫຼັງປິດເຄື່ອງ. ການເປີດໜ້າພິມສຳເລັດບອກວ່າ Android ຮັບໜ້າພິມແລ້ວ. ກວດໃບຈິງກ່ອນສັ່ງພິມຊ້ຳ.
 
 ## ລອງ workflow ໃນຮ້ານ
 

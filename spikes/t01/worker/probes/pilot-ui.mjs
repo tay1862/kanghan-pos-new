@@ -2,12 +2,10 @@
 // Seed with an optional prior Worker before testing sessions, orders or the station queue.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { localApi } from './local-api.mjs';
+import { localApi, loopbackTls } from './local-api.mjs';
 import { notificationFixture } from './notification-fixture.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'kanghan-ui-'));
@@ -31,40 +29,10 @@ async function seed() {
     await api.dispose();
   }
 }
-async function loopback() {
-  const files = [join(dir, 'key.pem'), join(dir, 'cert.pem')];
-  execFileSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-days',
-      '1',
-      '-subj',
-      '/CN=127.0.0.1',
-      '-addext',
-      'subjectAltName=IP:127.0.0.1',
-      '-keyout',
-      files[0],
-      '-out',
-      files[1],
-    ],
-    { stdio: 'ignore' },
-  );
-  const [key, cert] = await Promise.all(files.map((file) => readFile(file, 'utf8')));
-  const server = createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return localApi({ state, realtime: true, tls: { key, cert, port } });
-}
 let api;
 try {
   const accounts = await seed();
-  api = await loopback();
+  api = await localApi({ state, realtime: true, tls: await loopbackTls(dir) });
 
   const { db, endpoint } = api;
   const { origin } = endpoint;

@@ -1,4 +1,4 @@
-import { mobileIdentity, mobileSignIn, signedSession } from '@kanghan/contracts';
+import { browserSignIn, mobileIdentity, mobileSignIn, signedSession } from '@kanghan/contracts';
 import { ApiError, statement } from '../commands';
 import { type C, input, json } from '../http';
 import { authFor } from './config';
@@ -17,7 +17,9 @@ export async function authHandler(c: C) {
     throw new ApiError('FORBIDDEN', 403);
   const headers = authHeaders(c);
   const mobile = headers.get('X-Kanghan-Client') === 'mobile' || headers.has('authorization');
-  if (!mobile) {
+  const browser = headers.get('X-Kanghan-Client') === 'web';
+  if (mobile && browser) throw new ApiError('UNAUTHENTICATED', 401);
+  if (!mobile && !browser) {
     const res = await auth.handler(c.req.raw);
     const out = new Response(res.body, res);
     out.headers.delete('set-auth-token');
@@ -26,6 +28,11 @@ export async function authHandler(c: C) {
   }
 
   const login = c.req.path.endsWith('/sign-in/username');
+  if (browser && !login) {
+    const live = await auth.api.getSession({ headers });
+    if (live && headers.get('X-Kanghan-Session') !== live.session.id)
+      throw new ApiError('UNAUTHENTICATED', 401);
+  }
   if (login) headers.delete('authorization');
   const body = login ? await input(c, mobileSignIn) : {};
   headers.delete('content-length');
@@ -39,8 +46,20 @@ export async function authHandler(c: C) {
     throw new ApiError('UNAUTHENTICATED', 401);
   if (!res.ok) throw new ApiError('DEPENDENCY_UNAVAILABLE', 503);
 
-  // Never forward the login JSON (contains an unsigned database token), cookies or personal data.
-  if (login) {
+  // Preserve Better Auth's HttpOnly cookies for the browser. Send its session ID separately
+  // so an open tab cannot silently perform actions using a later sign-in in another tab.
+  if (browser) {
+    const cookies = res.headers.getSetCookie();
+    if (login) {
+      const cookie = cookies.map((value) => value.split(';', 1)[0]).join('; ');
+      const live = await auth.api.getSession({ headers: new Headers({ cookie }) });
+      if (!live) throw new ApiError('DEPENDENCY_UNAVAILABLE', 503);
+      for (const value of cookies) c.header('Set-Cookie', value, { append: true });
+      return json(c, browserSignIn.parse({ sessionId: live.session.id }));
+    }
+    if (await auth.api.getSession({ headers })) throw new ApiError('DEPENDENCY_UNAVAILABLE', 503);
+    for (const value of cookies) c.header('Set-Cookie', value, { append: true });
+  } else if (login) {
     c.header('set-auth-token', signedSession.parse(res.headers.get('set-auth-token')));
   } else if (await auth.api.getSession({ headers })) {
     // Better Auth can acknowledge cookie removal even if the backing delete failed.

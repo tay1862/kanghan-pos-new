@@ -17,7 +17,7 @@ import { Payment, Refund, Split } from './forms';
 import { cashText } from './labels';
 import { Balance, History, Overview, Receipt, Review, ReviewActions } from './summary';
 
-function Content({ session }: { session: Session }) {
+function Content({ session, location }: { session: Session; location: string }) {
   const { s, c, cashier } = useTill();
   if (s.pending && s.error)
     return (
@@ -30,7 +30,7 @@ function Content({ session }: { session: Session }) {
     );
   switch (s.stage) {
     case 'overview':
-      return <Overview />;
+      return <Overview location={location} />;
     case 'pay':
       return <Payment />;
     case 'refund':
@@ -117,7 +117,7 @@ export function Checkout({ cashier, session, home, locale, select }: Props) {
             </View>
           ) : null}
           <View style={{ gap: 14, ...(wide ? { flex: 1.15 } : {}) }} pointerEvents={s.busy ? 'none' : 'auto'}>
-            <Content session={session} />
+            <Content session={session} location={home.active.locationName} />
           </View>
         </ScrollView>
         <ReviewActions />

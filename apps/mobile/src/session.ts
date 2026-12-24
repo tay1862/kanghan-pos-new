@@ -313,7 +313,8 @@ export class Session {
         this.show({ page: 'login' });
         return;
       }
-      if (!signedSession.safeParse(token).success) throw new ClientError('expired');
+      if (!(this.api.validSession?.(token) ?? signedSession.safeParse(token).success))
+        throw new ClientError('expired');
       this.token = token;
       const identity = await this.api.me(token);
       if (revision !== this.revision) return;

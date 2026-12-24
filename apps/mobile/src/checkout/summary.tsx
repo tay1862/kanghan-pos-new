@@ -5,6 +5,7 @@ import { money, number } from '../orders/labels';
 import { Action, Badge, BottomBar, Icon, IconButton } from '../ui';
 import { Amount, Problem, Rule, line, useTill } from './controls';
 import type { Account, Bill } from './gateway';
+import { ReceiptPrint } from './receipt-print';
 
 export function Balance({ account, compact }: { account: Account; compact: boolean }) {
   const { c, t, p } = useTill();
@@ -145,8 +146,8 @@ function BillCard({ bill }: { bill: Bill }) {
     </Panel>
   );
 }
-export function Overview() {
-  const { cashier, s, t, c } = useTill();
+export function Overview({ location }: { location: string }) {
+  const { cashier, s, t, c, locale } = useTill();
   if (!s.account) return null;
   const { sheet, ticket } = s.account;
   const locked = sheet.status === 'CHECKOUT',
@@ -162,6 +163,7 @@ export function Overview() {
           onPress={() => cashier.begin('close')}
         />
       ) : null}
+      {closed ? <ReceiptPrint account={s.account} location={location} locale={locale} /> : null}
       {sheet.bills.map((bill) => (
         <BillCard key={bill.billId} bill={bill} />
       ))}
@@ -392,7 +394,12 @@ export function Receipt() {
             <Amount key={b.billId} label={`${t('bill')} ${b.position}`} value={b.subtotalLak} />
           ))
         : null}
-      <Action testID="cash-next" label={t('view')} icon="arrow" onPress={() => void cashier.open()} />
+      <Action
+        testID="cash-next"
+        label={t(s.action === 'close' ? 'viewReceipt' : 'view')}
+        icon="arrow"
+        onPress={() => void cashier.open()}
+      />
     </Panel>
   );
 }

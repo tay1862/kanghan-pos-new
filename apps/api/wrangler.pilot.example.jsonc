@@ -4,6 +4,10 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "../mobile/dist-web",
+    "run_worker_first": ["/api/*", "/health"]
+  },
   "workers_dev": false,
   "preview_urls": false,
   "routes": [{ "pattern": "pos-pilot.example.com", "custom_domain": true }],
