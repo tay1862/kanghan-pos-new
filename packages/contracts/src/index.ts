@@ -14,3 +14,5 @@ export * from './payments';
 export * from './catalog';
 export * from './admin';
 export * from './business-day';
+export * from './discount';
+export * from './modifiers';

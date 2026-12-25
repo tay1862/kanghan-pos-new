@@ -63,7 +63,7 @@ export function registerPayments(app: Hono<Env>) {
             ? { action, data: await input(c, refundInput) }
             : { action, data: await input(c, closeTicketInput) };
       const plan = async () => {
-        const state = await account(cmd, id, change.data.expectedVersion);
+        const state = await account(cmd, id, change.data.expectedVersion, change.action === 'refunds');
         if (change.action === 'payments') return paymentPlan(cmd, state, change.data);
         if (change.action === 'refunds') return refundPlan(cmd, state, change.data);
         if (!c.env.BETTER_AUTH_SECRET) throw new ApiError('DEPENDENCY_UNAVAILABLE', 503);

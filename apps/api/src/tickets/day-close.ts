@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import { ApiError, type Command, execute, guard, statement } from '../commands';
 import { command, type Env, input, json, requireRole } from '../http';
 import { activeStatus } from './read';
+import { registerSalesReports } from './sales-report';
 import { businessDate } from './write';
 
 // A ticket can be cancelled at day close only if it has no live work, active charge or payment history.
@@ -20,7 +21,7 @@ const reviewQuery = `WITH current_day AS (
       COALESCE(SUM(cash_lak) FILTER (WHERE kind='REFUND'),0) AS cashRefundedLak,
       COALESCE(SUM(transfer_lak) FILTER (WHERE kind='PAYMENT'),0) AS transferPaidLak,
       COALESCE(SUM(transfer_lak) FILTER (WHERE kind='REFUND'),0) AS transferRefundedLak
-    FROM payment_entries WHERE location_id=?1 AND business_day_id=(SELECT id FROM current_day)
+    FROM payment_ledger WHERE location_id=?1 AND business_day_id=(SELECT id FROM current_day)
   ), tickets_in_day AS (
     SELECT t.status,(${emptyTicket}) AS empty FROM tickets t
     WHERE t.location_id=?1 AND t.business_day_id=(SELECT id FROM current_day)
@@ -41,6 +42,7 @@ async function reviewedDay(c: Command) {
 }
 
 export function registerDayClose(app: Hono<Env>) {
+  registerSalesReports(app);
   app.get('/api/v1/business-days/closing', async (c) => {
     requireRole(c, 'OWNER');
     const db = c.get('db');
@@ -102,6 +104,8 @@ export function registerDayClose(app: Hono<Env>) {
           ...totals,
           closedAt: time,
           countedCashLak: change.countedCashLak,
+          // Owner manually reconciled every device; the server cannot see offline queues.
+          queuesReconciled: change.queuesReconciled,
           varianceLak,
           cancelledTickets: emptyTickets,
           reason: change.reason,

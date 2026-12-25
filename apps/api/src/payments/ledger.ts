@@ -5,7 +5,7 @@ import {
   type RefundInput,
   refundRecorded,
 } from '@kanghan/contracts';
-import { quoteTender, refundable } from '@kanghan/domain';
+import { quoteTender } from '@kanghan/domain';
 import { ApiError, type Command, type CommandPlan, commandHash, guard, statement } from '../commands';
 import { type Account, settlementGuard } from './state';
 
@@ -25,7 +25,7 @@ async function transferDigest(c: Pick<Command, 'db' | 'location'>, reference?: s
   const digest = await commandHash(['transfer', c.location, reference]);
   const exists = await statement(
     c.db,
-    'SELECT 1 FROM payment_entries WHERE location_id=? AND transfer_digest=?',
+    'SELECT 1 FROM payment_ledger WHERE location_id=? AND transfer_digest=?',
     c.location,
     digest,
   ).first();
@@ -156,56 +156,55 @@ export async function paymentPlan(c: Command, state: Account, input: PaymentInpu
   );
 }
 
-export async function refundPlan(c: Command, state: Account, input: RefundInput) {
-  const { paymentId, method, amountLak, reason } = input;
-  const { summary } = state;
-  const source = await statement(
-    c.db,
-    `SELECT bill_id,cash_credit,transfer_credit FROM payment_credit
-    WHERE location_id=? AND ticket_id=? AND id=?`,
-    c.location,
-    summary.ticketId,
-    paymentId,
-  ).first<{ bill_id: string; cash_credit: number; transfer_credit: number }>();
-  if (!source) throw new ApiError('NOT_FOUND', 404);
-  const bill = summary.bills.find((b) => b.billId === source.bill_id);
-  if (!bill) throw new ApiError('BILL_INCONSISTENT', 409);
-  const isCash = method === 'CASH';
-  let available: ReturnType<typeof refundable>;
-  try {
-    available = refundable(isCash ? source.cash_credit : source.transfer_credit, [], amountLak);
-  } catch (error) {
-    if (error instanceof RangeError) throw new ApiError('REFUND_EXCEEDS_BALANCE', 422);
-    throw error;
-  }
-  const digest = await transferDigest(c, input.method === 'TRANSFER' ? input.reference : undefined);
-  const reversed = summary.status === 'CHECKOUT' ? amountLak : 0;
+export async function refundPlan(c: Command, state: Account, input: RefundInput): Promise<CommandPlan> {
+  const { row, summary, balances } = state;
+  const { billId, reason } = input;
+  if (summary.status !== 'CLOSED') throw new ApiError('REFUND_REQUIRES_CLOSED', 409);
+  const bill = summary.bills.find((b) => b.billId === billId);
+  if (!bill) throw new ApiError('BILL_CONFLICT', 409);
+  // Legacy partial reversals are retained for audit, but never automatically
+  // refunded again. Owner must reconcile those records manually.
+  if (bill.refundedLak) throw new ApiError('REFUND_ALREADY_RECORDED', 409);
+  if (!bill.paidLak || bill.paidLak !== bill.subtotalLak)
+    throw new ApiError('NOT_FULLY_SETTLED', 409);
+  // A new full reversal must link to the genuine original bill receipt.
+  // Historical sales without safe issuance evidence require reconciliation.
+  const issued = await statement(c.db, 'SELECT 1 FROM bill_receipts WHERE location_id=? AND ticket_id=? AND bill_id=?',
+    c.location,row.id,billId).first();
+  if (!issued) throw new ApiError('BILL_INCONSISTENT',409);
+  const postingDay = await statement(c.db,
+    "SELECT id FROM business_days WHERE location_id=? AND status='OPEN'", c.location).first<{id:string}>();
+  if (!postingDay) throw new ApiError('DAY_CLOSED', 409);
+  const cash = bill.originalCashLak ?? 0, transfer = bill.originalTransferLak ?? 0;
+  if (cash + transfer !== bill.paidLak) throw new ApiError('BILL_INCONSISTENT', 409);
+  if (transfer && !('verifiedByOwner' in input)) throw new ApiError('VERIFY', 422);
+  if (!transfer && 'verifiedByOwner' in input) throw new ApiError('INVALID_INPUT', 400);
+  const digest = await transferDigest(c, 'reference' in input ? input.reference : undefined);
+  const amountLak = cash + transfer;
+  const version = row.version + 1;
   const body = refundRecorded.parse({
-    ticketId: summary.ticketId,
-    version: summary.version + 1,
-    status: summary.status,
-    entryId: crypto.randomUUID(),
-    billId: bill.billId,
-    paymentId,
-    method,
-    amountLak,
-    refundableLak: available,
-    billDueLak: bill.dueLak + reversed,
-    ticketDueLak: summary.dueLak + reversed,
+    ticketId: row.id, version, status: 'CLOSED', entryId: crypto.randomUUID(), billId,
+    cashLak: cash, transferLak: transfer, amountLak, postingBusinessDayId: postingDay.id,
+    billDueLak: 0, ticketDueLak: 0,
   });
-  return append(
-    c,
-    state,
-    {
-      entryId: body.entryId,
-      billId: bill.billId,
-      cash: isCash ? amountLak : 0,
-      transfer: isCash ? 0 : amountLak,
-      tendered: 0,
-      digest,
-      source: paymentId,
-      reason,
+  return {
+    writes: [
+      settlementGuard(c,state,false,undefined,postingDay.id),
+      statement(c.db, 'UPDATE tickets SET version=? WHERE location_id=? AND id=? AND version=?',
+        version,c.location,row.id,row.version),
+      guard(c,'changes()=1'),
+    ],
+    event: {
+      action:'billing.refund', eventType:'payment.refunded', version, entity:row.id,
+      body, reason, before:{version:row.version,bill,ticketDueLak:0},
     },
-    body,
-  );
+    afterRecord: [
+      statement(c.db, `INSERT INTO full_bill_refunds(location_id,id,ticket_id,business_day_id,bill_id,ticket_version,
+        cash_lak,transfer_lak,transfer_digest,reason,actor_id,command_id,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        c.location,body.entryId,row.id,postingDay.id,billId,version,cash,transfer,digest,reason,c.actor,c.key,c.time),
+      guard(c,'changes()=1'),
+      settlementGuard(c,state,false,balances.map((b)=>b.billId===billId?({...b,refundedLak:amountLak}):b),postingDay.id),
+    ],
+  };
 }

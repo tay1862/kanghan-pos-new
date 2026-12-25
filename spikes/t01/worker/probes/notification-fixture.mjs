@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { inboxPage, noticeDetail, noticeRead, replayFrame, syncSnapshot } from '../../../../packages/contracts/src/notifications.ts';
 
-export async function notificationFixture(api, through = '9999') {
+export async function notificationFixture(api, through = '9999', extraMigrations = []) {
   const { db, migrations, applyMigration, send, check, login, post } = api;
   const sql = (query, ...args) => args.length ? db.prepare(query).bind(...args) : db.prepare(query);
   const expect = async (pending, status = 200, code) => check(await pending, status, code);
   const get = (path, cookie, loc) => send('/api/v1' + path, { cookie, loc });
   const patch = (path, cookie) => send('/api/v1' + path, { cookie, method: 'PATCH' });
-  for (const name of migrations.filter(name => name <= through)) await applyMigration(name);
+  for (const name of migrations.filter(name => name <= through || extraMigrations.includes(name))) await applyMigration(name);
   const fixture = await send('/test-fixtures', { method: 'POST' });
   assert.equal(fixture.status, 200);
   const accounts = await fixture.json();

@@ -14,12 +14,15 @@ const group = z.strictObject({
   position: positive,
   unitIds: z.array(uuid).min(1),
   subtotalLak: kip,
+  grossLak: kip.optional(),
+  discountLak: kip.optional(),
 });
 export const splitPreview = z.strictObject({
   ticketId: uuid,
   version: positive,
   billId: uuid,
   itemSubtotalLak: kip,
+  discountLak: kip.optional(),
   groups: z.array(group).min(2),
 });
 export const billSummary = z.strictObject({
@@ -28,6 +31,7 @@ export const billSummary = z.strictObject({
   status: z.enum(['OPEN', 'BILL_REQUESTED', 'CHECKOUT']),
   parentBillId: uuid.nullable(),
   itemSubtotalLak: kip,
+  discountLak: kip.optional(),
   bills: z.array(group.extend({ billId: uuid })).min(1),
 });
 export type BillSummary = z.infer<typeof billSummary>;

@@ -34,16 +34,14 @@ test('payments require positive whole kip, strict inputs and explicit verified t
   }
 });
 
-test('refund requires one source, method and trimmed reason. Close requires a server warning token when supplied', () => {
+test('refund accepts bill and reason but no amount/method override. Close requires a server warning token when supplied', () => {
   const refund = {
     expectedVersion: 5,
-    paymentId: crypto.randomUUID(),
-    method: 'CASH',
-    amountLak: 25000,
+    billId: crypto.randomUUID(),
     reason: '  ທົດສອບ  ',
   };
   expect(refundInput.parse(refund).reason).toBe('ທົດສອບ');
-  expect(refundInput.safeParse({ ...refund, ...transfer }).success).toBe(true);
+  expect(refundInput.safeParse({ ...refund, reference:'ABC-1', verifiedByOwner:true }).success).toBe(true);
   for (const patch of [
     { method: 'TRANSFER' },
     { reason: ' ' },
@@ -51,7 +49,8 @@ test('refund requires one source, method and trimmed reason. Close requires a se
     { reason: 'a'.repeat(251) },
     { amountLak: 0 },
     { reference: '123' },
-    { paymentId: 'bad' },
+    { paymentId: crypto.randomUUID() },
+    { billId:'bad' },
   ]) {
     expect(refundInput.safeParse({ ...refund, ...patch }).success).toBe(false);
   }

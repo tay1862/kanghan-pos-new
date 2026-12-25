@@ -23,6 +23,7 @@ const tables = [
   'production_units',
   'production_events',
   'payment_entries',
+  'full_bill_refunds',
   'command_receipts',
   'audit_logs',
   'outbox_events',
@@ -40,12 +41,9 @@ const transfer = (amountLak, reference) => ({
   verifiedByOwner: true,
 });
 const request = (billId, expectedVersion, ...tenders) => ({ expectedVersion, billId, tenders });
-const reversed = (paymentId, expectedVersion, amountLak, ref) => ({
-  paymentId,
-  expectedVersion,
-  amountLak,
-  reason: 'ລູກຄ້າຂໍຄືນເງິນ',
-  ...(ref ? transfer(amountLak, ref) : { method: 'CASH' }),
+const reversed = (billId, expectedVersion, ref) => ({
+  billId, expectedVersion, reason: 'ລູກຄ້າຂໍຄືນເງິນ',
+  ...(ref ? { reference:ref,verifiedByOwner:true } : {}),
 });
 const path = (id, action) => `/tickets/${id}/${action}`;
 const ok = (label) => console.log(`PASS: ${label}`);
@@ -209,38 +207,37 @@ try {
   );
 
   const refundKey = randomUUID();
-  const reverse = reversed(second.entryId, 7, 9000);
-  await expect(refund(id, { ...reverse, reason: '  ' }), 400);
-  await expect(refund(id, reversed(second.entryId, 7, 12500)), 422, 'REFUND_EXCEEDS_BALANCE');
-  await expect(refund(id, reversed(first.entryId, 7, 1, 'REVERSE-X')), 422, 'REFUND_EXCEEDS_BALANCE');
-  await expect(refund(id, reversed(randomUUID(), 7, 1)), 404);
+  const reverse = reversed(bill,7,'reverse-transfer.B');
+  const originalLedger = (await sql('SELECT * FROM payment_entries WHERE ticket_id=? ORDER BY rowid',id).all()).results;
+  const originalOther = (await read(id)).bills.find(b=>b.billId===other);
+  const beforeRefund = await capture();
+  await expect(refund(id,{...reverse,reason:' '}),400);
+  await expect(refund(id,{...reverse,amountLak:1}),400);
+  await expect(refund(id,{...reverse,method:'CASH'}),400);
+  await expect(refund(id,reversed(randomUUID(),7)),409,'BILL_CONFLICT');
+  await expect(refund(id,reversed(bill,7)),422,'VERIFY');
+  await expect(refund(id,reversed(bill,7,'TEST-transfer.A')),409,'TRANSFER_ALREADY_RECORDED');
+  assert.deepEqual(await capture(),beforeRefund);
   const returned = refundRecorded.parse(await expect(refund(id, reverse, refundKey)));
-  assert.deepEqual(await expect(refund(id, reverse, refundKey)), returned);
-  assert.equal(returned.refundableLak, 3499);
-  await expect(refund(id, reversed(second.entryId, 8, 3500)), 422, 'REFUND_EXCEEDS_BALANCE');
-  await expect(refund(id, reversed(second.entryId, 8, 1, 'TEST-transfer.A')), 409, 'TRANSFER_ALREADY_RECORDED');
-  const bankBack = await expect(refund(id, reversed(second.entryId, 8, 17501, 'reverse-transfer.B')));
-  assert.equal(bankBack.refundableLak, 0);
+  assert.deepEqual(await expect(refund(id,reverse,refundKey)),returned);
+  assert.deepEqual([returned.cashLak,returned.transferLak,returned.amountLak],[32499,17501,50000]);
+  assert.equal(returned.postingBusinessDayId,f.day.id);
+  await expect(refund(id,reversed(bill,8,'new-ref')),409,'REFUND_ALREADY_RECORDED');
+  assert.deepEqual((await sql('SELECT * FROM payment_entries WHERE ticket_id=? ORDER BY rowid',id).all()).results,originalLedger);
   const final = await read(id);
-  assert.deepEqual(
-    [final.status, final.version, final.refundedLak, final.netLak, final.dueLak],
-    ['CLOSED', 9, 26501, 73499, 0],
-  );
-  const page = await entries(id, '?limit=2');
-  const tail = await entries(id, `?beforeVersion=${page.nextBeforeVersion}`);
-  const rows = page.entries.concat(tail.entries);
-  assert.deepEqual(
-    rows.map((p) => p.version),
-    [9, 8, 6, 5, 4],
-  );
-  assert.equal(tail.nextBeforeVersion, null);
-  assert.deepEqual(
-    rows.map((p) => p.changeLak),
-    [0, 0, 50000, 7501, 0],
-  );
-  assert.equal(rows[3].refundableCashLak, 3499);
-  assert.equal(rows[3].refundableTransferLak, 0);
-  assert.equal(rows[1].reason, reverse.reason);
+  assert.deepEqual([final.status,final.version,final.refundedLak,final.netLak,final.dueLak],['CLOSED',8,50000,50000,0]);
+  assert.deepEqual(final.bills.find(b=>b.billId===other),originalOther);
+  const page=await entries(id,'?limit=2');
+  const tail=await entries(id,`?beforeVersion=${page.nextBeforeVersion}`);
+  const rows=page.entries.concat(tail.entries);
+  assert.deepEqual(rows.map(p=>p.version),[8,6,5,4]);
+  assert.equal(tail.nextBeforeVersion,null);
+  assert.deepEqual(rows.map(p=>p.changeLak),[0,50000,7501,0]);
+  assert.deepEqual([rows[2].refundableCashLak,rows[2].refundableTransferLak],[0,0]);
+  assert.equal(rows[0].reason,reverse.reason);
+  await assert.rejects(sql('UPDATE full_bill_refunds SET cash_lak=1 WHERE id=?',returned.entryId).run(),/immutable_full_refund/);
+  await assert.rejects(sql('DELETE FROM full_bill_refunds WHERE id=?',returned.entryId).run(),/immutable_full_refund/);
+  await assert.rejects(sql('INSERT OR REPLACE INTO full_bill_refunds SELECT * FROM full_bill_refunds WHERE id=?',returned.entryId).run(),/invalid_full_refund/);
   const audit = await sql('SELECT actor_id,reason FROM audit_logs WHERE command_id=?', refundKey).first();
   assert.equal(audit.actor_id, ownerId);
   assert.equal(audit.reason, reverse.reason);
@@ -276,21 +273,19 @@ try {
     versions: rows.map((r) => r.version),
   });
   ok(
-    'per-method refunds exclude change, remain capped, credit original entries, preserve closed status and immutable history',
+    'one full original-tender refund excludes change, leaves another split bill unchanged, and preserves closed status and original payments',
   );
   const test = await make();
-  const active = await expect(pay(test.id, request(test.bill, 3, transfer(33000, 'TEST-prepay'))));
-  await expect(refund(test.id, reversed(first.entryId, 4, 100)), 404);
-  const undo = await expect(refund(test.id, reversed(active.entryId, 4, 33000, 'TEST-reverse')));
-  assert.equal(undo.billDueLak, 100000);
-  assert.equal((await read(test.id)).netLak, 0);
-  await expect(write(test.id, 'reopen', { expectedVersion: 5 }), 409, 'BILL_PROTECTED');
-  await expect(pay(test.id, request(test.bill, 5, cash(100000))));
-  await expect(f.batch('START', test.ids, 1));
-  await expect(f.batch('READY', test.ids, 2));
-  const ready = await expect(close(test.id, 6));
-  assert.equal(ready.acknowledgedPending, 0);
-  assert.equal((await read(test.id)).netLak, 100000);
+  await expect(pay(test.id, request(test.bill, 3, transfer(33000, 'TEST-prepay'))));
+  await expect(refund(test.id,reversed(test.bill,4,'TEST-reverse')),409,'REFUND_REQUIRES_CLOSED');
+  assert.equal((await read(test.id)).netLak,33000);
+  await expect(write(test.id,'reopen',{expectedVersion:4}),409,'BILL_PROTECTED');
+  await expect(pay(test.id,request(test.bill,4,cash(67000))));
+  await expect(f.batch('START',test.ids,1));
+  await expect(f.batch('READY',test.ids,2));
+  const ready=await expect(close(test.id,5));
+  assert.equal(ready.acknowledgedPending,0);
+  assert.equal((await read(test.id)).netLak,100000);
   await sql("UPDATE products SET price_lak=0 WHERE id='rice'").run();
   const free = await make(true);
   assert.equal((await read(free.id)).dueLak, 0);
@@ -300,7 +295,7 @@ try {
   assert.equal((await entries(free.id)).entries.length, 0);
   await sql("UPDATE products SET price_lak=25000 WHERE id='rice'").run();
   ok(
-    'pre-close refund restores the amount due, overrides are denied, ready and zero-priced tickets close without fictitious cash',
+    'pre-close refund rejected, ready and zero-priced tickets close without fictitious cash',
   );
 
   const fault = await make();
@@ -327,12 +322,7 @@ try {
       "'; END",
   ];
   for (const sqlText of failures) await trigger(sqlText, () => pay(fault.id, full, retry));
-  const restored = await expect(pay(fault.id, full, retry));
-  const undoKey = randomUUID();
-  const refundBody = reversed(restored.entryId, 4, 1);
-  await trigger("BEFORE INSERT ON payment_entries WHEN NEW.kind='REFUND' BEGIN SELECT RAISE(IGNORE); END", () =>
-    refund(fault.id, refundBody, undoKey),
-  );
+  await expect(pay(fault.id, full, retry));
   const closing = (await challenge(fault.id, 4)).pendingConfirmation;
   await trigger("BEFORE UPDATE ON bills WHEN NEW.status='PAID' BEGIN SELECT RAISE(IGNORE); END", () =>
     close(fault.id, 4, closing),
@@ -341,7 +331,10 @@ try {
     "BEFORE INSERT ON audit_logs WHEN NEW.action='billing.close' BEGIN SELECT RAISE(IGNORE); END",
     () => close(fault.id, 4, closing),
   );
-  assert.equal((await expect(refund(fault.id, refundBody, undoKey))).ticketDueLak, 1);
+  await expect(close(fault.id,4,closing));
+  const undoKey=randomUUID(),refundBody=reversed(fault.bill,5);
+  await trigger("BEFORE INSERT ON full_bill_refunds BEGIN SELECT RAISE(IGNORE); END",() => refund(fault.id,refundBody,undoKey));
+  assert.equal((await expect(refund(fault.id,refundBody,undoKey))).ticketDueLak,0);
   ok('nine injected failures leave all fifteen tables unchanged, retry payment and refund with the same key');
 
   const race = await make();
@@ -358,10 +351,12 @@ try {
   const charge = request(race.bill, 3, cash(60000));
   const payments = await compete([pay(race.id, charge), pay(race.id, charge)]);
   assert.equal((await read(race.id)).dueLak, 40000);
-  const give = reversed(payments.response.entryId, 4, 40000);
-  const refunds = await compete([refund(race.id, give), refund(race.id, give)]);
-  assert.equal((await read(race.id)).netLak, 20000);
-  await expect(refund(race.id, reversed(payments.response.entryId, 5, 20001)), 422, 'REFUND_EXCEEDS_BALANCE');
+  await expect(pay(race.id,request(race.bill,4,cash(40000))));
+  await expect(close(race.id,5,(await challenge(race.id,5)).pendingConfirmation));
+  const give = reversed(race.bill,6);
+  const refunds = await compete([refund(race.id,give),refund(race.id,give)]);
+  assert.equal((await read(race.id)).netLak,0);
+  await expect(refund(race.id,reversed(race.bill,7)),409,'REFUND_ALREADY_RECORDED');
   const single = await make();
   const alternate = await make();
   const transferRace = await compete([
@@ -377,14 +372,15 @@ try {
   const charged = 'entryId' in openRace.response;
   assert.equal((await entries(splitRace.id)).entries.length, charged ? 1 : 0);
   const fullBill = await make(false, 1);
-  const settled = await expect(pay(fullBill.id, request(fullBill.bill, 3, cash(25000))));
+  await expect(pay(fullBill.id, request(fullBill.bill, 3, cash(25000))));
   const token = (await challenge(fullBill.id, 4)).pendingConfirmation;
   const closeRace = await compete([
     close(fullBill.id, 4, token),
-    refund(fullBill.id, reversed(settled.entryId, 4, 1)),
+    refund(fullBill.id, reversed(fullBill.bill,4)),
   ]);
   const raced = await read(fullBill.id);
-  assert.equal(raced.status === 'CLOSED' ? raced.netLak : raced.netLak + 1, 25000);
+  assert.equal(raced.netLak,25000);
+  assert.equal(raced.status,'CLOSED');
   assert.equal(raced.version, 5);
   evidence('PAYMENT_RACES', {
     payments: payments.statuses,
@@ -393,7 +389,7 @@ try {
     paymentVsReopen: openRace.statuses,
     closeVsRefund: closeRace.statuses,
     partialDue: 40000,
-    netAfterRefund: 20000,
+    netAfterRefund: 0,
     rollbackCases: failures.length + 3,
     tables: tables.length,
   });
@@ -405,7 +401,7 @@ try {
   const before = await capture();
   await sql("UPDATE business_days SET status='CLOSED' WHERE id=?", f.day.id).run();
   await expect(pay(held.id, request(held.bill, 3, cash(1))), 409, 'DAY_CLOSED');
-  await expect(refund(id, reversed(first.entryId, 9, 100)), 409, 'DAY_CLOSED');
+  await expect(refund(id,reversed(other,8)),409,'DAY_CLOSED');
   assert.deepEqual(await read(id), final);
   await sql("UPDATE business_days SET status='OPEN' WHERE id=?", f.day.id).run();
   await sql(
@@ -431,7 +427,7 @@ try {
   );
   assert.equal(
     (
-      await sql(`SELECT COUNT(*) n FROM payment_entries p
+      await sql(`SELECT COUNT(*) n FROM payment_ledger p
    LEFT JOIN audit_logs a ON p.command_id=a.command_id AND p.actor_id=a.actor_id AND p.location_id=a.location_id
    LEFT JOIN outbox_events e ON p.command_id=e.correlation_id AND p.actor_id=e.command_actor_id AND p.location_id=e.location_id
    WHERE a.id IS NULL OR e.id IS NULL OR json_extract(a.after_json,'$.entryId')<>p.id`).first()

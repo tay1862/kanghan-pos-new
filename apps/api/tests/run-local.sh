@@ -28,3 +28,9 @@ node probes/mobile.mjs --queue
 node probes/admin.mjs
 node probes/pilot.mjs
 node probes/day-close.mjs
+node probes/discount.mjs
+node probes/discount-refund-history.mjs
+node probes/sales-report.mjs
+node probes/receipts.mjs
+node probes/modifiers.mjs
+node probes/bill-receipts.mjs

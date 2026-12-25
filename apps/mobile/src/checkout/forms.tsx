@@ -2,7 +2,7 @@ import { View, Pressable } from 'react-native';
 import { Label, Panel, Tap } from '../orders/components';
 import { money } from '../orders/labels';
 import { Icon, Action } from '../ui';
-import { amount, cashPreview, credit } from './cashier';
+import { amount, cashPreview, refundableBill } from './cashier';
 import { Amount, Field, Problem, Rule, Verification, line, useTill } from './controls';
 import { liveUnits } from './gateway';
 
@@ -242,34 +242,22 @@ export function Split() {
 
 export function Refund() {
   const { cashier, s, p, t } = useTill();
-  if (!s.source || s.mode === 'MIXED') return null;
-  const maximum = credit(s.source, s.mode);
-  const name = s.mode === 'CASH' ? 'cash' : 'transfer';
+  const bill = refundableBill(s.account,s.bill);
+  if (!bill) return null;
   return (
     <>
       <Panel>
-        <Label bold size={18}>
-          {t('refund')} · {t(s.mode)}
-        </Label>
-        <Amount label={t('credit')} value={maximum} bold />
-        <Field numeric name={name} label={t('refund')} />
-        <Tap
-          id="full-refund"
-          icon="check"
-          label={t('exact')}
-          press={() => cashier.edit({ [name]: String(maximum) })}
-        />
+        <Label bold size={18}>{t('fullRefund')} · {t('bill')} {bill.position}</Label>
+        <Amount label={t('refund')} value={bill.paidLak} bold />
+        {bill.originalCashLak ? <Amount label={t('CASH')} value={bill.originalCashLak} /> : null}
+        {bill.originalTransferLak ? <Amount label={t('TRANSFER')} value={bill.originalTransferLak} /> : null}
         <Field name="reason" label={t('reason')} />
-        {s.mode === 'TRANSFER' ? <Verification /> : null}
-        <Label tone={p.warning}>{t(s.account?.sheet.status === 'CLOSED' ? 'reversal' : 'correction')}</Label>
+        {bill.originalTransferLak ? <Verification /> : null}
+        <Label tone={p.warning}>{t('fullReversal')}</Label>
       </Panel>
       <Problem />
-      <Action
-        testID="review-refund"
-        label={t('review')}
-        icon="arrow"
-        onPress={() => cashier.previewRefund()}
-      />
+      <Action testID="review-refund" label={t('review')} icon="arrow"
+        onPress={() => cashier.previewRefund()} />
     </>
   );
 }

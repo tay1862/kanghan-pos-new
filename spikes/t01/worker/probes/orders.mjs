@@ -34,6 +34,8 @@ async function setup() {
   const start = migrations.indexOf('0010_order_integrity.sql');
   assert.ok(start > 0);
   for (const name of migrations.slice(0, start)) await applyMigration(name);
+  // The current Worker reads the new additive column while this fixture exercises an older trigger upgrade.
+  await applyMigration('0024_modifiers.sql');
   const accounts = await (await send('/test-fixtures', { method: 'POST' })).json();
   const [, first, kitchen, second] = accounts;
   await db.batch([
@@ -66,7 +68,7 @@ async function setup() {
     { catalogVersion, items: [{ ...rice, note: '' }] }])).digest('hex');
   assert.equal(await sql('SELECT request_hash FROM command_receipts WHERE command_id=?', key).first('request_hash'), hash);
   const before = await snapshot();
-  for (const name of migrations.slice(start)) await applyMigration(name);
+  for (const name of migrations.slice(start).filter(name => name !== '0024_modifiers.sql')) await applyMigration(name);
   assert.deepEqual(await accepted(submit(prior.id, staffA, input, key)), result);
   assert.deepEqual(await snapshot(), before);
   console.log('PASS: populated 0009 upgrade preserves prior order, original hash, exact receipt, production and allocations');

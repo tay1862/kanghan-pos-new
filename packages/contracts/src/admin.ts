@@ -1,3 +1,4 @@
+import { modifierGroups } from './modifiers.ts';
 import { z } from 'zod';
 import { productImage } from './catalog.ts';
 
@@ -96,6 +97,7 @@ export const adminChange = z.discriminatedUnion('action', [
     categoryId: id,
     priceLak: price,
     imageUrl: productImage.nullable().optional(),
+    modifierGroups: modifierGroups.optional(),
     primaryStationId: id.nullable(),
     fallbackStationIds: uniqueIds(8),
     available: z.boolean(),
@@ -162,6 +164,7 @@ export const adminEntry = z.discriminatedUnion('kind', [
     categoryName: z.string(),
     priceLak: price,
     imageUrl: productImage.nullable().optional(),
+    modifierGroups: modifierGroups.optional(),
     primaryStationId: id.nullable(),
     fallbackStationIds: uniqueIds(8),
     destinationName: z.string().nullable(),

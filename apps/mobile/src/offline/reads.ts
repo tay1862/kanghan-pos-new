@@ -72,6 +72,7 @@ export class OrderReads {
         guestName: null,
         note: '',
         moveHistory: undefined,
+        originalReceipt: undefined, billReceipts: undefined, creditReceipts: undefined, // Financial documents are not placed in the offline order cache.
         portions: row.portions.map((unit) => ({ ...unit, note: '' })),
       }),
       allowCache,

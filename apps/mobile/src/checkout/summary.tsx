@@ -1,4 +1,5 @@
 import { View } from 'react-native';
+import { discountTotal } from '@kanghan/domain';
 import { Label, Panel, Tap } from '../orders/components';
 import { finished } from '../kitchen/labels';
 import { money, number } from '../orders/labels';
@@ -6,6 +7,7 @@ import { Action, Badge, BottomBar, Icon, IconButton } from '../ui';
 import { Amount, Problem, Rule, line, useTill } from './controls';
 import type { Account, Bill } from './gateway';
 import { ReceiptPrint } from './receipt-print';
+import { refundableBill } from './cashier';
 
 export function Balance({ account, compact }: { account: Account; compact: boolean }) {
   const { c, t, p } = useTill();
@@ -47,12 +49,16 @@ export function Balance({ account, compact }: { account: Account; compact: boole
           <View style={{ height: 1, backgroundColor: p.line, marginVertical: 4 }} />
           <View style={line}>
             <Label tone={p.muted} size={14}>
-              {t('total')}
+              {t(sheet.discountLak ? 'gross' : 'total')}
             </Label>
             <Label bold tone={p.ink}>
               {money(sheet.itemSubtotalLak)}
             </Label>
           </View>
+          {sheet.discountLak ? <>
+            <Amount label={t('discount')} value={sheet.discountLak} />
+            <Amount label={t('payable')} value={sheet.itemSubtotalLak - sheet.discountLak} bold />
+          </> : null}
           <View style={line}>
             <Label tone={p.muted} size={14}>
               {t('paid')}
@@ -128,6 +134,10 @@ function BillCard({ bill }: { bill: Bill }) {
         )}
       </View>
       <Portions ids={bill.unitIds} />
+      {bill.discountLak ? <>
+        <Amount label={t('discount')} value={bill.discountLak} />
+        <Amount label={t('payable')} value={bill.subtotalLak} bold />
+      </> : null}
       {bill.paidLak > 0 ? (
         <>
           <Rule />
@@ -163,7 +173,19 @@ export function Overview({ location }: { location: string }) {
           onPress={() => cashier.begin('close')}
         />
       ) : null}
-      {closed ? <ReceiptPrint account={s.account} location={location} locale={locale} /> : null}
+      {closed ? (
+        <>
+          <ReceiptPrint account={s.account} location={location} locale={locale} />
+          {ticket.billReceipts?.map(receipt => (
+            <ReceiptPrint key={receipt.receiptId} documentId={receipt.receiptId}
+              account={s.account as Account} location={location} locale={locale} />
+          ))}
+          {ticket.creditReceipts?.map(credit => (
+            <ReceiptPrint key={credit.receiptId} documentId={credit.receiptId}
+              account={s.account as Account} location={location} locale={locale} />
+          ))}
+        </>
+      ) : null}
       {sheet.bills.map((bill) => (
         <BillCard key={bill.billId} bill={bill} />
       ))}
@@ -183,6 +205,9 @@ export function Overview({ location }: { location: string }) {
           icon="split"
           onPress={() => cashier.begin('split')}
         />
+      ) : null}
+      {locked && !sheet.paidLak ? (
+        <Action secondary testID="set-discount" label={t('discount')} icon="wallet" onPress={() => cashier.begin('discount')} />
       ) : null}
       {sheet.paidLak || closed ? (
         <Action
@@ -212,6 +237,13 @@ export function History() {
       </Label>
       <Problem />
       {!rows.length ? <Label>{t('empty')}</Label> : null}
+      {s.account?.sheet.bills.map((bill,index) => refundableBill(s.account,index) ? (
+        <Panel key={bill.billId}>
+          <Tap id={`refund-bill-${bill.position}`} icon="refund"
+            label={`${t('fullRefund')} · ${t('bill')} ${bill.position} · ${money(bill.paidLak)}`}
+            press={() => cashier.refund(index)} />
+        </Panel>
+      ) : null)}
       {rows.map((row) => {
         const refund = row.kind === 'REFUND';
         const pos = s.account?.sheet.bills.find((b) => b.billId === row.billId)?.position;
@@ -227,22 +259,6 @@ export function History() {
             {row.transferLak ? <Amount label={t('TRANSFER')} value={row.transferLak} bold /> : null}
             {row.changeLak ? <Amount label={t('change')} value={row.changeLak} /> : null}
             {row.reason ? <Label tone={p.muted}>{row.reason}</Label> : null}
-            {!refund && row.refundableCashLak ? (
-              <Tap
-                id={`refund-cash-${row.version}`}
-                icon="refund"
-                label={`${t('refund')} · ${t('CASH')} ${money(row.refundableCashLak)}`}
-                press={() => cashier.refund(row, 'CASH')}
-              />
-            ) : null}
-            {!refund && row.refundableTransferLak ? (
-              <Tap
-                id={`refund-transfer-${row.version}`}
-                icon="refund"
-                label={`${t('refund')} · ${t('TRANSFER')} ${money(row.refundableTransferLak)}`}
-                press={() => cashier.refund(row, 'TRANSFER')}
-              />
-            ) : null}
           </Panel>
         );
       })}
@@ -265,7 +281,13 @@ export function Review() {
           {t(change.kind)}
         </Label>
         {change.kind === 'checkout' ? <Label>{t('locked')}</Label> : null}
-        {change.kind === 'reopen' ? <Label>{t('reopening')}</Label> : null}
+        {change.kind === 'reopen' ? <><Label>{t('reopening')}</Label>{account.sheet.discountLak ? <Label>{t('discountHint')}</Label> : null}</> : null}
+        {change.kind === 'discount' ? <>
+          <Amount label={t('gross')} value={account.sheet.itemSubtotalLak} />
+          <Amount label={t('discount')} value={discountTotal(account.sheet.itemSubtotalLak,change.body)} />
+          <Amount label={t('payable')} value={account.sheet.itemSubtotalLak - discountTotal(account.sheet.itemSubtotalLak,change.body)} bold />
+          <Label>{change.body.reason}</Label>
+        </> : null}
         {change.kind === 'close' ? <Label>{t('closing')}</Label> : null}
         {warning ? (
           <View
@@ -301,14 +323,16 @@ export function Review() {
         {refund ? (
           <>
             <Label>
-              {t('bill')} {s.bill + 1} · {t(refund.method)}
+              {t('fullRefund')} · {t('bill')} {s.bill + 1}
             </Label>
-            <Amount label={t('refund')} value={refund.amountLak} bold tone={p.warning} />
+            <Amount label={t('refund')} value={account.sheet.bills[s.bill].paidLak} bold tone={p.warning} />
             <Label>{refund.reason}</Label>
-            <Label tone={p.warning}>{t(account.sheet.status === 'CLOSED' ? 'reversal' : 'correction')}</Label>
+            {account.sheet.bills[s.bill].originalCashLak ? <Amount label={t('CASH')} value={account.sheet.bills[s.bill].originalCashLak ?? 0} /> : null}
+            {account.sheet.bills[s.bill].originalTransferLak ? <Amount label={t('TRANSFER')} value={account.sheet.bills[s.bill].originalTransferLak ?? 0} /> : null}
+            <Label tone={p.warning}>{t('fullReversal')}</Label>
           </>
         ) : null}
-        {quote?.transferLak || refund?.method === 'TRANSFER' ? (
+        {quote?.transferLak || (refund && 'reference' in refund) ? (
           <>
             <Label bold>
               {t('reference')} · {s.form.reference.trim().toUpperCase()}
@@ -382,7 +406,7 @@ export function Receipt() {
           <Amount label={t('balance')} value={row.ticketDueLak} />
         </>
       ) : null}
-      {'amountLak' in row ? (
+      {'postingBusinessDayId' in row ? (
         <>
           <Amount label={t('refund')} value={row.amountLak} bold />
           <Amount label={t('balance')} value={row.ticketDueLak} />

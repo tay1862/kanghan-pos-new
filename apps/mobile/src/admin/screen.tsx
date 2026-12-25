@@ -549,6 +549,7 @@ export function Administration({
                 ) : (
                   <CatalogForm
                     t={t}
+                    locale={locale}
                     kind={kind}
                     item={editor.item?.kind !== 'staff' ? editor.item : undefined}
                     refs={editor.refs}

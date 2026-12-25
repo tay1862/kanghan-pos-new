@@ -1,8 +1,9 @@
-import { checkoutInput, splitInput } from '@kanghan/contracts';
+import { checkoutInput, discountInput, splitInput } from '@kanghan/contracts';
 import type { Hono } from 'hono';
 import { ApiError, execute } from '../commands';
 import { type C, type Env, command, input, json, requireRole, uuid } from '../http';
 import { billingPlan } from './plan';
+import { discountPlan } from './discount';
 import { describe, loadBills, preview } from './state';
 
 function target(c: C) {
@@ -25,6 +26,16 @@ export function registerBilling(app: Hono<Env>) {
     const ticket = target(c);
     const data = await input(c, splitInput);
     return json(c, preview(await loadBills(reader(c), ticket, data.expectedVersion), data));
+  });
+  app.post('/api/v1/tickets/:id/discount', async (c) => {
+    const ticket = target(c);
+    const data = await input(c, discountInput);
+    const cmd = command(c);
+    const plan = async () => discountPlan(cmd, await loadBills(cmd, ticket, data.expectedVersion), data);
+    return json(c, await execute(cmd, ['OWNER'], ['billing', 'discount', ticket, data], plan, async () => {
+      await plan();
+      return new ApiError('DEPENDENCY_UNAVAILABLE', 503);
+    }));
   });
   for (const action of ['checkout', 'split', 'reopen'] as const) {
     app.post(`/api/v1/tickets/:id/${action}`, async (c) => {

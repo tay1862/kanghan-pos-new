@@ -81,6 +81,7 @@ const event = z.strictObject({
     'ticket.created',
     'ticket.checkout_locked',
     'bill.split',
+    'bill.discounted',
     'ticket.reopened',
     'payment.recorded',
     'payment.refunded',

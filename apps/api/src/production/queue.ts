@@ -4,7 +4,7 @@ import { type C, json, requireRole } from '../http';
 import { batchOrdinal } from '../portion-labels';
 import { productionRoles } from './events';
 
-type Task = { id: string; sortAt: string };
+type Task = { id: string; sortAt: string; modifiersJson: string };
 type Station = { id: string; name: string; authorized: number };
 type Counts = { pending: number; preparing: number };
 
@@ -42,6 +42,7 @@ export async function stationQueue(c: C) {
       loc, stationId),
     statement(db, `WITH tasks AS (
       SELECT w.id,w.ordinal${label},w.status,w.version,w.item_id AS itemId,w.batch_id AS batchId,w.name_snapshot AS name,w.note,
+        (SELECT i.modifier_snapshot FROM order_items i WHERE i.location_id=w.location_id AND i.id=w.item_id) AS modifiersJson,
         w.ticket_id AS ticketId,w.ticket_no AS ticketNo,w.position,w.submitted_at AS submittedAt,
         (SELECT e.created_at FROM production_events e WHERE e.location_id=w.location_id AND e.unit_id=w.id
           AND e.next_status='PREPARING' ORDER BY e.version LIMIT 1) AS startedAt,
@@ -66,7 +67,12 @@ export async function stationQueue(c: C) {
   const last = rows.at(-1);
   return json(c, {
     station: { id: station.id, name: station.name }, counts: counts.results[0], asOf,
-    units: rows.map(({ sortAt: _sortAt, ...unit }) => unit),
+    units: rows.map(({ sortAt: _sortAt, modifiersJson, ...unit }) => {
+      // Production needs preparation labels, never addon prices or other financial data.
+      const modifiers = JSON.parse(modifiersJson) as { groupName: string; optionName: string }[];
+      const modifierLabels = modifiers.map(m => `${m.groupName}: ${m.optionName}`);
+      return { ...unit, ...(modifierLabels.length ? { modifierLabels } : {}) };
+    }),
     nextCursor: page.results.length > limit && last ? (legacy ? last.id : `${last.sortAt}|${last.id}`) : null,
   });
 }

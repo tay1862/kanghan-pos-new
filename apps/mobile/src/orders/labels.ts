@@ -77,6 +77,12 @@ const words = {
   float: ['ເງິນທອນເລີ່ມຕົ້ນ (₭)', 'เงินทอนเริ่มต้น (₭)', 'Opening cash (₭)'],
   closed: ['ລໍຖ້າເຈົ້າຂອງເປີດມື້ຂາຍ', 'รอเจ้าของเปิดวันขาย', 'Waiting for the owner to open the day'],
   noDay: ['ມື້ຂາຍຍັງບໍ່ເປີດ', 'วันขายยังไม่เปิด', 'No business day open'],
+  closedHistory: ['ປະຫວັດບິນທີ່ປິດ', 'ประวัติบิลที่ปิด', 'Closed ticket history'],
+  findReceipt: ['ຄົ້ນຫາໂຕະ, ເລກບິນ ຫຼື ເລກໃບຮັບເງິນ', 'ค้นหาโต๊ะ เลขบิล หรือเลขใบรับเงิน', 'Search table, ticket or receipt ID'],
+  businessDate: ['ວັນຂາຍ (YYYY-MM-DD)', 'วันที่ขาย (YYYY-MM-DD)', 'Business date (YYYY-MM-DD)'],
+  allDates: ['ທຸກວັນ', 'ทุกวัน', 'All dates'],
+  applyDate: ['ກັ່ນຕາມວັນ', 'กรองวันที่', 'Filter date'],
+  openTickets: ['ບິນທີ່ເປີດຢູ່', 'บิลที่เปิดอยู่', 'Open tickets'],
   findTicket: ['ຄົ້ນຫາຈຸດນັ່ງ ຫຼື ເລກບິນ', 'ค้นหาที่นั่งหรือเลขบิล', 'Search by position or ticket no.'],
   findFood: ['ຄົ້ນຫາເມນູ', 'ค้นหาเมนู', 'Find a menu item'],
   noMenu: [

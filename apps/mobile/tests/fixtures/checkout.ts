@@ -1,5 +1,5 @@
 import type { BillSummary, PaymentInput, RefundInput, SplitInput } from '@kanghan/contracts';
-import { billBalance, quoteTender, settlementTotals, previewPortionSplit } from '@kanghan/domain';
+import { allocateDiscount, discountTotal, billBalance, quoteTender, settlementTotals, previewPortionSplit } from '@kanghan/domain';
 import { type Detail, OrderIssue } from '../../src/orders/gateway';
 import {
   type Account,
@@ -18,6 +18,7 @@ type Sale = {
   root: string;
   children: Partition[];
   entries: Entry[];
+  discounts?: Map<string, number>;
   challenge?: { work: string; code: string };
 };
 function requireState(valid: boolean, code = 'TICKET_CONFLICT'): asserts valid {
@@ -42,7 +43,9 @@ export class SampleCheckout {
         ? sale.children
         : [{ billId: sale.root, unitIds: [...prices.keys()] }];
       const bills = partitions.map(({ billId, unitIds }, i) => {
-        const subtotalLak = unitIds.reduce((sum, id) => sum + (prices.get(id) ?? Number.NaN), 0);
+        const grossLak = unitIds.reduce((sum, id) => sum + (prices.get(id) ?? Number.NaN), 0);
+        const discountLak = unitIds.reduce((sum,id) => sum + (sale.discounts?.get(id) ?? 0),0);
+        const subtotalLak = grossLak - discountLak;
         const applied = (kind: Entry['kind']) =>
           sale.entries
             .filter((e) => e.billId === billId && e.kind === kind)
@@ -52,14 +55,19 @@ export class SampleCheckout {
           position: i + 1,
           unitIds: [...unitIds],
           subtotalLak,
+          originalCashLak: sale.entries.filter((e)=>e.billId===billId && e.kind==='PAYMENT').reduce((n,e)=>n+e.cashLak,0),
+          originalTransferLak: sale.entries.filter((e)=>e.billId===billId && e.kind==='PAYMENT').reduce((n,e)=>n+e.transferLak,0),
+          ...(discountLak ? { discountLak, grossLak } : {}),
           ...billBalance(subtotalLak, applied('PAYMENT'), applied('REFUND'), ticket.status === 'CLOSED'),
         };
       });
+      const discountLak = bills.reduce((sum,b)=>sum+(b.discountLak??0),0);
       const sheet: Account['sheet'] = {
         ticketId: ticket.id,
         status: ticket.status as Account['sheet']['status'],
         version: ticket.version,
         itemSubtotalLak: ticket.itemSubtotalLak,
+        ...(discountLak ? { discountLak } : {}),
         pendingCount: pendingCount(ticket),
         bills,
         ...settlementTotals(bills),
@@ -80,9 +88,9 @@ export class SampleCheckout {
         liveUnits(ticket).map((u) => ({
           unitId: u.unitId,
           grossLak: u.unitPriceLak,
-          discountLak: 0,
+          discountLak: sale.discounts?.get(u.unitId) ?? 0,
           taxLak: 0,
-          netLak: u.unitPriceLak,
+          netLak: u.unitPriceLak - (sale.discounts?.get(u.unitId) ?? 0),
         })),
         body.groups,
       );
@@ -90,17 +98,20 @@ export class SampleCheckout {
         version: ticket.version,
         billId: sale.root,
         ticketId: ticket.id,
-        itemSubtotalLak: plan.original.netLak,
+        itemSubtotalLak: plan.original.grossLak,
+        ...(plan.original.discountLak ? { discountLak: plan.original.discountLak } : {}),
         groups: plan.groups.map((g, i) => ({
           position: i + 1,
           unitIds: g.rows.map((r) => r.unitId),
           subtotalLak: g.totals.netLak,
+          ...(g.totals.discountLak ? { discountLak: g.totals.discountLak, grossLak: g.totals.grossLak } : {}),
         })),
       };
     };
     const ref = (input: RefundInput | PaymentInput) => {
-      const transfer = 'tenders' in input ? input.tenders.find((t) => t.method === 'TRANSFER') : input;
-      if (transfer?.method !== 'TRANSFER') return;
+      const transfer = 'tenders' in input ? input.tenders.find((t) => t.method === 'TRANSFER') :
+        'reference' in input ? input : undefined;
+      if (!transfer || !('reference' in transfer)) return;
       requireState(!this.references.has(transfer.reference), 'TRANSFER_ALREADY_RECORDED');
       return transfer.reference;
     };
@@ -147,44 +158,24 @@ export class SampleCheckout {
         return { ...result, entryId, version };
       }
       if (change.kind === 'refunds') {
-        const { method, amountLak, reason, paymentId } = change.body;
-        const source = sale.entries.find((e) => e.entryId === paymentId && e.kind === 'PAYMENT');
-        requireState(!!source);
-        const field = method === 'CASH' ? 'refundableCashLak' : 'refundableTransferLak';
-        const bill = sheet.bills.find((b) => b.billId === source.billId);
-        requireState(!!bill && amountLak > 0 && source[field] >= amountLak, 'REFUND_EXCEEDS_BALANCE');
-        requireState(ticket.status === 'CHECKOUT' || ticket.status === 'CLOSED');
-        const reference = ref(change.body);
-        if (reference) this.references.add(reference);
-        const reversed = ticket.status === 'CHECKOUT' ? amountLak : 0;
-        source[field] -= amountLak;
+        const { billId, reason } = change.body;
+        const bill = sheet.bills.find((b) => b.billId === billId);
+        requireState(ticket.status === 'CLOSED','REFUND_REQUIRES_CLOSED');
+        requireState(!!bill && !bill.refundedLak && bill.paidLak>0 && bill.paidLak===bill.subtotalLak,'REFUND_ALREADY_RECORDED');
+        const cashLak = bill.originalCashLak ?? 0, transferLak = bill.originalTransferLak ?? 0;
+        requireState(!transferLak || 'verifiedByOwner' in change.body,'VERIFY');
+        const reference=ref(change.body);
+        if(reference) this.references.add(reference);
+        for(const row of sale.entries.filter((e)=>e.billId===billId && e.kind==='PAYMENT')){
+          row.refundableCashLak=0; row.refundableTransferLak=0;
+        }
         sale.entries.unshift({
-          ...base,
-          kind: 'REFUND',
-          billId: source.billId,
-          paymentId,
-          reason,
-          cashLak: method === 'CASH' ? amountLak : 0,
-          transferLak: method === 'TRANSFER' ? amountLak : 0,
-          tenderedLak: 0,
-          changeLak: 0,
-          refundableCashLak: 0,
-          refundableTransferLak: 0,
+          ...base,kind:'REFUND',billId,paymentId:null,reason,cashLak,transferLak,
+          tenderedLak:0,changeLak:0,refundableCashLak:0,refundableTransferLak:0,
         });
-        ticket.version = version;
-        return {
-          ticketId,
-          version,
-          status: ticket.status,
-          entryId,
-          billId: source.billId,
-          paymentId,
-          method,
-          amountLak,
-          refundableLak: source[field],
-          billDueLak: bill.dueLak + reversed,
-          ticketDueLak: sheet.dueLak + reversed,
-        };
+        ticket.version=version;
+        return { ticketId,version,status:'CLOSED',entryId,billId,cashLak,transferLak,
+          amountLak:cashLak+transferLak,postingBusinessDayId:this.uuid(),billDueLak:0,ticketDueLak:0 };
       }
       if (change.kind === 'close') {
         requireState(ticket.status === 'CHECKOUT' && !sheet.dueLak, 'NOT_FULLY_SETTLED');
@@ -210,16 +201,22 @@ export class SampleCheckout {
           ticketId,
           version,
           status: 'CLOSED',
-          totalLak: ticket.itemSubtotalLak,
+          totalLak: ticket.itemSubtotalLak - (sheet.discountLak ?? 0),
           acknowledgedPending: sheet.pendingCount,
         };
       }
       requireState(!sale.entries.length && ticket.status !== 'CLOSED', 'BILL_PROTECTED');
-      if (change.kind === 'split')
+      if (change.kind === 'discount') {
+        requireState(ticket.status === 'CHECKOUT');
+        const total = discountTotal(ticket.itemSubtotalLak,change.body);
+        sale.discounts = new Map(allocateDiscount(liveUnits(ticket).map(u=>({unitId:u.unitId,baseLak:u.unitPriceLak})),total)
+          .map(u=>[u.unitId,u.discountLak]));
+      } else if (change.kind === 'split')
         sale.children = split(change.body).groups.map((g) => ({ billId: this.uuid(), unitIds: g.unitIds }));
       else if (change.kind === 'reopen') {
         requireState(ticket.status === 'CHECKOUT');
         sale.children = [];
+        sale.discounts = undefined;
       } else requireState(ticket.status !== 'CHECKOUT');
       ticket.version = version;
       ticket.status = change.kind === 'reopen' ? 'OPEN' : 'CHECKOUT';
@@ -229,11 +226,13 @@ export class SampleCheckout {
         status: ticket.status,
         parentBillId: sale.children.length ? sale.root : null,
         itemSubtotalLak: ticket.itemSubtotalLak,
-        bills: account().sheet.bills.map(({ billId, unitIds, position, subtotalLak }) => ({
+        ...(account().sheet.discountLak ? { discountLak: account().sheet.discountLak } : {}),
+        bills: account().sheet.bills.map(({ billId, unitIds, position, subtotalLak, discountLak, grossLak }) => ({
           billId,
           unitIds,
           position,
           subtotalLak,
+          ...(discountLak ? { discountLak, grossLak } : {}),
         })),
       };
       return result;

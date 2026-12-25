@@ -2,6 +2,8 @@ import {
   type Assignment,
   type BillSummary,
   type CloseTicketInput,
+  type DiscountInput,
+  discountInput,
   type PaymentInput,
   type RefundInput,
   type SettlementWithPortions,
@@ -15,6 +17,8 @@ import {
   paymentRecorded,
   refundInput,
   refundRecorded,
+  receiptCopyInput,
+  receiptCopyRecorded,
   settlementWithPortions,
   splitInput,
   splitPreview,
@@ -36,6 +40,7 @@ export type Entry = Ledger['entries'][number];
 export type Change =
   | { kind: 'checkout' | 'reopen'; body: { expectedVersion: number } }
   | { kind: 'split'; body: SplitInput }
+  | { kind: 'discount'; body: DiscountInput }
   | { kind: 'payments'; body: PaymentInput }
   | { kind: 'refunds'; body: RefundInput }
   | { kind: 'close'; body: CloseTicketInput };
@@ -58,6 +63,7 @@ export interface CheckoutApi {
   split(body: SplitInput): Promise<Split>;
   quote(body: PaymentInput): Promise<Quote>;
   history(before?: number): Promise<Ledger>;
+  recordReceiptCopy?(receiptId: string, key: string): Promise<void>;
   commit(change: Change, key: string): Promise<Receipt>;
 }
 export type CheckoutFactory = (token: string, assignment: Assignment, ticketId: string) => CheckoutApi;
@@ -71,6 +77,7 @@ export function unpaid(ticket: Detail, summary: BillSummary): Account {
     version: summary.version,
     status: summary.status,
     itemSubtotalLak: summary.itemSubtotalLak,
+    ...(summary.discountLak ? { discountLak: summary.discountLak } : {}),
     pendingCount: pendingCount(ticket),
     bills,
     ...settlementTotals(bills),
@@ -81,8 +88,8 @@ export function unpaid(ticket: Detail, summary: BillSummary): Account {
 export function check(test: boolean): asserts test {
   if (!test) throw new Error('Inconsistent checkout response');
 }
-type Group = Pick<Bill, 'position' | 'subtotalLak' | 'unitIds'>;
-export function checkPortions(ticket: Detail, groups: Group[]) {
+type Group = Pick<Bill, 'position' | 'subtotalLak' | 'unitIds' | 'grossLak' | 'discountLak'>;
+export function checkPortions(ticket: Detail, groups: Group[], discountLak = 0) {
   const prices = new Map(liveUnits(ticket).map((u) => [u.unitId, u.unitPriceLak]));
   check(prices.size === ticket.portionCount);
   for (const [index, b] of groups.entries()) {
@@ -95,9 +102,10 @@ export function checkPortions(ticket: Detail, groups: Group[]) {
         return lak(price);
       }),
     );
-    check(total === b.subtotalLak);
+    check(total === (b.grossLak ?? b.subtotalLak) && total - (b.discountLak ?? 0) === b.subtotalLak);
   }
-  check(!prices.size && sumLak(groups.map((b) => lak(b.subtotalLak))) === ticket.itemSubtotalLak);
+  check(!prices.size && sumLak(groups.map((b) => lak(b.subtotalLak))) === ticket.itemSubtotalLak - discountLak
+    && sumLak(groups.map((b) => lak(b.discountLak ?? 0))) === discountLak);
 }
 export function validateAccount(result: Account, id: string) {
   const { ticket, sheet } = result;
@@ -110,7 +118,7 @@ export function validateAccount(result: Account, id: string) {
     throw new OrderIssue('TICKET_CONFLICT');
   check(sheet.itemSubtotalLak === ticket.itemSubtotalLak && sheet.bills.length > 0);
   check(new Set(sheet.bills.map((b) => b.billId)).size === sheet.bills.length);
-  checkPortions(ticket, sheet.bills);
+  checkPortions(ticket, sheet.bills, sheet.discountLak ?? 0);
   const sums = settlementTotals(
     sheet.bills.map((b) => {
       const balance = billBalance(b.subtotalLak, b.paidLak, b.refundedLak, sheet.status === 'CLOSED');
@@ -162,6 +170,11 @@ export function checkoutApi(id: string, call: Call): CheckoutApi {
           : unpaid(ticket, billSummary.parse(await call(`${base}/bills`)));
       return validateAccount(result, id);
     },
+    async recordReceiptCopy(receiptId, key) {
+      uuid(key);
+      const job = receiptCopyRecorded.parse(await call(`${base}/receipt-copy`, receiptCopyInput.parse({ receiptId }), key));
+      check(job.receiptId === receiptId && job.jobId === key);
+    },
     async split(body) {
       const result = splitPreview.parse(await call(`${base}/split/preview`, splitInput.parse(body)));
       check(result.ticketId === id && result.version === body.expectedVersion && result.billId === body.billId);
@@ -200,7 +213,7 @@ export function checkoutApi(id: string, call: Call): CheckoutApi {
               ? ticketClosed.parse(await send(closeTicketInput.parse(change.body)))
               : billSummary.parse(
                   await send(
-                    change.kind === 'split' ? splitInput.parse(change.body) : checkoutInput.parse(change.body),
+                    change.kind === 'split' ? splitInput.parse(change.body) : change.kind === 'discount' ? discountInput.parse(change.body) : checkoutInput.parse(change.body),
                   ),
                 );
       check(receipt.ticketId === id && receipt.version === change.body.expectedVersion + 1);

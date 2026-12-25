@@ -2,6 +2,10 @@ import {
   type Assignment,
   type DayBook,
   type MenuPage,
+  type SalesReport,
+  type SalesReportQuery,
+  salesReport,
+  salesReportQuery,
   billRequested,
   closeDayInput,
   closedDay,
@@ -29,7 +33,7 @@ export type Summary = Tickets['tickets'][number];
 export type Detail = ReturnType<typeof ticketDetail.parse>;
 export type Portion = Detail['portions'][number];
 export type Filter = 'OPEN' | 'BILL_REQUESTED' | 'CHECKOUT' | 'READY' | 'CLOSED';
-export type TicketSearch = { limit?: number; after?: number; search?: string; status?: Filter };
+export type TicketSearch = { limit?: number; after?: number; search?: string; status?: Filter; date?: string };
 export type MenuSearch = { after?: string; category?: string; search?: string; ids?: string[] };
 export type Change =
   | { kind: 'day'; body: ReturnType<typeof openDayInput.parse> }
@@ -44,6 +48,7 @@ export type Submission = Extract<Change, { kind: 'send' }>;
 export type Receipt = { ticket?: string; amount?: number; batch?: string };
 export interface OrdersApi {
   dayBook?(): Promise<DayBook>;
+  salesReport?(query: SalesReportQuery): Promise<SalesReport>;
   tickets(query: TicketSearch): Promise<Tickets>;
   detail(id: string): Promise<Detail>;
   menu(query: MenuSearch): Promise<MenuPage>;
@@ -86,11 +91,18 @@ function orderReceipt(change: Submission, data: unknown): Receipt {
 
 export function endpoint(call: Call): OrdersApi {
   return {
+    async salesReport(query) {
+      const q = salesReportQuery.parse(query);
+      const report = salesReport.parse(await call(`/reports/sales?${params(q)}`));
+      if (report.from !== q.from || report.to !== q.to || report.scope !== q.scope || report.dimension !== q.dimension)
+        throw new Error('Mismatched sales report');
+      return report;
+    },
     async dayBook() {
       return dayBook.parse(await call('/business-days/closing'));
     },
-    async tickets({ limit = 20, after, search, status }) {
-      return ticketList.parse(await call(`/tickets?${params({ limit, after, search, status })}`));
+    async tickets({ limit = 20, after, search, status, date }) {
+      return ticketList.parse(await call(`/tickets?${params({ limit, after, search, status, date })}`));
     },
     async detail(id) {
       const result = ticketDetail.parse(await call(`/tickets/${pathId(id)}?ordinals=1`));

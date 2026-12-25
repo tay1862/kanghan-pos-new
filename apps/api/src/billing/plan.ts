@@ -81,7 +81,7 @@ function reunite(cmd: Command, current: BillingState, writes: SqlStatement[]) {
   const units = parts.flatMap((b) => b.units).sort((a, b) => (a.unitId < b.unitId ? -1 : 1));
   const partsSql =
     'SELECT bill_id FROM bill_split_parts WHERE location_id=? AND ticket_id=? AND split_version=?';
-  const key = [location, current.id, current.version] as const;
+  const key = [location, current.id, parts[0].splitVersion] as const;
   writes.push(
     statement(
       db,
@@ -140,7 +140,8 @@ export function billingPlan(cmd: Command, current: BillingState, change: Change)
   let bills = current.bills;
   if (change.action === 'split') bills = createSplit(cmd, current, change.input, writes);
   if (action === 'reopen') bills = reunite(cmd, current, writes);
-  const next: BillingState = { ...current, version, status, bills, bill_snapshot: JSON.stringify(bills) };
+  const next: BillingState = { ...current, version, status, bills, bill_snapshot: JSON.stringify(bills),
+    discount_json: action === 'reopen' ? 'null' : current.discount_json };
   writes.push(snapshotGuard(cmd, next));
   const result = describe(next);
   const eventType = { checkout: 'ticket.checkout_locked', split: 'bill.split', reopen: 'ticket.reopened' }[

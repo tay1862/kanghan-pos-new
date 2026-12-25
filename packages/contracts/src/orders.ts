@@ -1,3 +1,4 @@
+import { modifierSelection } from './modifiers.ts';
 import { z } from 'zod';
 
 const count = z.number().int().min(1).max(30);
@@ -6,6 +7,7 @@ const line = z.strictObject({
   productId: z.string().min(1).max(80),
   quantity: count,
   note: z.string().trim().max(250).default(''),
+  modifiers: modifierSelection.optional(),
 });
 
 export const submitOrderInput = z.strictObject({

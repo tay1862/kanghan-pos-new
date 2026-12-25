@@ -115,32 +115,20 @@ export async function verifyCheckout({ db, client, origin, staff, kitchen, owner
   assert.equal((await manager.tickets({})).tickets.length, 0);
   assert.equal((await manager.tickets({ status: 'CLOSED', search: '#0001' })).tickets[0].id, id);
   assert.equal((await unit.tasks('kitchen', {})).units.length, 2);
-  const refund = {
-    expectedVersion: 7,
-    paymentId: mixed.entryId,
-    method: 'CASH',
-    amountLak: 5000,
-    reason: 'ຄືນຄ່າອາຫານ',
+  const refund={
+    expectedVersion:7,billId:first.billId,reason:'ຄືນຄ່າອາຫານ',reference:'return-A',verifiedByOwner:true,
   };
-  await assert.rejects(() => post('refunds', { ...refund, amountLak: 12501 }), {
-    code: 'REFUND_EXCEEDS_BALANCE',
-  });
-  const reversal = await post('refunds', refund);
-  assert.equal(reversal.refundableLak, 7500);
-  await post('refunds', { ...refund, ...transfer(2500, 'return-A'), expectedVersion: 8 });
-  const result = (await api.load()).sheet;
-  assert.deepEqual(
-    [result.status, result.dueLak, result.netLak, result.refundedLak],
-    ['CLOSED', 0, 57500, 7500],
-  );
-  const ledger = await api.history();
-  assert.equal(ledger.entries.length, 5);
-  const credit = ledger.entries.find((row) => row.entryId === mixed.entryId);
-  assert.deepEqual([credit.refundableCashLak, credit.refundableTransferLak], [7500, 15000]);
-  assert.equal((await api.history(6)).entries.length, 2);
-  console.log(
-    'PASS: changed work invalidates close confirmation, closed ticket searchable, queue intact, separate cash and transfer refunds leave zero due',
-  );
+  const reversal=await post('refunds',refund);
+  assert.deepEqual([reversal.cashLak,reversal.transferLak,reversal.amountLak],[32500,17500,50000]);
+  await assert.rejects(()=>post('refunds',{...refund,expectedVersion:8}),{code:'REFUND_ALREADY_RECORDED'});
+  const result=(await api.load()).sheet;
+  assert.deepEqual([result.status,result.dueLak,result.netLak,result.refundedLak],['CLOSED',0,15000,50000]);
+  const ledger=await api.history();
+  assert.equal(ledger.entries.length,4);
+  const credit=ledger.entries.find(row=>row.entryId===mixed.entryId);
+  assert.deepEqual([credit.refundableCashLak,credit.refundableTransferLak],[0,0]);
+  assert.equal((await api.history(6)).entries.length,2);
+  console.log('PASS: changed work invalidates close confirmation, closed ticket searchable, queue intact, full tender refund leaves zero due');
   const next = (
     await waiter.commit(
       {
@@ -183,8 +171,8 @@ export async function verifyCheckout({ db, client, origin, staff, kitchen, owner
   );
   await second.commit({ kind: 'reopen', body: { expectedVersion: 4 } }, randomUUID());
   assert.equal((await second.load()).sheet.bills[0].unitIds.length, 3);
-  const entries = (await db.prepare('SELECT COUNT(*) AS n FROM payment_entries').first()).n;
-  assert.equal(entries, 5);
+  const entries = (await db.prepare('SELECT COUNT(*) AS n FROM payment_ledger').first()).n;
+  assert.equal(entries, 4);
   console.log(
     'PASS: lock, duplicate portion rejected, split preview and issue, unpaid reopen restores all 3 portions',
   );

@@ -42,7 +42,7 @@ async function capture(db) {
 async function seed() {
   const api = await localApi({ bundle: seedBundle, state });
   try {
-    const f = await notificationFixture(api, '0016_payment_ledger.sql');
+    const f = await notificationFixture(api, seedBundle ? '0016_payment_ledger.sql' : '9999');
     const order = await f.expect(
       f.submit([
         { productId: 'rice', quantity: 2 },
@@ -107,7 +107,7 @@ let api;
 try {
   const { accounts, before } = await seed();
   api = await loopback();
-  await api.applyMigration('0018_product_images.sql');
+  if(seedBundle) for(const migration of api.migrations.filter(m=>m>'0016_payment_ledger.sql')) await api.applyMigration(migration);
   const { db, endpoint } = api;
   const { origin } = endpoint;
   assert.equal(endpoint.protocol, 'https:');

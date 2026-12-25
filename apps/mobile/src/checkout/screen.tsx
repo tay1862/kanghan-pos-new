@@ -14,6 +14,7 @@ import { Action, IconButton, PageHeader, useColors } from '../ui';
 import type { Cashier } from './cashier';
 import { Problem, TillContext, useTill } from './controls';
 import { Payment, Refund, Split } from './forms';
+import { Discount } from './discount-form';
 import { cashText } from './labels';
 import { Balance, History, Overview, Receipt, Review, ReviewActions } from './summary';
 
@@ -35,6 +36,8 @@ function Content({ session, location }: { session: Session; location: string }) 
       return <Payment />;
     case 'refund':
       return <Refund />;
+    case 'discount':
+      return <Discount />;
     case 'split':
       return <Split />;
     case 'review':

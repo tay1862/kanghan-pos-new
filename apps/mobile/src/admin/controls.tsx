@@ -34,6 +34,7 @@ export function Button({
   busy,
   small,
   tab,
+  toggle,
 }: {
   id: string;
   label: string;
@@ -45,14 +46,22 @@ export function Button({
   busy?: boolean;
   small?: boolean;
   tab?: boolean;
+  toggle?: boolean;
 }) {
   const p = useColors();
   const foreground = primary ? p.onPrimary : selected ? p.accent : p.ink;
   return (
     <Pressable
       testID={id}
-      accessibilityRole={tab ? 'tab' : 'button'}
-      accessibilityState={{ selected, disabled: !!(disabled || busy), busy: !!busy }}
+      // Role/station choices are stateful toggles; expose checked to VoiceOver/TalkBack/web AT.
+      accessibilityRole={tab ? 'tab' : toggle ? 'checkbox' : 'button'}
+      aria-checked={toggle ? !!selected : undefined}
+      aria-selected={tab ? !!selected : undefined}
+      accessibilityState={{
+        ...(toggle ? { checked: !!selected } : { selected }),
+        disabled: !!(disabled || busy),
+        busy: !!busy,
+      }}
       disabled={disabled || busy}
       onPress={press}
       style={({ pressed }) => ({

@@ -288,6 +288,7 @@ export class SampleAdministration {
         destinationName: null,
         version: (product?.version ?? 0) + 1,
         priceLak: data.priceLak,
+        modifierGroups: data.modifierGroups ?? product?.modifierGroups,
         available: data.available,
         archivedAt: null,
       });

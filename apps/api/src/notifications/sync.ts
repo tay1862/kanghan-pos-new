@@ -10,7 +10,7 @@ const visibility = `CASE
   WHEN e.event_type IN ('business_day.opened','product.updated') THEN 1
   WHEN e.event_type IN ('ticket.bill_requested','production.ready','production.rerouted')
     THEN EXISTS(SELECT 1 FROM inbox WHERE event_id=e.id)
-  WHEN e.event_type IN ('payment.recorded','payment.refunded') THEN ${isOwner}
+  WHEN e.event_type IN ('payment.recorded','payment.refunded','bill.discounted') THEN ${isOwner}
   WHEN e.event_type IN ('ticket.created','ticket.closed','ticket.checkout_locked','bill.split','ticket.reopened') THEN ${canReadTickets}
   WHEN e.event_type IN ('ticket.moved','ticket.merged') THEN ${canReadTickets}
     OR EXISTS(SELECT 1 FROM production_work w WHERE w.location_id=?1 AND w.ticket_id=e.entity_id

@@ -11,6 +11,10 @@ export function TicketList() {
   const { desk, s, t, c, p } = useDesk();
   const merge = s.page === 'merge';
   const list = s.list;
+  const historical = s.query.status === 'CLOSED' && desk.owner && !merge;
+  const [date, setDate] = useState(s.query.date ?? '');
+  const dateValid = date === '' || (/^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    !Number.isNaN(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date);
   if (!list)
     return (
       <>
@@ -19,7 +23,7 @@ export function TicketList() {
       </>
     );
   const offline = !!s.cachedAt;
-  if (!list.businessDay)
+  if (!list.businessDay && !historical)
     return (
       <>
         <Drafts />
@@ -27,6 +31,10 @@ export function TicketList() {
           <Label>{t('closed')}</Label>
           {desk.owner && !offline ? (
             <Action testID="day" icon="branch" label={t('day')} onPress={() => desk.show('day')} />
+          ) : null}
+          {desk.owner && !offline ? (
+            <Action testID="closed-history" secondary icon="history" label={t('closedHistory')}
+              onPress={() => { setDate(''); void desk.tickets({ status: 'CLOSED' }); }} />
           ) : null}
           <Tap id="reload" label={c.refresh} icon="refresh" press={() => void desk.tickets()} />
         </Panel>
@@ -45,18 +53,34 @@ export function TicketList() {
           {t('destination')}
         </Label>
       ) : null}
+      {historical ? (
+        <>
+          <Label bold size={19}>{t('closedHistory')}</Label>
+          <Panel>
+            <Field id="history-date" title={t('businessDate')} value={date} set={setDate}
+              max={10} placeholder="YYYY-MM-DD" />
+            <Action testID="history-date-apply" secondary icon="search" label={t('applyDate')}
+              disabled={!dateValid || s.busy}
+              onPress={() => void desk.tickets({ ...s.query, date: date || undefined })} />
+            <Tap id="history-all-dates" icon="refresh" label={t('allDates')}
+              press={() => { setDate(''); void desk.tickets({ ...s.query, date: undefined }); }} />
+          </Panel>
+          <Tap id="history-open-tickets" icon="back" label={t('openTickets')}
+            press={() => { setDate(''); void desk.tickets(); }} />
+        </>
+      ) : null}
       <Search
         value={s.query.search}
-        label={t('findTicket')}
+        label={t(historical ? 'findReceipt' : 'findTicket')}
         go={(search) => void desk.tickets({ ...s.query, search }, merge)}
       />
-      <Filters
+      {!historical ? <Filters
         active={s.query.status}
         options={options
           .filter((id) => !merge || id !== 'CHECKOUT')
           .map((id) => ({ id, name: id === 'READY' ? t('ready') : c[id] }))}
-        choose={(status) => void desk.tickets({ ...s.query, status: status as Filter | undefined }, merge)}
-      />
+        choose={(status) => void desk.tickets({ ...s.query, date: undefined, status: status as Filter | undefined }, merge)}
+      /> : null}
       {rows.length === 0 ? (
         <Panel>
           <Label tone={p.muted}>{t('noMatch')}</Label>
@@ -87,6 +111,7 @@ export function TicketList() {
             <Label size={12} tone={p.muted}>
               {[
                 number(ticket.ticketNo),
+                historical ? ticket.businessDate : undefined,
                 ticket.guestName,
                 ticket.guestCount ? `${t('people')} ${ticket.guestCount}` : undefined,
               ]
@@ -305,6 +330,7 @@ export function Ticket() {
               <Label size={13} tone={p.muted}>
                 {unit.destinationStationName} · {money(unit.unitPriceLak)}
               </Label>
+              {unit.modifiers?.map(m => <Label key={`${m.groupId}/${m.optionId}`} size={14} tone={p.warning}>{m.groupName}: {m.optionName}</Label>)}
               {unit.note ? (
                 <Label size={14} tone={p.warning}>
                   {unit.note}
@@ -370,7 +396,7 @@ export function Ticket() {
 
 export function TicketActions() {
   const { desk, s, t, locale, checkout } = useDesk();
-  if (s.page === 'tickets' && s.list?.businessDay && !s.cachedAt)
+  if (s.page === 'tickets' && s.list?.businessDay && !s.cachedAt && s.query.status !== 'CLOSED')
     return (
       <BottomBar>
         <Action
