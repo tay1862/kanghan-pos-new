@@ -1,0 +1,109 @@
+name: Android unsigned preproduction
+on:
+  push:
+    branches: [work/preprod-readiness-dec25]
+    paths: [.github/workflows/android-unsigned-preprod.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/work/preprod-readiness-dec25'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      EXPO_PUBLIC_KANGHAN_API_ORIGIN: https://kanghan-pos-preprod.totayk186.workers.dev
+      EXPO_NO_TELEMETRY: "1"
+      WRANGLER_SEND_METRICS: "false"
+      APK_SOURCE_SHA: 62b68fafeb754a7fedaf7afdf6e9c543f5eac313
+      APPLICATION_SOURCE_SHA: 9aadcf6eff5024f96f49d5afd9656674dd17dc46
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 62b68fafeb754a7fedaf7afdf6e9c543f5eac313
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.4.5"
+      - name: Verify pinned source and initialize standard runner JDK
+        run: |
+          test "$(git rev-parse HEAD)" = "$APK_SOURCE_SHA"
+          test -d "$JAVA_HOME_17_X64"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          test -n "$ANDROID_HOME"
+          mkdir -p "$RUNNER_TEMP/kanghan-apk"
+          {
+            printf 'application_source=%s\n' "$APPLICATION_SOURCE_SHA"
+            printf 'checkout=%s\n' "$APK_SOURCE_SHA"
+            printf 'workflow_sha=%s\n' "$GITHUB_SHA"
+            printf 'origin=%s\n' "$EXPO_PUBLIC_KANGHAN_API_ORIGIN"
+          } > "$RUNNER_TEMP/kanghan-apk/build-evidence.txt"
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/mobile check:release
+      - name: Generate native Android project without installing
+        working-directory: apps/mobile
+        run: bunx --no-install expo prebuild --platform android --clean --no-install
+      - name: Remove template signing from release packaging
+        working-directory: apps/mobile/android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path('app/build.gradle')
+          s = p.read_text()
+          matches = list(re.finditer(r'^([ \t]*)signingConfig signingConfigs\.debug\s*$', s, flags=re.M))
+          if len(matches) != 2:
+              raise SystemExit('Expected exactly two template debug signing references; refusing unknown configuration')
+          m = matches[-1]
+          if not re.search(r'release\s*\{[^}]*$', s[:m.start()]):
+              raise SystemExit('Cannot identify the release signing assignment')
+          p.write_text(s[:m.start()] + m.group(1) + '// UNSIGNED; owner signs externally' + s[m.end():])
+          PY
+      - name: Assemble unsigned release APK
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon :app:assembleRelease
+      - name: Verify unsigned APK identity, origin and evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          export APK="$PWD/apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -s "$APK"
+          BIN=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -x "$BIN"
+          AAPT="${BIN%/*}/aapt"
+          test -x "$AAPT"
+          OUT="$RUNNER_TEMP/kanghan-apk"
+          "$AAPT" dump badging "$APK" > "$OUT/package.txt"
+          grep -F "package: name='org.kanghan.pos' versionCode='5' versionName='0.4.0'" "$OUT/package.txt"
+          if "$BIN" verify --verbose --print-certs "$APK" > "$OUT/signature.txt" 2>&1; then
+            echo 'Refusing to transfer a signed or debug-signed APK'
+            exit 1
+          fi
+          grep -F "DOES NOT VERIFY" "$OUT/signature.txt"
+          if grep -E 'Signer #[0-9]+ certificate|Verified using v[1-4] scheme.*: true' "$OUT/signature.txt"; then
+            echo 'Signer material reported; refusing artifact'
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, zipfile, re
+          with zipfile.ZipFile(os.environ['APK']) as z:
+             if any(re.fullmatch(r'META-INF/[^/]+\.(RSA|DSA|EC|SF)', n, flags=re.I) for n in z.namelist()):
+                 raise SystemExit('Signature-like ZIP entry found')
+             bundle = z.read('assets/index.android.bundle')
+             if os.environ['EXPO_PUBLIC_KANGHAN_API_ORIGIN'].encode() not in bundle:
+                 raise SystemExit('Expected preprod origin absent from APK bundle')
+          PY
+          cp "$APK" "$OUT/Kanghan-POS-0.4.0-PREPROD-UNSIGNED.apk"
+          cd "$OUT"
+          sha256sum Kanghan-POS-0.4.0-PREPROD-UNSIGNED.apk > SHA256SUMS.txt
+          printf 'distribution=unsigned, not installable\n' >> build-evidence.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kanghan-preproduction-UNSIGNED
+          path: ${{ runner.temp }}/kanghan-apk/
+          if-no-files-found: error
+          retention-days: 3
