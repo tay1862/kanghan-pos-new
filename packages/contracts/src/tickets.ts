@@ -101,12 +101,23 @@ export const originalSaleReceipt = z.object({
     BigInt(r.tenderedLak) - BigInt(r.cashLak) === BigInt(r.changeLak);
 }, { message: 'Receipt sums do not reconcile.' });
 export type OriginalSaleReceipt = z.infer<typeof originalSaleReceipt>;
+export const originalBillReceipt = originalSaleReceipt.safeExtend({ billId: identifier, billPosition: version });
+export type OriginalBillReceipt = z.infer<typeof originalBillReceipt>;
+export const refundCreditReceipt = z.object({
+  receiptId: z.uuid(), originalReceiptId: z.uuid(), billId: identifier, billPosition: version,
+  ticketId: identifier, ticketNo: version, position: ticketPosition, locationName: z.string(),
+  businessDate: z.iso.date(), originalBusinessDate: z.iso.date(), issuedAt: z.iso.datetime(),
+  cashLak: wholeKip, transferLak: wholeKip, totalLak: wholeKip, reason: z.string().min(1).max(250),
+}).refine(r => r.totalLak > 0 && BigInt(r.totalLak) === BigInt(r.cashLak) + BigInt(r.transferLak));
+export type RefundCreditReceipt = z.infer<typeof refundCreditReceipt>;
 export const receiptCopyInput = z.strictObject({ receiptId: z.uuid() });
 export const receiptCopyRecorded = receiptCopyInput.extend({
   jobId: z.uuid(), outcome: z.literal('UNKNOWN'), requestedAt: z.iso.datetime(),
 });
 export const ticketDetail = summary.extend({
   originalReceipt: originalSaleReceipt.optional(),
+  billReceipts: z.array(originalBillReceipt).optional(),
+  creditReceipts: z.array(refundCreditReceipt).optional(),
   mergedInto: identifier.nullable(),
   mergeTarget: z.object({ ticketId: identifier, ticketNo: version, position: ticketPosition }).optional(),
   moveHistory: z.array(z.object({

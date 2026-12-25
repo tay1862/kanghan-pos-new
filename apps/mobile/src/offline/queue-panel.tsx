@@ -70,7 +70,7 @@ function QueueCard({ job }: { job: Job }) {
               <Label bold>
                 {line.product.names[locale] || line.product.name} × {line.quantity}
               </Label>
-              {line.modifierSnapshot?.map(m => <Label key={m.groupId + '/' + m.optionId} tone={p.muted} size={14}>{m.groupName}: {m.optionName}</Label>)}
+              {line.modifierSnapshot?.map(m => <Label key={`${m.groupId}/${m.optionId}`} tone={p.muted} size={14}>{m.groupName}: {m.optionName}</Label>)}
               {line.note ? (
                 <Label tone={p.muted} size={14}>
                   {line.note}

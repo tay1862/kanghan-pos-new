@@ -26,7 +26,7 @@ bunx --no-install wrangler d1 execute DB --config wrangler.pilot.local.jsonc \
   --remote --file=scripts/check-empty-trial.sql
 ```
 
-ກວດໃຫ້ຖັນ `records` ເປັນ 0 ທັງ 24 ໝວດກ່ອນສ້າງ Owner. ຖ້າພົບຂໍ້ມູນ ໃຫ້ເລືອກ D1 ໃໝ່ຂອງຮອບທົດລອງ.
+ກວດໃຫ້ຖັນ `records` ເປັນ 0 ທັງ 27 ໝວດກ່ອນສ້າງ Owner. ຖ້າພົບຂໍ້ມູນ ໃຫ້ເລືອກ D1 ໃໝ່ຂອງຮອບທົດລອງ.
 
 ## ສ້າງ Owner ຄັ້ງທຳອິດ
 
@@ -68,7 +68,7 @@ curl -fsS "$KANGHAN_ORIGIN/health"
 curl -fsS "$KANGHAN_ORIGIN/manifest.webmanifest"
 ```
 
-ສຳລັບຮ້ານທີ່ອັບເດດ D1 ທີ່ມີຂໍ້ມູນ ໃຫ້ກວດຄິວຄ້າງ, ສຳຮອງຖານ ແລະ ລົງ migrations ຮອດ `0025_receipt_modifiers.sql`. ໃຊ້ Worker secret, HTTPS origin ແລະ ໃບເຊັນແອັບເດີມ. ຫຼັງ deploy ໃຫ້ກວດເຂົ້າລະບົບໃນເວັບດ້ວຍບັນຊີຮ້ານ.
+ສຳລັບຮ້ານທີ່ອັບເດດ D1 ທີ່ມີຂໍ້ມູນ ໃຫ້ກວດຄິວຄ້າງ, ສຳຮອງຖານ ແລະ ລົງ migrations ຮອດ `0026_bill_receipts.sql`. ໃຊ້ Worker secret, HTTPS origin ແລະ ໃບເຊັນແອັບເດີມ. ຫຼັງ deploy ໃຫ້ກວດເຂົ້າລະບົບໃນເວັບດ້ວຍບັນຊີຮ້ານ.
 
 ## iPhone ແລະ iPad ໃຊ້ Safari
 

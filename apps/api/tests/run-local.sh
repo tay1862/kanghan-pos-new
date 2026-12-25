@@ -33,3 +33,4 @@ node probes/discount-refund-history.mjs
 node probes/sales-report.mjs
 node probes/receipts.mjs
 node probes/modifiers.mjs
+node probes/bill-receipts.mjs

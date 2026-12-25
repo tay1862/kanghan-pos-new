@@ -1,4 +1,4 @@
-import { originalSaleReceipt, receiptCopyInput, receiptCopyRecorded, ticketQuery } from '@kanghan/contracts';
+import { originalSaleReceipt, originalBillReceipt, refundCreditReceipt, receiptCopyInput, receiptCopyRecorded, ticketQuery } from '@kanghan/contracts';
 import type { Hono } from 'hono';
 import { ApiError, execute, guard, statement } from '../commands';
 import { type Env, command, input, json, requireRole, uuid } from '../http';
@@ -32,7 +32,7 @@ export function registerTicketReads(app: Hono<Env>) {
     const location = c.get('location');
     const displayNo = /^#?\d+$/.test(search) ? Number(search.replace(/^#/, '')) : 0;
     // Keep ordinary active-ticket reads independent of receipt storage.
-    const receiptSearch = historical ? `OR EXISTS(SELECT 1 FROM sale_receipts r
+    const receiptSearch = historical ? `OR EXISTS(SELECT 1 FROM receipt_document_index r
       WHERE r.location_id=t.location_id AND r.ticket_id=t.id AND r.receipt_id=? COLLATE NOCASE)` : '';
     const [day, page] = await db.batch([
       statement(db, `SELECT id,business_date AS date,status,opened_at AS openedAt
@@ -77,14 +77,21 @@ export function registerTicketReads(app: Hono<Env>) {
     if (!ticket.results.length) throw new ApiError('NOT_FOUND', 404);
     // The receipt is immutable, so a separate read after the ticket detail
     // is safe. No financial table read is required for staff/open tickets.
-    const receipt = ticket.results[0].status === 'CLOSED' && c.get('roles').includes('OWNER')
-      ? await statement(db, `SELECT snapshot_json AS snapshot FROM sale_receipts WHERE location_id=? AND ticket_id=?
-        AND EXISTS(SELECT 1 FROM active_roles r JOIN session s ON s.user_id=r.user_id
-        WHERE r.location_id=? AND r.role='OWNER' AND s.id=? AND s.user_id=? AND s.expires_at>?)`,
-        location, id.data, location, c.get('session'), c.get('actor'), Date.now()).first<{ snapshot: string }>()
-      : null;
+    const readDocuments = ticket.results[0].status === 'CLOSED' && c.get('roles').includes('OWNER');
+    const docs = readDocuments ? await db.batch(
+      (['sale_receipts', 'bill_receipts', 'refund_credit_receipts'] as const).map(table =>
+        statement(db, `SELECT snapshot_json AS snapshot FROM ${table} WHERE location_id=? AND ticket_id=?
+          AND EXISTS(SELECT 1 FROM active_roles r JOIN session s ON s.user_id=r.user_id
+          WHERE r.location_id=? AND r.role='OWNER' AND s.id=? AND s.user_id=? AND s.expires_at>?)`,
+          location,id.data,location,c.get('session'),c.get('actor'),Date.now())),
+    ) as { results: { snapshot: string }[] }[] : undefined;
+    const originalReceipt = docs?.[0].results[0] ? originalSaleReceipt.parse(JSON.parse(docs[0].results[0].snapshot)) : undefined;
+    const billReceipts = docs?.[1].results.map(r => originalBillReceipt.parse(JSON.parse(r.snapshot)))
+      .sort((a,b) => a.billPosition-b.billPosition);
+    const creditReceipts = docs?.[2].results.map(r => refundCreditReceipt.parse(JSON.parse(r.snapshot)))
+      .sort((a,b) => a.issuedAt.localeCompare(b.issuedAt));
     return json(c, {
-      ...ticket.results[0], originalReceipt: receipt ? originalSaleReceipt.parse(JSON.parse(receipt.snapshot)) : undefined,
+      ...ticket.results[0], originalReceipt, billReceipts, creditReceipts,
       mergedInto: target.results[0]?.ticketId ?? null, mergeTarget: target.results[0],
       moveHistory: moves.results.length ? moves.results : undefined,
       portions: portions.results.map(({ namesJson, modifiersJson, ...row }) => {
@@ -101,16 +108,19 @@ export function registerTicketReads(app: Hono<Env>) {
     const cmd = command(c);
     const { receiptId } = await input(c, receiptCopyInput);
     const plan = async () => {
-      const row = await statement(cmd.db, `SELECT receipt_id FROM sale_receipts
-        WHERE location_id=? AND ticket_id=? AND receipt_id=?`, cmd.location, id.data, receiptId).first();
+      const row = await statement(cmd.db, `SELECT receipt_id,document_kind FROM receipt_document_index
+        WHERE location_id=? AND ticket_id=? AND receipt_id=?`, cmd.location, id.data, receiptId).first<{ receipt_id: string; document_kind:'TICKET'|'BILL'|'CREDIT' }>();
       if (!row) throw new ApiError('NOT_FOUND', 404);
       const body = receiptCopyRecorded.parse({ receiptId, jobId: cmd.key, outcome: 'UNKNOWN', requestedAt: cmd.time });
       return {
-        writes: [guard(cmd, 'EXISTS(SELECT 1 FROM sale_receipts WHERE location_id=? AND ticket_id=? AND receipt_id=?)', cmd.location, id.data, receiptId)],
-        event: { action: 'billing.receipt.copy', entity: id.data, version: 1, eventType: 'receipt.copy_requested', body },
+        writes: [guard(cmd, 'EXISTS(SELECT 1 FROM receipt_document_index WHERE location_id=? AND ticket_id=? AND receipt_id=? AND document_kind=?)', cmd.location, id.data, receiptId,row.document_kind)],
+        event: { action: 'billing.receipt.copy', entity: id.data, version: 1, eventType: 'receipt.copy_requested', body, auditAfter:{...body,documentKind:row.document_kind} },
         afterRecord: [
-          statement(cmd.db, `INSERT INTO receipt_print_attempts(location_id,receipt_id,actor_id,command_id,requested_at,outcome)
-            VALUES(?,?,?,?,?,'UNKNOWN')`, cmd.location, receiptId, cmd.actor, cmd.key, cmd.time),
+          row.document_kind === 'TICKET'
+            ? statement(cmd.db, `INSERT INTO receipt_print_attempts(location_id,receipt_id,actor_id,command_id,requested_at,outcome)
+              VALUES(?,?,?,?,?,'UNKNOWN')`, cmd.location, receiptId, cmd.actor, cmd.key, cmd.time)
+            : statement(cmd.db, `INSERT INTO financial_document_print_attempts(location_id,receipt_id,document_kind,actor_id,command_id,requested_at,outcome)
+              VALUES(?,?,?,?,?,?,'UNKNOWN')`, cmd.location, receiptId, row.document_kind, cmd.actor, cmd.key, cmd.time),
           guard(cmd, 'changes()=1'),
         ],
       };

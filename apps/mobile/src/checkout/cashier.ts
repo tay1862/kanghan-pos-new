@@ -118,8 +118,11 @@ export class Cashier {
   private printKey?: { key: string; receiptId: string };
   private printBusy = false;
   async recordReceiptCopy(receiptId: string) {
-    if (this.disposed || this.printBusy || this.blocked ||
-        this.state.account?.ticket.originalReceipt?.receiptId !== receiptId || !this.api.recordReceiptCopy)
+    const ticket = this.state.account?.ticket;
+    const documentIds = [ticket?.originalReceipt?.receiptId, ...(ticket?.billReceipts ?? []).map(r => r.receiptId),
+      ...(ticket?.creditReceipts ?? []).map(r => r.receiptId)];
+    if (this.disposed || this.printBusy || this.blocked || ticket?.status !== 'CLOSED' ||
+        !documentIds.includes(receiptId) || !this.api.recordReceiptCopy)
       throw new Error('Receipt copy unavailable');
     // Preserve the key on an uncertain response. Only a confirmed audit
     // permits opening the system print dialog; payment is not touched.

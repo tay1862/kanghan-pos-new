@@ -167,6 +167,11 @@ export async function refundPlan(c: Command, state: Account, input: RefundInput)
   if (bill.refundedLak) throw new ApiError('REFUND_ALREADY_RECORDED', 409);
   if (!bill.paidLak || bill.paidLak !== bill.subtotalLak)
     throw new ApiError('NOT_FULLY_SETTLED', 409);
+  // A new full reversal must link to the genuine original bill receipt.
+  // Historical sales without safe issuance evidence require reconciliation.
+  const issued = await statement(c.db, 'SELECT 1 FROM bill_receipts WHERE location_id=? AND ticket_id=? AND bill_id=?',
+    c.location,row.id,billId).first();
+  if (!issued) throw new ApiError('BILL_INCONSISTENT',409);
   const postingDay = await statement(c.db,
     "SELECT id FROM business_days WHERE location_id=? AND status='OPEN'", c.location).first<{id:string}>();
   if (!postingDay) throw new ApiError('DAY_CLOSED', 409);

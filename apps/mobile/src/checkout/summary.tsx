@@ -173,7 +173,19 @@ export function Overview({ location }: { location: string }) {
           onPress={() => cashier.begin('close')}
         />
       ) : null}
-      {closed ? <ReceiptPrint account={s.account} location={location} locale={locale} /> : null}
+      {closed ? (
+        <>
+          <ReceiptPrint account={s.account} location={location} locale={locale} />
+          {ticket.billReceipts?.map(receipt => (
+            <ReceiptPrint key={receipt.receiptId} documentId={receipt.receiptId}
+              account={s.account as Account} location={location} locale={locale} />
+          ))}
+          {ticket.creditReceipts?.map(credit => (
+            <ReceiptPrint key={credit.receiptId} documentId={credit.receiptId}
+              account={s.account as Account} location={location} locale={locale} />
+          ))}
+        </>
+      ) : null}
       {sheet.bills.map((bill) => (
         <BillCard key={bill.billId} bill={bill} />
       ))}

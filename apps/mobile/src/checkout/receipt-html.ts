@@ -2,12 +2,13 @@ import type { Locale } from '../copy';
 import { money, number } from '../orders/labels';
 import type { Account } from './gateway';
 import { cashText } from './labels';
-import { originalSaleReceipt } from '@kanghan/contracts';
+import { originalSaleReceipt, originalBillReceipt, refundCreditReceipt } from '@kanghan/contracts';
 
-export type PrintReceiptProps = { account: Account; location: string; locale: Locale };
+export type PrintReceiptProps = { account: Account; location: string; locale: Locale; documentId?: string };
 export const printLabels = {
   lo: {
     print: 'ພິມໃບຮັບເງິນ', preview: 'ເບິ່ງໃບຮັບເງິນເດີມ', title: 'ໃບຮັບເງິນ',
+    bill: 'ບິນ', credit: 'ໃບຄືນເງິນ', original: 'ໃບຮັບເງິນເດີມ', reason: 'ເຫດຜົນ',
     copy: 'ສຳເນົາ · COPY', receiptId: 'ເລກໃບຮັບເງິນ', date: 'ວັນຂາຍ', gross: 'ຍອດກ່ອນຫຼຸດ',
     discount: 'ສ່ວນຫຼຸດ', missing: 'ບໍ່ພົບໃບຮັບເງິນເດີມທີ່ຍືນຢັນໄດ້. ບໍ່ສາມາດອອກໃບແທນ.',
     error: 'ເປີດການພິມບໍ່ໄດ້. ກວດເນັດ, ການອະນຸຍາດໜ້າໃໝ່ ແລະເຄື່ອງພິມ.',
@@ -16,6 +17,7 @@ export const printLabels = {
   },
   th: {
     print: 'พิมพ์ใบรับเงิน', preview: 'ดูใบรับเงินต้นฉบับ', title: 'ใบรับเงิน',
+    bill: 'บิล', credit: 'ใบคืนเงิน', original: 'ใบรับเงินต้นฉบับ', reason: 'เหตุผล',
     copy: 'สำเนา · COPY', receiptId: 'เลขใบรับเงิน', date: 'วันที่ขาย', gross: 'ยอดก่อนลด',
     discount: 'ส่วนลด', missing: 'ไม่พบใบรับเงินต้นฉบับที่ยืนยันได้ ไม่สามารถสร้างใบแทนได้',
     error: 'เปิดการพิมพ์ไม่ได้ ตรวจอินเทอร์เน็ต การอนุญาตหน้าต่างใหม่ และเครื่องพิมพ์',
@@ -24,6 +26,7 @@ export const printLabels = {
   },
   en: {
     print: 'Print receipt', preview: 'View original receipt', title: 'Receipt',
+    bill: 'Bill', credit: 'Refund credit note', original: 'Original receipt', reason: 'Reason',
     copy: 'COPY', receiptId: 'Receipt ID', date: 'Business date', gross: 'Gross subtotal',
     discount: 'Discount', missing: 'The verified original receipt is unavailable. A replacement will not be fabricated.',
     error: 'Unable to open print. Check connectivity, new-window permission and printer support.',
@@ -36,13 +39,37 @@ const escapeHtml = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
-export function receiptHtml({ account, locale }: PrintReceiptProps, fontStyles = '') {
-  const { sheet, ticket } = account;
+export function printDocument({ account, documentId }: PrintReceiptProps) {
+  const ticket = account.ticket;
+  if (!documentId || ticket.originalReceipt?.receiptId === documentId)
+    return ticket.originalReceipt ? { kind: 'TICKET' as const, receipt: ticket.originalReceipt } : undefined;
+  const bill = ticket.billReceipts?.find(r => r.receiptId === documentId);
+  if (bill) return { kind: 'BILL' as const, receipt: bill };
+  const credit = ticket.creditReceipts?.find(r => r.receiptId === documentId);
+  return credit ? { kind: 'CREDIT' as const, receipt: credit } : undefined;
+}
+
+export function printAction(props: PrintReceiptProps, web = false) {
+  const doc = printDocument(props), words = printLabels[props.locale];
+  const action = web ? words.preview : words.print;
+  if (doc?.kind === 'BILL') return {
+    id: `print-bill-receipt-${doc.receipt.billPosition}`, label: `${action} · ${words.bill} ${doc.receipt.billPosition}`,
+  };
+  if (doc?.kind === 'CREDIT') return {
+    id: `print-credit-receipt-${doc.receipt.billPosition}`, label: `${words.credit} · ${words.bill} ${doc.receipt.billPosition}`,
+  };
+  return { id: 'print-receipt', label: action };
+}
+
+export function receiptHtml(props: PrintReceiptProps, fontStyles = '') {
+  const { account, locale } = props, { sheet, ticket } = account;
   if (sheet.status !== 'CLOSED' || sheet.dueLak !== 0 || sheet.ticketId !== ticket.id)
     throw new Error('Print requires a closed ticket');
   // Never reconstruct from current settlement, catalog or refund totals.
-  // Closed historical tickets without an issuance snapshot fail closed.
-  const receipt = originalSaleReceipt.parse(ticket.originalReceipt);
+  const doc = printDocument(props);
+  if (!doc) throw new Error('Original receipt is unavailable');
+  const receipt = doc.kind === 'CREDIT' ? refundCreditReceipt.parse(doc.receipt)
+    : doc.kind === 'BILL' ? originalBillReceipt.parse(doc.receipt) : originalSaleReceipt.parse(doc.receipt);
   if (receipt.ticketId !== ticket.id || receipt.ticketNo !== ticket.ticketNo)
     throw new Error('Receipt does not belong to this ticket');
   const t = cashText(locale), words = printLabels[locale];
@@ -50,7 +77,20 @@ export function receiptHtml({ account, locale }: PrintReceiptProps, fontStyles =
     .toISOString().slice(0, 16).replace('T', ' ')} UTC+07`;
   const row = (label: string, amount: number, bold = false) =>
     `<tr${bold ? ' class="total"' : ''}><td>${escapeHtml(label)}</td><td>${amount < 0 ? '−' : ''}${money(Math.abs(amount))}</td></tr>`;
-  return `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${words.title} ${number(receipt.ticketNo)}</title>
+  const headline = doc.kind === 'CREDIT' ? words.credit : words.title;
+  const child = 'billPosition' in receipt ? ` · ${words.bill} ${receipt.billPosition}` : '';
+  const extra = 'originalReceiptId' in receipt
+    ? `<p>${words.original} · ${escapeHtml(receipt.originalReceiptId)}</p><p>${escapeHtml(receipt.originalBusinessDate)}</p><p>${words.reason} · ${escapeHtml(receipt.reason)}</p>`
+    : '';
+  const rows = 'originalReceiptId' in receipt
+    ? row(t('CASH'), -receipt.cashLak) + row(t('TRANSFER'), -receipt.transferLak) + row(t('returned'), -receipt.totalLak, true)
+    : receipt.lines.map(item => row(`${item.quantity} × ${item.names[locale] || item.name}${item.modifiers.length
+        ? ` · ${item.modifiers.map(m => m.optionName).join(' / ')}` : ''}`, item.unitPriceLak*item.quantity)).join('') +
+      (receipt.discountLak ? row(words.gross,receipt.grossLak)+row(words.discount,-receipt.discountLak) : '') +
+      row(t('total'),receipt.totalLak,true) + row(t('tender'),receipt.tenderedLak) + row(t('change'),receipt.changeLak) +
+      row(t('CASH'),receipt.cashLak) + row(t('TRANSFER'),receipt.transferLak) +
+      (receipt.priorRefundLak ? row(t('returned'),-receipt.priorRefundLak) : '') + row(t('net'),receipt.totalLak,true);
+  return `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${headline} ${number(receipt.ticketNo)}</title>
 <style>${fontStyles}
   @page { margin: 3mm; }
   body { box-sizing:border-box; max-width: 72mm; margin: auto; font: 11px KanghanLao,KanghanThai,sans-serif; color: #000; background:#fff; }
@@ -68,16 +108,8 @@ export function receiptHtml({ account, locale }: PrintReceiptProps, fontStyles =
   .receiptToolbar button { padding:12px; min-height:44px; border-radius:8px; font:inherit; }
   @media print { .receiptToolbar { display:none!important; } }
 </style><header><h1>${escapeHtml(receipt.locationName)}</h1><p class="copy">${words.copy}</p>
-<p>${words.title} · ${number(receipt.ticketNo)} · ${escapeHtml(receipt.position)}</p>
+<p>${headline} · ${number(receipt.ticketNo)} · ${escapeHtml(receipt.position)}${child}</p>
 <p>${words.date} · ${escapeHtml(receipt.businessDate)}</p><p>${escapeHtml(issued)}</p>
-<p>${words.receiptId} · ${escapeHtml(receipt.receiptId)}</p></header>
-<table><tbody>${receipt.lines.map((item) => row(`${item.quantity} × ${item.names[locale] || item.name}${item.modifiers.length ? ` · ${item.modifiers.map(m => m.optionName).join(' / ')}` : ''}`, item.unitPriceLak * item.quantity)).join('')}
-${receipt.discountLak ? row(words.gross, receipt.grossLak) + row(words.discount, -receipt.discountLak) : ''}
-${row(t('total'), receipt.totalLak, true)}
-${row(t('tender'), receipt.tenderedLak)}
-${row(t('change'), receipt.changeLak)}
-${row(t('CASH'), receipt.cashLak)}
-${row(t('TRANSFER'), receipt.transferLak)}
-${receipt.priorRefundLak ? row(t('returned'), -receipt.priorRefundLak) : ''}
-${row(t('net'), receipt.totalLak, true)}</tbody></table></html>`;
+<p>${words.receiptId} · ${escapeHtml(receipt.receiptId)}</p>${extra}</header>
+<table><tbody>${rows}</tbody></table></html>`;
 }

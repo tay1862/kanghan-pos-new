@@ -130,7 +130,7 @@ export function CatalogForm({
         [t.stationChoice, primary ? stationName(primary) : t.noRoute],
       );
       if (JSON.stringify(review.modifierGroups ?? []) !== JSON.stringify(product?.modifierGroups ?? [])) {
-        facts.push([mt('groups'), (review.modifierGroups ?? []).map(g => `${g.name} (${g.minSelections}–${g.maxSelections}): ${g.options.map(o => o.name + ' + ' + kip(o.priceLak)).join(', ')}`).join('\n') || '0']);
+        facts.push([mt('groups'), (review.modifierGroups ?? []).map(g => `${g.name} (${g.minSelections}–${g.maxSelections}): ${g.options.map(o => `${o.name} + ${kip(o.priceLak)}`).join(', ')}`).join('\n') || '0']);
       }
       if (review.imageUrl !== (product?.imageUrl ?? null))
         facts.push([t.image, review.imageUrl ?? t.noPhoto]);

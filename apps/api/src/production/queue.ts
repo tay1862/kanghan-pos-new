@@ -70,7 +70,7 @@ export async function stationQueue(c: C) {
     units: rows.map(({ sortAt: _sortAt, modifiersJson, ...unit }) => {
       // Production needs preparation labels, never addon prices or other financial data.
       const modifiers = JSON.parse(modifiersJson) as { groupName: string; optionName: string }[];
-      const modifierLabels = modifiers.map(m => m.groupName + ": " + m.optionName);
+      const modifierLabels = modifiers.map(m => `${m.groupName}: ${m.optionName}`);
       return { ...unit, ...(modifierLabels.length ? { modifierLabels } : {}) };
     }),
     nextCursor: page.results.length > limit && last ? (legacy ? last.id : `${last.sortAt}|${last.id}`) : null,

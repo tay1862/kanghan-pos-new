@@ -20,8 +20,10 @@ test('same choices merge, distinct choices and notes remain independent after po
 });
 test('price changes keep original selection and remove withdrawn options only with explicit review',()=>{
   let cart=add(empty(),1,p,false,egg);
-  const options=p.modifierGroups?.[0].options ?? [];
-  const latest={...p,modifierGroups:[{...p.modifierGroups![0],options:[{...options[0],priceLak:6000},options[1]]}]};
+  const group=p.modifierGroups?.[0];
+  if (!group) throw new Error('Missing QA modifier group');
+  const options=group.options;
+  const latest={...p,modifierGroups:[{...group,options:[{...options[0],priceLak:6000},options[1]]}]};
   cart=reprice(cart,{catalogVersion:2,categories:[],products:[latest],nextCursor:null});
   expect(amount(cart)).toBe(31000);
   expect(cart.lines[0].previousPrice).toBe(30000);

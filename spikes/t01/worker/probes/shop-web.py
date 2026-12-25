@@ -243,12 +243,19 @@ with sync_playwright() as tools:
     expect(print_page.locator('#print-receipt-copy')).to_be_enabled()
     assert print_page.evaluate('window.__printRequested === true')
     print_page.close()
-    # Full refund after settlement; the original receipt remains 43,750 LAK.
+    with cash.expect_popup() as child_receipt:
+        t('print-bill-receipt-1').click()
+    child_page = child_receipt.value
+    expect(child_page.locator('body')).to_contain_text('ບິນ 1')
+    expect(child_page.locator('body')).to_contain_text('43,750 ₭')
+    child_header = child_page.locator('header').inner_text()
+    child_page.close()
+
     t('history').click()
     t('refund-bill-1').click()
     t('review-refund').click()
     expect(t('cash-confirm')).to_have_count(0)
-    t('input-reason').fill('QA full refund NOT A SALE')
+    t('input-reason').fill('QA NOT A SALE full refund')
     t('review-refund').click()
     t('cash-confirm').click()
     t('cash-next').click()
@@ -256,7 +263,25 @@ with sync_playwright() as tools:
     t('history').click()
     expect(t('refund-bill-1')).to_have_count(0)
     t('cash-back').click()
-    print(f'PASS {engine} full refund requires reason, reverses exactly once, keeps ticket closed.', flush=True)
+    with cash.expect_popup() as credit_receipt:
+        t('print-credit-receipt-1').click()
+    credit_page=credit_receipt.value
+    expect(credit_page.locator('body')).to_contain_text('ໃບຄືນເງິນ')
+    expect(credit_page.locator('body')).to_contain_text('−43,750 ₭')
+    expect(credit_page.locator('body')).to_contain_text('QA NOT A SALE full refund')
+    credit_page.evaluate('window.print = () => { window.__printRequested = true }')
+    with cash.expect_response(lambda r: '/receipt-copy' in r.url) as logged_credit:
+        credit_page.locator('#print-receipt-copy').click()
+    assert logged_credit.value.ok
+    expect(credit_page.locator('#print-receipt-copy')).to_be_enabled()
+    assert credit_page.evaluate('window.__printRequested === true')
+    credit_page.close()
+    with cash.expect_popup() as child_again:
+        t('print-bill-receipt-1').click()
+    expect(child_again.value.locator('header')).to_be_visible()
+    assert child_again.value.locator('header').inner_text() == child_header
+    child_again.value.close()
+    print(f'PASS {engine} per-bill original receipt and separate full refund credit note preview and audited print.',flush=True)
 
     # Complete the remaining kitchen work after the paid close. Then close
     # the business day and use the Owner history entry point with no open day.

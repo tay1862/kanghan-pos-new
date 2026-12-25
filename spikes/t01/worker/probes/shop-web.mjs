@@ -36,6 +36,9 @@ try {
   assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM full_bill_refunds').first('n'), 1, 'One atomic full refund');
   assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM sale_receipts').first('n'), 1, 'One original receipt');
   assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM receipt_print_attempts').first('n'), 1, 'One audited COPY attempt');
+  assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM bill_receipts').first('n'), 1, 'One original bill receipt');
+  assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM refund_credit_receipts').first('n'), 1, 'One linked refund credit');
+  assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM financial_document_print_attempts').first('n'), 1, 'One audited credit COPY attempt');
 } finally {
   await api?.dispose();
   await rm(dir, { recursive: true, force: true });

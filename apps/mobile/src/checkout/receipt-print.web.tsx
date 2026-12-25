@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { Label } from '../orders/components';
 import { Action, useColors } from '../ui';
 import { useTill } from './controls';
-import { type PrintReceiptProps, printLabels, receiptHtml } from './receipt-html';
+import { type PrintReceiptProps, printLabels, receiptHtml, printDocument, printAction } from './receipt-html';
 
 const fonts = [
   ['KanghanLao', 400, require('@expo-google-fonts/noto-sans-lao/400Regular/NotoSansLao_400Regular.ttf')],
@@ -23,7 +23,8 @@ function fontStyles() {
 export function ReceiptPrint(props: PrintReceiptProps) {
   const { cashier } = useTill();
   const p = useColors(), t = printLabels[props.locale];
-  const receipt = props.account.ticket.originalReceipt;
+  const receipt = printDocument(props)?.receipt;
+  const action = printAction(props, true);
   const previewTab = useRef<Window | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => () => {
@@ -81,7 +82,7 @@ export function ReceiptPrint(props: PrintReceiptProps) {
   if (!receipt) return <Label tone={p.muted}>{t.missing}</Label>;
   return (
     <View style={{ gap: 5 }}>
-      <Action testID="print-receipt" icon="bill" label={t.preview} onPress={preview} />
+      <Action testID={action.id} icon="bill" label={action.label} onPress={preview} />
       <Label tone={p.muted}>{t.unknown}</Label>
       {failed ? <Label tone={p.alert}>{t.error}</Label> : null}
     </View>

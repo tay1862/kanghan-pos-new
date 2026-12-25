@@ -631,7 +631,7 @@ const api = {
     '/tickets': {
       get: {
         operationId: 'listTickets', summary: 'List active tickets by position, number or status',
-        description: 'Only an Owner may request status=CLOSED across historical business days. Optionally filter by date and search by receipt ID, position or ticket number.',
+        description: 'Only an Owner may request status=CLOSED across historical business days. Optionally filter by date and search by issued ticket receipt, bill receipt or refund credit ID, position or ticket number.',
         parameters: [location, selectedRole, ...Object.entries(ticketQuery.shape).map(([name, schema]) => ({
           name, in: 'query', required: false, schema: z.toJSONSchema(schema),
         }))],
@@ -653,7 +653,7 @@ const api = {
     '/tickets/{id}': {
       get: {
         operationId: 'readTicket', summary: 'Read the batch timeline and active item subtotal in LAK',
-        description: 'The Owner receives the immutable original sale receipt on closed tickets. Staff receive operational detail only.',
+        description: 'The Owner receives immutable original ticket and bill receipts and separately posted refund credit notes on closed tickets. Staff receive operational detail only.',
         parameters: [location, ticketId, {
           name: 'ordinals', in: 'query', required: false, schema: { const: '1' },
           description: 'Include stable portion numbers within each submitted round.',
@@ -668,7 +668,7 @@ const api = {
     },
     '/tickets/{id}/receipt-copy': {
       post: {
-        operationId: 'recordReceiptCopy', summary: 'Owner records a print COPY attempt (including past days)',
+        operationId: 'recordReceiptCopy', summary: 'Owner records a ticket, bill or credit-note print COPY attempt (including past days)',
         description: 'The original issued receipt is immutable. The system print dialog cannot confirm physical paper, so the outcome is UNKNOWN.',
         parameters: [...mutationHeaders, ticketId, selectedRole],
         requestBody: body(receiptCopyInput, { receiptId: requestId }),

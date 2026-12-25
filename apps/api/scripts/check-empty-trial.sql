@@ -20,6 +20,9 @@ SELECT key AS area, value AS records FROM json_each(json_object(
   'ticket_discount_units', (SELECT COUNT(*) FROM ticket_discount_units),
   'sale_receipts', (SELECT COUNT(*) FROM sale_receipts),
   'receipt_print_attempts', (SELECT COUNT(*) FROM receipt_print_attempts),
+  'bill_receipts', (SELECT COUNT(*) FROM bill_receipts),
+  'refund_credit_receipts', (SELECT COUNT(*) FROM refund_credit_receipts),
+  'financial_document_print_attempts', (SELECT COUNT(*) FROM financial_document_print_attempts),
   'notifications', (SELECT COUNT(*) FROM notifications),
   'audit_logs', (SELECT COUNT(*) FROM audit_logs),
   'outbox_events', (SELECT COUNT(*) FROM outbox_events)

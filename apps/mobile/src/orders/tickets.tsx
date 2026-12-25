@@ -330,7 +330,7 @@ export function Ticket() {
               <Label size={13} tone={p.muted}>
                 {unit.destinationStationName} · {money(unit.unitPriceLak)}
               </Label>
-              {unit.modifiers?.map(m => <Label key={m.groupId + '/' + m.optionId} size={14} tone={p.warning}>{m.groupName}: {m.optionName}</Label>)}
+              {unit.modifiers?.map(m => <Label key={`${m.groupId}/${m.optionId}`} size={14} tone={p.warning}>{m.groupName}: {m.optionName}</Label>)}
               {unit.note ? (
                 <Label size={14} tone={p.warning}>
                   {unit.note}

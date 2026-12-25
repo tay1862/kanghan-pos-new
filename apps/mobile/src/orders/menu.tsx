@@ -119,7 +119,7 @@ export function Catalog() {
                 ) : null}
               </View>
             </Pressable>
-            {choosing?.id === product.id ? <ModifierPicker key={product.id + '/' + products.catalogVersion} product={product} locale={locale}
+            {choosing?.id === product.id ? <ModifierPicker key={`${product.id}/${products.catalogVersion}`} product={product} locale={locale}
               confirm={selection => { desk.add(product, false, selection); choose(undefined); }} cancel={() => choose(undefined)}/> : null}
             </View>
           );
@@ -196,7 +196,7 @@ export function CartLines({ readonly = false }: { readonly?: boolean }) {
                   {orderable(product) ? mt('invalid') : t('unavailable')}
                 </Label>
               ) : null}
-              {line.modifierSnapshot?.map(m=><Label key={m.groupId + '/' + m.optionId} tone={p.muted} size={14}>{m.groupName}: {m.optionName}</Label>)}
+              {line.modifierSnapshot?.map(m=><Label key={`${m.groupId}/${m.optionId}`} tone={p.muted} size={14}>{m.groupName}: {m.optionName}</Label>)}
               {note ? (
                 <View style={{ backgroundColor: p.sand, borderRadius: 6, padding: 4 }}>
                   <Label size={14} bold tone={p.warning}>

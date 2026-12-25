@@ -35,7 +35,7 @@ export function ModifierPicker({ product, locale, initial = [], confirm, cancel 
           onPress={()=>setChosen(old=>selected?old.filter(s=>s.groupId!==g.id||s.optionId!==o.id)
             :[...old.filter(s=>g.maxSelections!==1||s.groupId!==g.id),{groupId:g.id,optionId:o.id}])}
           style={{minHeight:48,borderRadius:9,padding:8,backgroundColor:selected?p.tint:p.mutedSurface,opacity:disabled?0.5:1}}>
-          <Label bold={selected}>{selected?'✓ ':''}{o.name}{o.priceLak ? ' + '+money(o.priceLak):''}</Label>
+          <Label bold={selected}>{selected?'✓ ':''}{o.name}{o.priceLak ? ` + ${money(o.priceLak)}`:''}</Label>
         </Pressable>;
       })}
     </View>)}

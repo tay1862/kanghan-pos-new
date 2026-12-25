@@ -6,7 +6,7 @@ import { View } from 'react-native';
 import { Label } from '../orders/components';
 import { Action, useColors } from '../ui';
 import { useTill } from './controls';
-import { type PrintReceiptProps, printLabels, receiptHtml } from './receipt-html';
+import { type PrintReceiptProps, printLabels, receiptHtml, printDocument, printAction } from './receipt-html';
 
 const fonts = [
   {
@@ -51,7 +51,8 @@ const printFonts = () => {
 export function ReceiptPrint(props: PrintReceiptProps) {
   const t = printLabels[props.locale];
   const { cashier } = useTill();
-  const receipt = props.account.ticket.originalReceipt;
+  const receipt = printDocument(props)?.receipt;
+  const action = printAction(props, false);
   const p = useColors();
   const busy = useRef(false);
   const [printing, setPrinting] = useState(false);
@@ -78,9 +79,9 @@ export function ReceiptPrint(props: PrintReceiptProps) {
   return (
     <View style={{ gap: 5 }}>
       <Action
-        testID="print-receipt"
+        testID={action.id}
         icon="bill"
-        label={t.print}
+        label={action.label}
         disabled={printing}
         onPress={() => void print()}
       />

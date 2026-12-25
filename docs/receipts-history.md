@@ -31,3 +31,25 @@ the checkout success screen; the final sale receipt is issued only at close.
   DPDA M804 paper width/font/connection/10 repeat jobs/paper-out, and applicable
   receipt/tax requirements. Local Chromium renders the template, but cannot
   prove physical hardware, AirPrint support, iOS Bluetooth, or printer success.
+
+## Per-bill and refund documents (0026)
+
+Each actually settled child split bill (or unsplit root bill) has its own original
+receipt with only that bill's allocated items, integer discount, applied cash,
+cash tendered/change and transfer. The immutable aggregate ticket receipt
+remains available. The child receipt ID is its existing immutable bill UUID;
+the ticket summary receipt retains the original close audit UUID.
+
+A new full reversal issues a distinct refund credit note in the same D1
+transaction, with original bill receipt ID, posting date, original business date,
+Owner reason and exact original cash/transfer outflow. The original receipt and
+its source/payment rows stay unchanged. Historic legacy partial refunds are
+retained in payment history, not represented as new invented credit notes.
+A pre-upgrade closed sale missing reconciled original issuance evidence requires
+manual reconciliation before a new reversal, rather than fabricating a credit.
+
+Owner closed-ticket search accepts document IDs for both bill receipts and
+credit notes; after opening checkout, select the respective bill or refund
+credit note. All prints are clearly COPY and audit the selected document ID
+with UNKNOWN physical outcome. The hardware/real-money acceptance gates above
+still apply.

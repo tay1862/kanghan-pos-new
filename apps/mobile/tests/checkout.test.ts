@@ -115,6 +115,30 @@ test('receipt requires an immutable issued snapshot and ignores later refunds an
   account.ticket.originalReceipt.grossLak++;
   expect(() => make(account)).toThrow();
 });
+test('selected bill receipt and linked refund credit render separately', async () => {
+  const { c, api } = await fixture();
+  await cash(c); await commit(c); c.begin('close'); await c.confirm(); await c.confirm(true);
+  const account=await api.load(), ticket=account.ticket, billId=sampleId(), creditId=sampleId();
+  ticket.billReceipts=[{
+    receiptId:billId,billId,billPosition:2,ticketId:ticket.id,ticketNo:ticket.ticketNo,position:ticket.position,
+    locationName:'Kanghan',businessDate:'2026-12-06',issuedAt:'2026-12-06T12:00:00.000Z',
+    grossLak:45000,discountLak:5000,totalLak:40000,cashLak:25000,transferLak:15000,
+    tenderedLak:30000,changeLak:5000,priorRefundLak:0,
+    lines:[{name:'Rice',names:{en:'Rice'},quantity:1,unitPriceLak:45000,modifiers:[]}],
+  }];
+  ticket.creditReceipts=[{
+    receiptId:creditId,originalReceiptId:billId,billId,billPosition:2,ticketId:ticket.id,ticketNo:ticket.ticketNo,
+    position:ticket.position,locationName:'Kanghan',businessDate:'2026-12-07',originalBusinessDate:'2026-12-06',
+    issuedAt:'2026-12-07T10:00:00.000Z',cashLak:25000,transferLak:15000,totalLak:40000,reason:'Returned & corrected',
+  }];
+  const bill=receiptHtml({account,location:'Kanghan',locale:'en',documentId:billId});
+  expect(bill).toContain('Bill 2'); expect(bill).toContain('40,000 ₭'); expect(bill).toContain('Discount');
+  expect(bill).not.toContain(creditId);
+  const credit=receiptHtml({account,location:'Kanghan',locale:'en',documentId:creditId});
+  expect(credit).toContain('Refund credit note'); expect(credit).toContain(creditId); expect(credit).toContain(billId);
+  expect(credit).toContain('−40,000 ₭'); expect(credit).toContain('Returned &amp; corrected');
+  expect(credit).toContain('2026-12-07'); expect(credit).not.toContain('Gross subtotal');
+});
 test('no transfer without verification, changing the details clears it and overpayment is blocked', async () => {
   const { c } = await fixture();
   c.pay(0);

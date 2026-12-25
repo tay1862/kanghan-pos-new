@@ -97,6 +97,7 @@ try {
   const { path } = await settle(legacy, f);
   await legacy.applyMigration('0022_receipts.sql');
   await legacy.applyMigration('0025_receipt_modifiers.sql');
+  await legacy.applyMigration('0026_bill_receipts.sql');
   const original = originalSaleReceipt.parse((await expect(get(path, owner))).originalReceipt);
   assert.equal(original.totalLak, 50000);
   assert.equal(await sql('SELECT COUNT(*) AS n FROM sale_receipts').first('n'), 1);
