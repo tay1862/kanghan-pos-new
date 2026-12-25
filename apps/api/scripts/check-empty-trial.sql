@@ -15,6 +15,11 @@ SELECT key AS area, value AS records FROM json_each(json_object(
   'production_units', (SELECT COUNT(*) FROM production_units),
   'bills', (SELECT COUNT(*) FROM bills),
   'payment_entries', (SELECT COUNT(*) FROM payment_entries),
+  'full_bill_refunds', (SELECT COUNT(*) FROM full_bill_refunds),
+  'ticket_discounts', (SELECT COUNT(*) FROM ticket_discounts),
+  'ticket_discount_units', (SELECT COUNT(*) FROM ticket_discount_units),
+  'sale_receipts', (SELECT COUNT(*) FROM sale_receipts),
+  'receipt_print_attempts', (SELECT COUNT(*) FROM receipt_print_attempts),
   'notifications', (SELECT COUNT(*) FROM notifications),
   'audit_logs', (SELECT COUNT(*) FROM audit_logs),
   'outbox_events', (SELECT COUNT(*) FROM outbox_events)

@@ -3,6 +3,9 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { Button, Choices, Feedback, Field, Label, Review, Title, row } from './controls';
 import type { AdminLabels } from './labels';
+import type { Locale } from '../copy';
+import { modifierText } from '../orders/modifier-labels';
+import { ModifierForm, modifierDraft, modifierInput } from './modifier-form';
 
 type CatalogEntry = Exclude<AdminEntry, { kind: 'staff' }>;
 export type StationEntry = Extract<AdminEntry, { kind: 'station' }>;
@@ -13,6 +16,7 @@ export const kip = (value: number) => `${value.toLocaleString('en-US')} ₭`;
 
 export function CatalogForm({
   t,
+  locale,
   kind,
   item,
   refs,
@@ -23,6 +27,7 @@ export function CatalogForm({
   inspect,
 }: {
   t: AdminLabels;
+  locale: Locale;
   kind: CatalogEntry['kind'];
   item?: CatalogEntry;
   refs: References;
@@ -40,6 +45,8 @@ export function CatalogForm({
   const [thai, setThai] = useState(product?.names.th ?? '');
   const [english, setEnglish] = useState(product?.names.en ?? '');
   const [image, setImage] = useState(product?.imageUrl ?? '');
+  const [groups,setGroups] = useState(modifierDraft(product?.modifierGroups ?? []));
+  const mt = modifierText(locale);
   const [price, setPrice] = useState(product ? String(product.priceLak) : '');
   const [sort, setSort] = useState(category ? String(category.sortOrder) : '0');
   const [categoryId, setCategory] = useState(product?.categoryId ?? '');
@@ -76,6 +83,7 @@ export function CatalogForm({
         names: { th: thai.trim() || undefined, en: english.trim() || undefined },
         categoryId,
         priceLak: whole(price),
+        modifierGroups: modifierInput(groups),
         imageUrl: image.trim() || null,
         primaryStationId: main,
         fallbackStationIds: fallbacks,
@@ -121,6 +129,9 @@ export function CatalogForm({
         [t.categoryChoice, target?.name ?? categoryId],
         [t.stationChoice, primary ? stationName(primary) : t.noRoute],
       );
+      if (JSON.stringify(review.modifierGroups ?? []) !== JSON.stringify(product?.modifierGroups ?? [])) {
+        facts.push([mt('groups'), (review.modifierGroups ?? []).map(g => `${g.name} (${g.minSelections}–${g.maxSelections}): ${g.options.map(o => o.name + ' + ' + kip(o.priceLak)).join(', ')}`).join('\n') || '0']);
+      }
       if (review.imageUrl !== (product?.imageUrl ?? null))
         facts.push([t.image, review.imageUrl ?? t.noPhoto]);
       if (fallbacks.length) facts.push([t.fallback, fallbacks.map(stationName).join(' → ')]);
@@ -209,6 +220,7 @@ export function CatalogForm({
             max={2048}
             editable={!busy}
           />
+          <ModifierForm locale={locale} groups={groups} change={setGroups} busy={busy}/>
           <Choices label={t.categoryChoice}>
             {refs.categories
               .filter((entry) => !entry.archivedAt || entry.id === categoryId)

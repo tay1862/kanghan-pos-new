@@ -1,47 +1,60 @@
 import type { Locale } from '../copy';
 import { money, number } from '../orders/labels';
-import { type Account, liveUnits } from './gateway';
+import type { Account } from './gateway';
 import { cashText } from './labels';
+import { originalSaleReceipt } from '@kanghan/contracts';
 
 export type PrintReceiptProps = { account: Account; location: string; locale: Locale };
 export const printLabels = {
-  lo: { print: 'ພິມໃບຮັບເງິນ', error: 'ເປີດການພິມບໍ່ໄດ້. ກວດບໍລິການພິມໃນ Android.', title: 'ໃບຮັບເງິນ' },
-  th: { print: 'พิมพ์ใบรับเงิน', error: 'เปิดหน้าพิมพ์ไม่ได้ ตรวจบริการพิมพ์บน Android', title: 'ใบรับเงิน' },
+  lo: {
+    print: 'ພິມໃບຮັບເງິນ', preview: 'ເບິ່ງໃບຮັບເງິນເດີມ', title: 'ໃບຮັບເງິນ',
+    copy: 'ສຳເນົາ · COPY', receiptId: 'ເລກໃບຮັບເງິນ', date: 'ວັນຂາຍ', gross: 'ຍອດກ່ອນຫຼຸດ',
+    discount: 'ສ່ວນຫຼຸດ', missing: 'ບໍ່ພົບໃບຮັບເງິນເດີມທີ່ຍືນຢັນໄດ້. ບໍ່ສາມາດອອກໃບແທນ.',
+    error: 'ເປີດການພິມບໍ່ໄດ້. ກວດເນັດ, ການອະນຸຍາດໜ້າໃໝ່ ແລະເຄື່ອງພິມ.',
+    unknown: 'ກວດໃບພິມຈິງກ່ອນພິມຊ້ຳ. ການເປີດໜ້າພິມບໍ່ຢືນຢັນວ່າພິມສຳເລັດ.',
+    retry: 'ບັນທຶກການພິມບໍ່ສຳເລັດ. ກວດເນັດ ແລ້ວລອງອີກຄັ້ງ.',
+  },
+  th: {
+    print: 'พิมพ์ใบรับเงิน', preview: 'ดูใบรับเงินต้นฉบับ', title: 'ใบรับเงิน',
+    copy: 'สำเนา · COPY', receiptId: 'เลขใบรับเงิน', date: 'วันที่ขาย', gross: 'ยอดก่อนลด',
+    discount: 'ส่วนลด', missing: 'ไม่พบใบรับเงินต้นฉบับที่ยืนยันได้ ไม่สามารถสร้างใบแทนได้',
+    error: 'เปิดการพิมพ์ไม่ได้ ตรวจอินเทอร์เน็ต การอนุญาตหน้าต่างใหม่ และเครื่องพิมพ์',
+    unknown: 'ตรวจใบพิมพ์จริงก่อนพิมพ์ซ้ำ การเปิดหน้าพิมพ์ไม่รับรองว่าพิมพ์สำเร็จ',
+    retry: 'บันทึกการพิมพ์ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง',
+  },
   en: {
-    print: 'Print receipt',
-    error: 'Unable to print. Check the Android print service.',
-    title: 'Receipt',
+    print: 'Print receipt', preview: 'View original receipt', title: 'Receipt',
+    copy: 'COPY', receiptId: 'Receipt ID', date: 'Business date', gross: 'Gross subtotal',
+    discount: 'Discount', missing: 'The verified original receipt is unavailable. A replacement will not be fabricated.',
+    error: 'Unable to open print. Check connectivity, new-window permission and printer support.',
+    unknown: 'Check actual paper before printing again. Opening the print dialog does not confirm printing.',
+    retry: 'The print request could not be recorded. Check connectivity and retry.',
   },
 };
 
 const escapeHtml = (text: string) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
-export function receiptHtml({ account, location, locale }: PrintReceiptProps, fontStyles = '') {
+export function receiptHtml({ account, locale }: PrintReceiptProps, fontStyles = '') {
   const { sheet, ticket } = account;
   if (sheet.status !== 'CLOSED' || sheet.dueLak !== 0 || sheet.ticketId !== ticket.id)
     throw new Error('Print requires a closed ticket');
-  const items = new Map<string, { name: string; quantity: number; price: number }>();
-  for (const portion of liveUnits(ticket)) {
-    const name = portion.names[locale] || portion.name;
-    const price = portion.unitPriceLak;
-    const key = JSON.stringify([portion.itemId, name, price]);
-    const row = items.get(key);
-    if (row) row.quantity++;
-    else items.set(key, { name, quantity: 1, price });
-  }
-  const lines = [...items.values()];
-  if (lines.reduce((sum, line) => sum + line.quantity * line.price, 0) !== sheet.itemSubtotalLak)
-    throw new Error('Receipt items do not match the settled amount');
-  const t = cashText(locale);
-  const title = printLabels[locale].title;
+  // Never reconstruct from current settlement, catalog or refund totals.
+  // Closed historical tickets without an issuance snapshot fail closed.
+  const receipt = originalSaleReceipt.parse(ticket.originalReceipt);
+  if (receipt.ticketId !== ticket.id || receipt.ticketNo !== ticket.ticketNo)
+    throw new Error('Receipt does not belong to this ticket');
+  const t = cashText(locale), words = printLabels[locale];
+  const issued = `${new Date(Date.parse(receipt.issuedAt) + 7 * 3_600_000)
+    .toISOString().slice(0, 16).replace('T', ' ')} UTC+07`;
   const row = (label: string, amount: number, bold = false) =>
     `<tr${bold ? ' class="total"' : ''}><td>${escapeHtml(label)}</td><td>${amount < 0 ? '−' : ''}${money(Math.abs(amount))}</td></tr>`;
-  return `<!doctype html><html lang="${locale}"><meta charset="utf-8"><title>${title}</title>
+  return `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${words.title} ${number(receipt.ticketNo)}</title>
 <style>${fontStyles}
   @page { margin: 3mm; }
-  body { max-width: 72mm; margin: auto; font: 11px KanghanLao,KanghanThai,sans-serif; color: #000; }
-  header { text-align: center; border-bottom: 1px solid; padding: 2mm 0; }
+  body { box-sizing:border-box; max-width: 72mm; margin: auto; font: 11px KanghanLao,KanghanThai,sans-serif; color: #000; background:#fff; }
+  header { text-align: center; border-bottom: 1px solid; padding: 2mm 0; overflow-wrap:anywhere; }
   h1 { font-size: 15px; margin: 0 0 1mm; }
   p { margin: 0; }
   table { width: 100%; border-collapse: collapse; margin-top: 2mm; }
@@ -50,10 +63,21 @@ export function receiptHtml({ account, location, locale }: PrintReceiptProps, fo
   td:first-child { padding-right: 2mm; }
   td:last-child { text-align: right; white-space: nowrap; }
   .total { border-top: 1px solid; font-weight: 700; }
-</style><header><h1>${escapeHtml(location)}</h1><p>${title} · ${number(ticket.ticketNo)}</p></header>
-<table><tbody>${lines.map((item) => row(`${item.quantity} × ${item.name}`, item.price * item.quantity)).join('')}
-${row(t('total'), sheet.itemSubtotalLak, true)}
-${row(t('paid'), sheet.paidLak)}
-${sheet.refundedLak ? row(t('returned'), -sheet.refundedLak) : ''}
-${row(t('net'), sheet.netLak, true)}</tbody></table></html>`;
+  .copy { font-weight: 700; letter-spacing:.4px; }
+  .receiptToolbar { display:flex; flex-direction:column; gap:8px; margin:12px 0; font-size:12px; line-height:1.45; }
+  .receiptToolbar button { padding:12px; min-height:44px; border-radius:8px; font:inherit; }
+  @media print { .receiptToolbar { display:none!important; } }
+</style><header><h1>${escapeHtml(receipt.locationName)}</h1><p class="copy">${words.copy}</p>
+<p>${words.title} · ${number(receipt.ticketNo)} · ${escapeHtml(receipt.position)}</p>
+<p>${words.date} · ${escapeHtml(receipt.businessDate)}</p><p>${escapeHtml(issued)}</p>
+<p>${words.receiptId} · ${escapeHtml(receipt.receiptId)}</p></header>
+<table><tbody>${receipt.lines.map((item) => row(`${item.quantity} × ${item.names[locale] || item.name}${item.modifiers.length ? ` · ${item.modifiers.map(m => m.optionName).join(' / ')}` : ''}`, item.unitPriceLak * item.quantity)).join('')}
+${receipt.discountLak ? row(words.gross, receipt.grossLak) + row(words.discount, -receipt.discountLak) : ''}
+${row(t('total'), receipt.totalLak, true)}
+${row(t('tender'), receipt.tenderedLak)}
+${row(t('change'), receipt.changeLak)}
+${row(t('CASH'), receipt.cashLak)}
+${row(t('TRANSFER'), receipt.transferLak)}
+${receipt.priorRefundLak ? row(t('returned'), -receipt.priorRefundLak) : ''}
+${row(t('net'), receipt.totalLak, true)}</tbody></table></html>`;
 }

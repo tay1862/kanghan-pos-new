@@ -1,3 +1,4 @@
+import { modifierSnapshot } from './modifiers.ts';
 import { z } from 'zod';
 
 const wholeKip = z.number().int().nonnegative();
@@ -45,7 +46,8 @@ export const ticketQuery = z.strictObject({
   after: z.coerce.number().int().nonnegative().default(0),
   search: z.string().trim().refine(value => [...value].length <= 80 && !/\p{Cc}/u.test(value)).default(''),
   status: z.enum(['OPEN', 'BILL_REQUESTED', 'CHECKOUT', 'READY', 'CLOSED']).optional(),
-});
+  date: z.iso.date().optional(),
+}).refine(q => !q.date || q.status === 'CLOSED', { message: 'A business date is available only for closed-ticket history.' });
 
 const day = z.object({ id: identifier, date: z.iso.date(), status: z.literal('OPEN') });
 export const openedDay = day.extend({ openingFloatLak: wholeKip });
@@ -63,6 +65,7 @@ export const ticketCreated = z.object({
 });
 const summary = ticketCreated.extend({
   guestName: z.string().nullable(),
+  businessDate: z.iso.date().optional(),
   createdAt: z.iso.datetime(),
   itemSubtotalLak: wholeKip,
   samePositionCount: z.number().int().nonnegative(),
@@ -74,7 +77,36 @@ export const ticketList = z.object({
   tickets: z.array(summary),
   nextCursor: z.number().int().positive().nullable(),
 });
+// Original settled sale receipt; later refund totals never change this document.
+export const originalSaleReceipt = z.object({
+  receiptId: z.uuid(), ticketId: identifier, ticketNo: version, position: ticketPosition,
+  locationName: z.string(), businessDate: z.iso.date(), issuedAt: z.iso.datetime(),
+  grossLak: wholeKip, discountLak: wholeKip, totalLak: wholeKip,
+  cashLak: wholeKip, transferLak: wholeKip, tenderedLak: wholeKip,
+  changeLak: wholeKip, priorRefundLak: wholeKip,
+  lines: z.array(z.object({
+    name: z.string(), names: z.record(z.string(), z.string()),
+    quantity: z.number().int().positive(), unitPriceLak: wholeKip,
+    modifiers: z.array(z.object({
+      groupId: identifier, groupName: z.string(), optionId: identifier,
+      optionName: z.string(), priceLak: wholeKip,
+    })).default([]),
+  })).min(1),
+}).refine(r => {
+  // BigInt avoids unsafe floating-point sums when guarding large integer kip values.
+  const sum = r.lines.reduce((n, row) => n + BigInt(row.quantity) * BigInt(row.unitPriceLak), 0n);
+  return sum === BigInt(r.grossLak) &&
+    BigInt(r.grossLak) - BigInt(r.discountLak) === BigInt(r.totalLak) &&
+    BigInt(r.cashLak) + BigInt(r.transferLak) - BigInt(r.priorRefundLak) === BigInt(r.totalLak) &&
+    BigInt(r.tenderedLak) - BigInt(r.cashLak) === BigInt(r.changeLak);
+}, { message: 'Receipt sums do not reconcile.' });
+export type OriginalSaleReceipt = z.infer<typeof originalSaleReceipt>;
+export const receiptCopyInput = z.strictObject({ receiptId: z.uuid() });
+export const receiptCopyRecorded = receiptCopyInput.extend({
+  jobId: z.uuid(), outcome: z.literal('UNKNOWN'), requestedAt: z.iso.datetime(),
+});
 export const ticketDetail = summary.extend({
+  originalReceipt: originalSaleReceipt.optional(),
   mergedInto: identifier.nullable(),
   mergeTarget: z.object({ ticketId: identifier, ticketNo: version, position: ticketPosition }).optional(),
   moveHistory: z.array(z.object({
@@ -84,7 +116,7 @@ export const ticketDetail = summary.extend({
     originalTicketId: identifier,
     batchId: identifier, submittedAt: z.iso.datetime(), itemId: identifier, productId: identifier,
     name: z.string(), names: z.record(z.string(), z.string()), quantity: z.number().int().positive(),
-    categoryId: identifier.nullable(), categoryName: z.string().nullable(), unitPriceLak: wholeKip, note: z.string(),
+    categoryId: identifier.nullable(), categoryName: z.string().nullable(), unitPriceLak: wholeKip, note: z.string(), modifiers: modifierSnapshot.optional(),
     unitId: identifier, ordinal: z.number().int().positive(), batchOrdinal: z.number().int().positive().optional(), stationId: identifier,
     destinationStationId: identifier, destinationStationName: z.string(),
     status: z.enum(['PENDING', 'PREPARING', 'READY', 'CANCELLED']), version,

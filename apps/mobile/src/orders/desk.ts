@@ -1,9 +1,11 @@
+import type { ModifierSelection } from '@kanghan/contracts';
 import { OrderQueue, type QueueView } from '../offline/queue';
 import { maxAge } from '../offline/storage';
 import { orderFor, queued, type DraftRecord, type Job, type Shelf } from '../offline/archive';
 import { OrderReads, type Page as PageResult } from '../offline/reads';
 import {
   type DayBook,
+  type SalesReportQuery,
   closeDayInput,
   type MenuPage,
   type MenuProduct,
@@ -13,7 +15,7 @@ import {
   openDayInput,
 } from '@kanghan/contracts';
 import { ClientError } from '../api';
-import { type Basket, add, edit, empty, makeBody, reprice, splitOne } from './basket';
+import { type Basket, add, edit, editModifiers, empty, makeBody, reprice, splitOne } from './basket';
 import {
   type Change,
   type Detail,
@@ -381,29 +383,62 @@ export class Desk {
       throw error;
     }
   }
+  get canReadSalesReport() {
+    return this.owner && !!this.api.salesReport;
+  }
+  async readSalesReport(query: SalesReportQuery) {
+    if (this.disposed || !this.owner || this.state.page !== 'closing' || !this.api.salesReport)
+      throw new OrderIssue('FORBIDDEN');
+    try {
+      return await this.api.salesReport(query);
+    } catch (e) {
+      // Report reads do not change the day-close form or block review. A
+      // revoked session still requires the same global authorization recovery.
+      if (e instanceof ClientError && (e.code === 'expired' || e.code === 'denied')) this.error(e);
+      throw e;
+    }
+  }
   async closing() {
     if (!this.owner || !this.api.dayBook || this.blocked || this.state.cart.lines.length) return;
     this.visit('closing', { ticket: undefined, cachedAt: undefined, dayBook: undefined, needsReview: false });
-    await this.read(async () => this.set({ dayBook: await this.api.dayBook?.() }));
+    await this.read(async () => {
+      const drafts = await this.shelf?.list();
+      this.set({ dayBook: await this.api.dayBook?.(), drafts });
+    });
   }
 
-  async closeDay(counted: string, reason: string) {
+  async closeDay(counted: string, reason: string, queuesReconciled: boolean) {
     const { dayBook, page, outbox } = this.state;
     const day = dayBook?.current;
     if (
       !this.owner ||
       page !== 'closing' ||
       !day ||
+      !queuesReconciled ||
       day.openTickets ||
       day.pendingPortions ||
       outbox?.jobs.some((job) => job.day === day.id)
     )
       return;
     if (!/^\d+$/.test(counted)) return this.bad();
+    // The local shelf may change after review. Recheck it immediately before close.
+    try {
+      const drafts = await this.shelf?.list();
+      if (drafts?.some((draft) => draft.day === day.id)) {
+        this.set({ drafts });
+        return;
+      }
+    } catch {
+      this.set({ problem: 'storage' });
+      return;
+    }
+    if (this.blocked || this.state.dayBook?.current?.id !== day.id ||
+      this.state.dayBook.current.revision !== day.revision || this.state.page !== 'closing') return;
     const parsed = closeDayInput.safeParse({
       id: day.id,
       expectedRevision: day.revision,
       countedCashLak: Number(counted),
+      queuesReconciled,
       reason: reason.trim() || undefined,
     });
     if (!parsed.success) return this.bad();
@@ -440,7 +475,10 @@ export class Desk {
         throw e;
       }
       const page = result.value;
-      const append = more && previous && previous.businessDay?.id === page.businessDay?.id;
+      const append = more && previous &&
+        (query.status === 'CLOSED' || previous.businessDay?.id === page.businessDay?.id);
+      // Closed-ticket history spans dates. Its globally increasing ticket-number
+      // cursor is independent of which business day happens to be open today.
       if (append) page.tickets = unique([...previous.tickets, ...page.tickets]);
       if (merge && this.state.ticket?.businessDayId !== page.businessDay?.id)
         throw new OrderIssue('DAY_CLOSED');
@@ -585,7 +623,7 @@ export class Desk {
       this.persist(next);
     });
   }
-  add(product: MenuProduct, separate = false) {
+  add(product: MenuProduct, separate = false, modifiers: ModifierSelection = []) {
     if (
       this.blocked ||
       this.state.needsReview ||
@@ -597,7 +635,7 @@ export class Desk {
     if (!separate && !menu?.products.includes(product)) return;
     if (separate && !cart.lines.some((row) => row.product === product)) return;
     try {
-      const next = add(cart, separate ? cart.version : (menu?.catalogVersion ?? 0), product, separate);
+      const next = add(cart, separate ? cart.version : (menu?.catalogVersion ?? 0), product, separate, modifiers);
       this.set({ cart: next, problem: undefined, checkDraft: this.stale });
       this.persist(next);
     } catch (e) {
@@ -618,6 +656,16 @@ export class Desk {
       this.persist(cart);
     } catch (e) {
       this.error(e);
+    }
+  }
+  editModifiers(index: number, modifiers: ModifierSelection) {
+    if (this.blocked || !this.state.ticket || !['cart', 'menu'].includes(this.state.page)) return;
+    try {
+      const cart = editModifiers(this.state.cart, index, modifiers);
+      this.set({ cart, problem: undefined, checkDraft: this.stale });
+      this.persist(cart);
+    } catch (error) {
+      this.error(error);
     }
   }
   splitPortion(lineId: number) {
@@ -654,7 +702,7 @@ export class Desk {
       case 'day':
       case 'new':
       case 'detail':
-        return void this.tickets();
+        return void this.tickets(this.state.query.status === 'CLOSED' ? this.state.query : {});
       case 'queueReview':
         return this.visit('cart');
       case 'confirm':

@@ -1,11 +1,12 @@
 import type { DayBook } from '@kanghan/contracts';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { Amount, Rule } from '../checkout/controls';
 import type { Locale } from '../copy';
 import { Action } from '../ui';
 import { Field, Label, Panel, Tap, useDesk } from './components';
 import { money } from './labels';
+import { SalesReportPanel } from './sales-report';
 
 const labels = {
   cash: ['ເງິນສົດສຸດທິ', 'เงินสดสุทธิ', 'Net cash sales'],
@@ -20,6 +21,8 @@ const labels = {
   review: ['ກວດຍອດກ່ອນປິດ', 'ตรวจยอดก่อนปิด', 'Review closing totals'],
   confirm: ['ຢືນຢັນປິດມື້ຂາຍ', 'ยืนยันปิดวันขาย', 'Confirm day close'],
   closed: ['ປິດມື້ຂາຍແລ້ວ', 'ปิดวันขายแล้ว', 'Business day closed'],
+  queueCheck: ['ຂ້ອຍກວດທຸກເຄື່ອງແລ້ວ: ສົ່ງອໍເດີຄົບ ແລະບໍ່ມີຄິວຄ້າງ', 'ตรวจทุกเครื่องแล้ว: ส่งออเดอร์ครบและไม่มีคิวค้าง', 'I checked every device: all orders sent and no queues or drafts remain'],
+  queueHelp: ['ເຊີເວີບໍ່ສາມາດເຫັນຄິວໃນເຄື່ອງອອບລາຍ; ຖ້າກວດບໍ່ໄດ້ ຢ່າປິດມື້.', 'เซิร์ฟเวอร์มองไม่เห็นคิวบนเครื่องออฟไลน์ หากตรวจไม่ได้ อย่าปิดวัน', 'The server cannot see an offline device’s queue. Do not close if any device is unverified.'],
   previous: ['ຍອດມື້ກ່ອນ', 'ยอดวันก่อน', 'Recent closing totals'],
 } as const;
 
@@ -33,11 +36,13 @@ function ClosingForm({ day }: { day: NonNullable<DayBook['current']> }) {
   const [counted, count] = useState('');
   const [reason, explain] = useState('');
   const [review, setReview] = useState(false);
+  const [queuesReconciled, reconcile] = useState(false);
   const amount = Number(counted);
   const valid = /^\d+$/.test(counted) && Number.isSafeInteger(amount);
   const difference = amount - day.expectedCashLak;
   const queued = s.outbox?.jobs.filter((job) => job.day === day.id).length ?? 0;
-  const ready = !day.openTickets && !day.pendingPortions && !queued;
+  const drafts = s.drafts?.filter((draft) => draft.day === day.id).length ?? 0;
+  const ready = !day.openTickets && !day.pendingPortions && !queued && !drafts;
 
   return (
     <>
@@ -63,9 +68,9 @@ function ClosingForm({ day }: { day: NonNullable<DayBook['current']> }) {
               {d('kitchen')} · {day.pendingPortions}
             </Label>
           ) : null}
-          {queued ? (
+          {queued || drafts ? (
             <Label tone={p.warning}>
-              {t('orderQueue')} · {queued}
+              {t('orderQueue')} · {Math.max(queued, drafts)}
             </Label>
           ) : null}
           <Tap id="day-check-work" icon="bill" label={t('board')} press={() => void desk.tickets()} />
@@ -100,14 +105,26 @@ function ClosingForm({ day }: { day: NonNullable<DayBook['current']> }) {
           ) : null}
           {review ? (
             <>
+              <Pressable
+                testID="day-queues-reconciled"
+                accessibilityRole="checkbox"
+                aria-checked={queuesReconciled}
+                accessibilityState={{ checked: queuesReconciled, disabled: s.busy }}
+                disabled={s.busy}
+                onPress={() => reconcile((checked) => !checked)}
+                style={{ borderWidth: 1, borderColor: queuesReconciled ? p.accent : p.line, padding: 12, minHeight: 48, borderRadius: 12, gap: 6 }}
+              >
+                <Label bold>{queuesReconciled ? '☑ ' : '☐ '}{d('queueCheck')}</Label>
+                <Label tone={p.muted}>{d('queueHelp')}</Label>
+              </Pressable>
               <Action
                 testID="confirm-day-close"
                 icon="lock"
                 label={d('confirm')}
-                disabled={s.busy || !!s.problem}
-                onPress={() => void desk.closeDay(counted, difference ? reason : '')}
+                disabled={!queuesReconciled || s.busy || !!s.problem}
+                onPress={() => void desk.closeDay(counted, difference ? reason : '', queuesReconciled)}
               />
-              <Tap id="change-day-cash" icon="back" label={c.back} press={() => setReview(false)} />
+              <Tap id="change-day-cash" icon="back" label={c.back} press={() => { setReview(false); reconcile(false); }} />
             </>
           ) : (
             <Action
@@ -115,7 +132,7 @@ function ClosingForm({ day }: { day: NonNullable<DayBook['current']> }) {
               icon="check"
               label={d('review')}
               disabled={!valid || (difference !== 0 && !reason.trim()) || s.busy || !!s.problem}
-              onPress={() => setReview(true)}
+              onPress={() => { reconcile(false); setReview(true); }}
             />
           )}
           {s.problem ? (
@@ -161,6 +178,9 @@ export function DayClosing() {
               <Label size={15} bold>
                 {day.date}
               </Label>
+              <Amount label={d('cash')} value={day.cashPaidLak - day.cashRefundedLak} />
+              <Amount label={d('transfer')} value={day.transferPaidLak - day.transferRefundedLak} />
+              <Amount label={d('expected')} value={day.expectedCashLak} />
               <Amount label={d('counted')} value={day.countedCashLak} />
               <Label tone={day.varianceLak ? p.warning : p.muted}>
                 {d('difference')} · {money(day.varianceLak)}
@@ -170,6 +190,7 @@ export function DayClosing() {
           ))}
         </View>
       ) : null}
+      <SalesReportPanel today={book.today} />
     </>
   );
 }

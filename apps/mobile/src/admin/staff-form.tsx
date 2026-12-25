@@ -97,16 +97,20 @@ export function StaffForm({
   if (review) {
     const facts: [string, string][] = [[t.username, username]];
     if (!reset) {
-      facts.push([
-        t.staff,
-        roles.map((role) => (role === 'STAFF' ? t.staffRole : t.productionRole)).join(' · '),
-      ]);
-      if (producing)
-        facts.push([
-          t.assignments,
-          assigned.map((id) => stations.find((station) => station.id === id)?.name ?? id).join(' · '),
-        ]);
-      if (item) facts.push([t.editStaff, enabled ? t.active : t.inactive]);
+      // Show the approved transition, not merely the proposed value. An empty
+      // station list is material when revoking production access.
+      const roleText = (values: StaffRole[]) =>
+        values.map((role) => (role === 'STAFF' ? t.staffRole : t.productionRole)).join(' · ') || t.none;
+      const stationText = (values: string[]) =>
+        values.map((id) => stations.find((station) => station.id === id)?.name ?? id).join(' · ') || t.none;
+      const add = (label: string, next: string, prior?: string) => {
+        if (prior !== undefined) facts.push([`${label} · ${t.before}`, prior]);
+        facts.push([prior === undefined ? label : `${label} · ${t.after}`, next]);
+      };
+      add(t.staff, roleText(roles), item ? roleText(item.roles) : undefined);
+      if (producing || item?.roles.includes('PRODUCTION'))
+        add(t.assignments, stationText(assignments.stationIds), item ? stationText(item.stationIds) : undefined);
+      if (item) add(t.status, enabled ? t.active : t.inactive, item.active ? t.active : t.inactive);
     }
     return (
       <Review
@@ -142,6 +146,7 @@ export function StaffForm({
           <View style={row}>
             <Button
               id="admin-role-staff"
+              toggle
               label={t.staffRole}
               selected={roles.includes('STAFF')}
               disabled={busy}
@@ -149,6 +154,7 @@ export function StaffForm({
             />
             <Button
               id="admin-role-production"
+              toggle
               label={t.productionRole}
               selected={producing}
               disabled={busy}
@@ -163,6 +169,7 @@ export function StaffForm({
                   <Button
                     key={station.id}
                     id={`admin-assign-${station.id}`}
+                    toggle
                     label={station.name + (!station.active ? ` · ${t.inactive}` : '')}
                     selected={assigned.includes(station.id)}
                     disabled={busy || (!station.active && !assigned.includes(station.id))}
@@ -184,6 +191,7 @@ export function StaffForm({
             <View style={row}>
               <Button
                 id="admin-enabled"
+                toggle
                 label={t.active}
                 selected={enabled}
                 disabled={busy}
@@ -191,6 +199,7 @@ export function StaffForm({
               />
               <Button
                 id="admin-disabled"
+                toggle
                 label={t.inactive}
                 selected={!enabled}
                 disabled={busy}

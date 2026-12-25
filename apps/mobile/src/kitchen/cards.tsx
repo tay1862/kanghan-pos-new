@@ -46,6 +46,7 @@ function Portion({ unit, review, now }: { unit: Unit; review: boolean; now: numb
             </Label>
           </View>
         </View>
+        {unit.modifierLabels?.length ? <Label bold size={14} tone={p.warning}>{unit.modifierLabels.join('\n')}</Label> : null}
         {unit.note ? (
           <View
             style={{

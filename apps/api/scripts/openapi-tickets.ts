@@ -2,15 +2,15 @@ import {
   productionStations, availabilityInput, availabilityQuery, availabilityPage, availabilityChanged,
   adminAck, adminChange, adminPage, adminQuery, adminReceipt,
   catalogQuery, menuPage, mobileAck, mobileSignIn, mobileIdentity, venueRole, signedSession,
-  closeDayInput, closedDay, dayBook,
+  closeDayInput, closedDay, dayBook, salesReport, salesReportDimension,
   closeTicketInput, paymentHistory, paymentInput, paymentQuote, paymentRecorded, refundInput, refundRecorded, settlement, settlementWithPortions, ticketClosed,
-  billSummary, checkoutInput, splitInput, splitPreview,
+  billSummary, checkoutInput, discountInput, splitInput, splitPreview,
   deviceInput, deviceRevoked, deviceSaved, inboxPage, inboxQuery, noticeDetail, noticeRead,
   replayFrame, replayQuery, socketGrant, syncSnapshot,
   billRequested, createTicketInput, mergeTicketsInput, moveTicketInput, openedDay, openDayInput, orderSubmitted,
   bulkTransitioned, bulkTransitionInput, ownerVoidInput, reroutedUnit, rerouteInput, routeOptions, stationQuery, stationQueue,
   transitionedUnit, transitionInput, unitHistory, voidedUnits, voidInput,
-  requestBillInput, submitOrderInput, ticketCreated, ticketDetail, ticketList, ticketMoved, ticketQuery, ticketsMerged,
+  requestBillInput, submitOrderInput, ticketCreated, ticketDetail, ticketList, ticketMoved, ticketQuery, ticketsMerged, receiptCopyInput, receiptCopyRecorded,
 } from '@kanghan/contracts';
 import { z } from 'zod';
 
@@ -348,6 +348,14 @@ const billingPaths = {
       responses: {...billingWrite,200:success('Locked',billSummary,{...single,version:3,status:'CHECKOUT'})},
     },
   },
+  '/tickets/{id}/discount': {
+    post: {
+      operationId: 'ticketDiscount', summary: 'Owner sets or removes a ticket-wide discount before any payment',
+      description: 'Whole LAK or basis points (1250 = 12.5%). Reason and current checkout version required. Amount is allocated to immutable portion prices in stable unit-ID order; reopening requires a new review.',
+      parameters: [...mutationHeaders,ticketId,selectedRole],requestBody:body(discountInput,{expectedVersion:3,mode:'PERCENT',basisPoints:1250,reason:'QA promotion'}),
+      responses: {...billingWrite,422:failure('Discount exceeds gross subtotal.', 'INVALID_DISCOUNT'),200:success('Saved discounted bills',billSummary,{...single,version:4,status:'CHECKOUT',discountLak:6250,bills:[{...single.bills[0],grossLak:50000,discountLak:6250,subtotalLak:43750}]})},
+    },
+  },
   '/tickets/{id}/split/preview': {
     post: {
       operationId: 'previewBillSplit', summary: 'Owner checks a complete portion partition without a write or reservation',
@@ -430,13 +438,13 @@ const paymentPaths = {
   },
   '/tickets/{id}/refunds': {
     post: {
-      operationId:'refundPayment',summary:'Owner records a refund against one original method with a reason',
-      description:'Before close, reversing credit restores the outstanding amount. After close, the refund reduces net proceeds and the ticket stays closed. The original day must be open.',
+      operationId:'refundPayment',summary:'Owner records one full refund of an original closed bill',
+      description:'Cash and transfer are derived from original applied tenders. No amount or method override. One refund per paid closed bill; current open business day receives the outflow, original sale stays closed. Transfer requires a unique manually verified reference.',
       parameters:[...mutationHeaders,ticketId,selectedRole],
-      requestBody:body(refundInput,{expectedVersion:5,paymentId,method:'CASH',amountLak:5000,reason:'ຄືນຄ່າອາຫານ'}),
-      responses:{...paymentErrors,422:failure('Refund exceeds the remaining credit on this method.','REFUND_EXCEEDS_BALANCE'),
+      requestBody:body(refundInput,{expectedVersion:5,billId,reference:'REFUND-2026',verifiedByOwner:true,reason:'ຄືນຄ່າອາຫານ'}),
+      responses:{...paymentErrors,422:failure('Transfer refund requires manual verification.','VERIFY'),
         200:success('Refund recorded',refundRecorded,{ticketId:ticket.id,billId,entryId,version:6,status:'CLOSED',
-          paymentId,method:'CASH',amountLak:5000,refundableLak:10000,billDueLak:0,ticketDueLak:0})},
+          cashLak:15000,transferLak:35000,amountLak:50000,postingBusinessDayId:ticket.businessDayId,billDueLak:0,ticketDueLak:0})},
     },
   },
   '/tickets/{id}/close': {
@@ -583,6 +591,24 @@ const api = {
           409: failure('Day already opened or command changed.', 'BUSINESS_DAY_CONFLICT') },
       },
     },
+    '/reports/sales': {
+      get: {
+        operationId: 'salesReport', summary: 'Owner sales and receipt totals by original and posting business day',
+        description: 'Scope is selected location or current-session Owner locations in the selected organization. Historical closing figures use saved immutable snapshots. Business date range is inclusive and limited to 31 days.',
+        parameters: [location, selectedRole,
+          {name:'from',in:'query',required:true,schema:{type:'string',format:'date'}},
+          {name:'to',in:'query',required:true,schema:{type:'string',format:'date'}},
+          {name:'scope',in:'query',schema:{type:'string',enum:['LOCATION','AUTHORIZED'],default:'LOCATION'}},
+          {name:'dimension',in:'query',schema:z.toJSONSchema(salesReportDimension)},
+        ],
+        responses: { ...common, 200: success('Owner-only distinct sales, payments, refunds and balance summaries.',salesReport,{
+          from:day.date,to:day.date,scope:'LOCATION',dimension:'PRODUCT',taxStatus:'NOT_CONFIGURED',
+          totals:{grossSalesLak:0,discountLak:0,netSalesLak:0,cashPaidLak:0,cashRefundedLak:0,transferPaidLak:0,
+            transferRefundedLak:0,closedTickets:0,settledBills:0,paymentEntries:0,refundEntries:0,outstandingLak:0},
+          locations:[],days:[],breakdown:[],breakdownTruncated:false,
+        }), 409: failure('Amounts exceed the report safe integer range.', 'REPORT_AMOUNT_OUT_OF_RANGE')},
+      },
+    },
     '/business-days/closing': {
       get: {
         operationId: 'reviewDayClose', summary: 'Review the open day and recent closures', parameters: [location, selectedRole],
@@ -595,7 +621,7 @@ const api = {
       post: {
         operationId: 'closeDay', summary: 'Owner closes a reconciled business day', parameters: [...mutationHeaders, selectedRole],
         description: 'All served tickets must be settled and kitchen work complete. Empty tickets are cancelled. Supply a reason for any difference in the counted cash.',
-        requestBody: body(closeDayInput, { id: day.id, expectedRevision: 6, countedCashLak: 150000 }),
+        requestBody: body(closeDayInput, { id: day.id, expectedRevision: 6, countedCashLak: 150000, queuesReconciled: true }),
         responses: { ...writeErrors, 200: success('Day totals and audit committed.', closedDay, {
           ...dayTotals, closedAt: '2026-12-14T14:00:00.000Z', countedCashLak: 150000, varianceLak: 0, cancelledTickets: 0,
         }), 409: failure('The day changed or has open work.', 'DAY_CLOSING_CHANGED'),
@@ -605,7 +631,7 @@ const api = {
     '/tickets': {
       get: {
         operationId: 'listTickets', summary: 'List active tickets by position, number or status',
-        description: 'Only an Owner may request status=CLOSED to find closed tickets from the current open business day.',
+        description: 'Only an Owner may request status=CLOSED across historical business days. Optionally filter by date and search by receipt ID, position or ticket number.',
         parameters: [location, selectedRole, ...Object.entries(ticketQuery.shape).map(([name, schema]) => ({
           name, in: 'query', required: false, schema: z.toJSONSchema(schema),
         }))],
@@ -627,6 +653,7 @@ const api = {
     '/tickets/{id}': {
       get: {
         operationId: 'readTicket', summary: 'Read the batch timeline and active item subtotal in LAK',
+        description: 'The Owner receives the immutable original sale receipt on closed tickets. Staff receive operational detail only.',
         parameters: [location, ticketId, {
           name: 'ordinals', in: 'query', required: false, schema: { const: '1' },
           description: 'Include stable portion numbers within each submitted round.',
@@ -637,6 +664,17 @@ const api = {
             { ...card, status: 'MERGED', version: 3, mergedInto: target.ticketId, mergeTarget: { ...target, position: 'ສາລາ 7' },
               moveHistory: [{ from: 'ສວນ 5', to: card.position, actorId: 'staff-a', movedAt: '2026-12-14T04:45:00.000Z' }], portions: [] }),
         },
+      },
+    },
+    '/tickets/{id}/receipt-copy': {
+      post: {
+        operationId: 'recordReceiptCopy', summary: 'Owner records a print COPY attempt (including past days)',
+        description: 'The original issued receipt is immutable. The system print dialog cannot confirm physical paper, so the outcome is UNKNOWN.',
+        parameters: [...mutationHeaders, ticketId, selectedRole],
+        requestBody: body(receiptCopyInput, { receiptId: requestId }),
+        responses: { ...writeErrors, 404: reference('NotFound'),
+          200: success('Copy request recorded; no payment mutation.', receiptCopyRecorded,
+            { receiptId: requestId, jobId: ticket.id, outcome: 'UNKNOWN', requestedAt: ticket.createdAt }) },
       },
     },
     '/tickets/{id}/move': {

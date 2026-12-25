@@ -28,8 +28,7 @@ export const paymentInput = z.strictObject({
 });
 const refundFields = {
   expectedVersion: positive,
-  paymentId: id,
-  amountLak: positive,
+  billId: id,
   reason: z
     .string()
     .trim()
@@ -37,9 +36,9 @@ const refundFields = {
     .max(250)
     .refine((value) => !/\p{Cc}/u.test(value), 'Use a single-line reason'),
 };
-export const refundInput = z.discriminatedUnion('method', [
-  z.strictObject({ ...refundFields, method: z.literal('CASH') }),
-  z.strictObject({ ...refundFields, method: z.literal('TRANSFER'), ...verified }),
+export const refundInput = z.union([
+  z.strictObject(refundFields),
+  z.strictObject({ ...refundFields, ...verified }),
 ]);
 export const closeTicketInput = z.strictObject({
   expectedVersion: positive,
@@ -60,6 +59,7 @@ export const settlement = z.strictObject({
   ...identity,
   status,
   itemSubtotalLak: kip,
+  discountLak: kip.optional(),
   pendingCount: kip,
   ...balances,
   bills: z
@@ -68,7 +68,11 @@ export const settlement = z.strictObject({
         billId: id,
         position: positive,
         subtotalLak: kip,
+        grossLak: kip.optional(),
+        discountLak: kip.optional(),
         ...balances,
+        originalCashLak: kip.optional(),
+        originalTransferLak: kip.optional(),
       }),
     )
     .min(1),
@@ -93,15 +97,15 @@ export const paymentQuote = z.strictObject({
 export const paymentRecorded = paymentQuote.extend({ entryId: id });
 export const refundRecorded = z.strictObject({
   ...identity,
-  status,
+  status: z.literal('CLOSED'),
   entryId: id,
   billId: id,
-  paymentId: id,
-  method: z.enum(['CASH', 'TRANSFER']),
+  cashLak: kip,
+  transferLak: kip,
   amountLak: positive,
-  refundableLak: kip,
-  billDueLak: kip,
-  ticketDueLak: kip,
+  postingBusinessDayId: z.string().min(1).max(80),
+  billDueLak: z.literal(0),
+  ticketDueLak: z.literal(0),
 });
 export const ticketClosed = z.strictObject({
   ...identity,

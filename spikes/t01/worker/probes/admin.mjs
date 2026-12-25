@@ -20,7 +20,7 @@ const snapshot = async (db, names = tables) =>
 let prior, api;
 try {
   prior = await localApi({ bundle: priorWorker, state: path });
-  const fixture = await notificationFixture(prior, '0016_payment_ledger.sql');
+  const fixture = await notificationFixture(prior, priorWorker ? '0016_payment_ledger.sql' : '9999');
   const first = await fixture.expect(fixture.submit(), 201);
   const ticketPath = '/tickets/' + fixture.ticket.id;
   const checkout = await fixture.expect(prior.post(ticketPath + '/checkout', fixture.owner, {
@@ -36,9 +36,8 @@ try {
   await prior.dispose();
   prior = undefined;
   api = await localApi({ state: path });
-  await api.applyMigration('0017_managed_staff.sql');
+  if(priorWorker) for(const migration of api.migrations.filter(m=>m>'0016_payment_ledger.sql')) await api.applyMigration(migration);
   assert.deepEqual(await snapshot(api.db), before);
-  await api.applyMigration('0018_product_images.sql');
   console.log(`PASS: ${priorWorker ? 'T23 → T24' : 'T24'} migration preserved all rows in ${tables.length} populated operational and catalog tables`);
 
   const signIn = (body) => api.send('/api/v1/auth/sign-in/username', { method: 'POST', body });

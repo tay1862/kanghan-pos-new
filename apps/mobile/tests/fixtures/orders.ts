@@ -2,7 +2,7 @@ import { SampleCheckout } from './checkout';
 import { SampleAdministration } from './admin';
 import { SampleInbox } from './inbox';
 import { SampleKitchen } from './kitchen';
-import type { MenuProduct, SubmitOrder } from '@kanghan/contracts';
+import { type MenuProduct, type SubmitOrder, modifiedPrice, resolveModifiers } from '@kanghan/contracts';
 import type { Overview } from '../../src/api';
 import {
   type Detail,
@@ -158,6 +158,10 @@ export class SampleRestaurant implements OrdersApi {
     const portions = items.flatMap((line) => {
       const product = this.dishes.find((d) => d.id === line.productId);
       if (!product?.orderable) throw new OrderIssue('PRODUCT_UNAVAILABLE');
+      const modifiers=resolveModifiers(product.modifierGroups ?? [],line.modifiers ?? []);
+      if (!modifiers) throw new OrderIssue('INVALID_INPUT');
+      const unitPriceLak=modifiedPrice(product.priceLak,modifiers);
+      if (unitPriceLak===null) throw new OrderIssue('INVALID_TOTAL');
       const itemId = this.uuid();
       return Array.from({ length: line.quantity }, (_, i) => ({
         originalTicketId: row.id,
@@ -170,7 +174,8 @@ export class SampleRestaurant implements OrdersApi {
         categoryId: product.categoryId,
         categoryName: product.categoryName,
         quantity: line.quantity,
-        unitPriceLak: product.priceLak,
+        unitPriceLak,
+        ...(modifiers.length ? {modifiers}:{}),
         note: line.note,
         unitId: this.uuid(),
         ordinal: i + 1,

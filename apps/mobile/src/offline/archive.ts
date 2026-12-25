@@ -1,4 +1,4 @@
-import { type Assignment, menuProduct, submitOrderInput, ticketPosition } from '@kanghan/contracts';
+import { type Assignment, menuProduct, modifierSelection, modifierSnapshot, submitOrderInput, ticketPosition } from '@kanghan/contracts';
 import { z } from 'zod';
 import { amount, count, makeBody, type Basket } from '../orders/basket';
 import type { Detail } from '../orders/gateway';
@@ -15,6 +15,8 @@ const cartSchema = z.object({
         quantity: positive.max(30),
         note: z.string().max(250),
         previousPrice: z.number().int().nonnegative().optional(),
+        modifiers: modifierSelection.optional(),
+        modifierSnapshot: modifierSnapshot.optional(),
       }),
     )
     .min(1)

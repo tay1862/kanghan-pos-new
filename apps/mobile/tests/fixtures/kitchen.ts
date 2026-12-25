@@ -44,6 +44,7 @@ export class SampleKitchen {
           version: u.version,
           name: u.name,
           note: u.note,
+          ...(u.modifiers?.length ? { modifierLabels: u.modifiers.map(m => m.groupName + ": " + m.optionName) } : {}),
           itemId: u.itemId,
           batchId: u.batchId,
           ticketId: ticket.id,

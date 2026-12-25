@@ -75,9 +75,9 @@ test('account must match the ticket, portions, prices, payments and balances', a
     expect(() => validateAccount(a, ticket.id)).toThrow();
   }
 });
-test('receipt uses settled totals, retains price changes, and leaves private data off the page', async () => {
+test('receipt requires an immutable issued snapshot and ignores later refunds and menu prices', async () => {
   const { c, api } = await fixture();
-  const location = 'Kanghan & <Shop>';
+  const location = 'New location name';
   const make = (account: Account) => receiptHtml({ account, location, locale: 'en' });
   const open = await api.load();
   expect(() => make(open)).toThrow('Print requires a closed ticket');
@@ -87,20 +87,33 @@ test('receipt uses settled totals, retains price changes, and leaves private dat
   await c.confirm();
   await c.confirm(true);
   const account = await api.load();
-  const first = account.ticket.portions[0];
+  expect(() => make(account)).toThrow(); // no fabricated historical document
   const name = 'Rice <with greens>';
-  account.ticket.portions = [
-    { ...first, unitPriceLak: 20000, note: 'private guest note', names: { ...first.names, en: name } },
-    { ...first, unitId: sampleId(), unitPriceLak: 25000, names: { ...first.names, en: name } },
-    { ...first, unitId: sampleId(), status: 'CANCELLED', names: { ...first.names, en: 'Voided dish' } },
-  ];
-  expect(make(account)).toContain('Kanghan &amp; &lt;Shop&gt;');
-  expect(make(account)).toContain('1 × Rice &lt;with greens&gt;</td><td>20,000 ₭');
-  expect(make(account)).toContain('1 × Rice &lt;with greens&gt;</td><td>25,000 ₭');
-  expect(make(account)).toContain('Net received</td><td>45,000 ₭');
-  expect(make(account)).not.toMatch(/private guest note|Voided dish/);
-  account.sheet.itemSubtotalLak++;
-  expect(() => make(account)).toThrow('Receipt items do not match the settled amount');
+  account.ticket.originalReceipt = {
+    receiptId: sampleId(), ticketId: account.ticket.id, ticketNo: account.ticket.ticketNo,
+    position: account.ticket.position, locationName: 'Kanghan & <Shop>',
+    businessDate: '2026-12-06', issuedAt: '2026-12-06T12:00:00.000Z',
+    grossLak: 45000, discountLak: 0, totalLak: 45000,
+    cashLak: 25000, transferLak: 20000, tenderedLak: 30000, changeLak: 5000, priorRefundLak: 0,
+    lines: [
+      { name, names: { en: name }, quantity: 1, unitPriceLak: 20000, modifiers: [] },
+      { name, names: { en: name }, quantity: 1, unitPriceLak: 25000, modifiers: [] },
+    ],
+  };
+  const html = make(account);
+  expect(html).toContain('Kanghan &amp; &lt;Shop&gt;');
+  expect(html).toContain('1 × Rice &lt;with greens&gt;</td><td>20,000 ₭');
+  expect(html).toContain('1 × Rice &lt;with greens&gt;</td><td>25,000 ₭');
+  expect(html).toContain('Net received</td><td>45,000 ₭');
+  expect(html).toContain('Change</td><td>5,000 ₭');
+  expect(html).toContain('Transfer</td><td>20,000 ₭');
+  expect(html).toContain('COPY');
+  account.ticket.portions[0].name = 'New menu name';
+  account.ticket.portions[0].unitPriceLak = 60000;
+  account.sheet.netLak = 0; account.sheet.refundedLak = 45000;
+  expect(make(account)).toBe(html);
+  account.ticket.originalReceipt.grossLak++;
+  expect(() => make(account)).toThrow();
 });
 test('no transfer without verification, changing the details clears it and overpayment is blocked', async () => {
   const { c } = await fixture();
@@ -173,33 +186,13 @@ test('partial transfer locks reopening, duplicate reference is case insensitive 
     } else expect(c.snapshot().error).toBe('TRANSFER_ALREADY_RECORDED');
   }
 });
-test('only credited cash can be refunded and pre-close corrections restore the balance due', async () => {
+test('refund cannot be initiated before close, even after paying in full', async () => {
   const { c } = await fixture();
   await mixed(c);
   await c.ledger();
-  const row = c.snapshot().history?.entries[0];
-  if (!row) throw Error('Missing payment');
-  c.refund(row, 'CASH');
-  c.edit({ cash: '25001' });
-  c.previewRefund();
-  expect(c.snapshot().error).toBe('CREDIT');
-  c.edit({ cash: '5000' });
-  c.previewRefund();
-  expect(c.snapshot().error).toBe('REASON');
-  c.edit({ reason: 'ຄືນເງິນ' });
-  c.previewRefund();
-  await commit(c);
-  expect(c.snapshot().account?.sheet).toMatchObject({
-    dueLak: 5000,
-    paidLak: 45000,
-    refundedLak: 5000,
-    netLak: 40000,
-  });
-  await c.ledger();
-  expect(c.snapshot().history?.entries[1]).toMatchObject({
-    refundableCashLak: 20000,
-    refundableTransferLak: 20000,
-  });
+  c.refund(0);
+  expect(c.snapshot().stage).toBe('history');
+  expect(c.snapshot().account?.sheet.refundedLak).toBe(0);
 });
 test('a second tap on close cannot accept the kitchen warning, post-close refund creates no debt', async () => {
   const { c, db } = await fixture();
@@ -214,10 +207,8 @@ test('a second tap on close cannot accept the kitchen warning, post-close refund
   await c.open();
   expect((await db.tickets({ status: 'CLOSED' })).tickets).toHaveLength(1);
   await c.ledger();
-  const row = c.snapshot().history?.entries[0];
-  if (!row) throw Error('Missing payment');
-  c.refund(row, 'TRANSFER');
-  c.edit({ transfer: '20000', reference: 'RTN-21', reason: 'ຄືນເງິນ' });
+  c.refund(0);
+  c.edit({ reference:'RTN-21', reason:'ຄືນເງິນ' });
   c.previewRefund();
   expect(c.snapshot().error).toBe('VERIFY');
   c.edit({ checked: true });
@@ -225,10 +216,14 @@ test('a second tap on close cannot accept the kitchen warning, post-close refund
   await commit(c);
   expect(c.snapshot().account?.sheet).toMatchObject({
     status: 'CLOSED',
-    netLak: 25000,
+    netLak: 0,
+    refundedLak: 45000,
     dueLak: 0,
     pendingCount: 1,
   });
+  await c.ledger();
+  c.refund(0);
+  expect(c.snapshot().stage).toBe('history');
 });
 test('unknown result holds the original request and key across double taps and retry', async () => {
   const { api } = await fixture();
@@ -362,4 +357,34 @@ test('checkout is restricted to an Owner with an active ticket and disposed at s
     await session.logout();
     expect(c?.snapshot().account).toBeUndefined();
   }
+});
+
+test('discount review is exact, rejects malformed inputs, and locks after payment', async () => {
+  const { c, api } = await fixture();
+  c.begin('discount');
+  c.selectDiscount('PERCENT');
+  c.edit({ discount: '12.5' });
+  c.previewDiscount();
+  expect(c.snapshot().error).toBe('DISCOUNT_REASON');
+  c.edit({ reason: 'QA promotion', discount: '100.01' });
+  c.previewDiscount();
+  expect(c.snapshot().error).toBe('INVALID_DISCOUNT');
+  c.edit({ discount: '12.5' });
+  c.previewDiscount();
+  expect(c.snapshot().stage).toBe('review');
+  expect(c.snapshot().review?.change.body).toMatchObject({ mode: 'PERCENT', basisPoints: 1250 });
+  await commit(c);
+  const account = await api.load();
+  expect(account.sheet.itemSubtotalLak).toBe(45000);
+  expect(account.sheet.discountLak).toBe(5625);
+  expect(account.sheet.dueLak).toBe(39375);
+  c.begin('discount');
+  c.edit({ discount: '5000', reason: 'QA fixed promotion' });
+  c.previewDiscount();
+  await commit(c);
+  expect(c.snapshot().account?.sheet.dueLak).toBe(40000);
+  await cash(c, '10000');
+  await commit(c);
+  c.begin('discount');
+  expect(c.snapshot().stage).toBe('overview');
 });

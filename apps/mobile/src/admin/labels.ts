@@ -80,6 +80,10 @@ const en = {
   nothingToChoose: 'Add an active record in the corresponding tab first.',
   edit: 'Edit',
   reasonReview: 'Reason',
+  before: 'Before',
+  after: 'After',
+  none: 'None',
+  status: 'Account status',
 };
 type Labels = typeof en;
 
@@ -162,6 +166,10 @@ const lo: Labels = {
   nothingToChoose: 'ເພີ່ມລາຍການທີ່ເປີດໃຊ້ໃນແຖບທີ່ກ່ຽວຂ້ອງກ່ອນ.',
   edit: 'ແກ້ໄຂ',
   reasonReview: 'ເຫດຜົນ',
+  before: 'ກ່ອນແກ້ໄຂ',
+  after: 'ຫຼັງແກ້ໄຂ',
+  none: 'ບໍ່ມີ',
+  status: 'ສະຖານະບັນຊີ',
 };
 
 const th: Labels = {
@@ -243,6 +251,10 @@ const th: Labels = {
   nothingToChoose: 'เพิ่มรายการที่ใช้งานในแท็บที่เกี่ยวข้องก่อน',
   edit: 'แก้ไข',
   reasonReview: 'เหตุผล',
+  before: 'ก่อนแก้ไข',
+  after: 'หลังแก้ไข',
+  none: 'ไม่มี',
+  status: 'สถานะบัญชี',
 };
 export const adminLabels: Record<Locale, Labels> = { lo, th, en };
 export type AdminLabels = Labels;

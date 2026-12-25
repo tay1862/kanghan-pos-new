@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { amount, count } from '../orders/basket';
+import { amount, count, linePrice } from '../orders/basket';
 import { Label, Tap, useDesk } from '../orders/components';
 import { money, number, problemText } from '../orders/labels';
 import { Icon } from '../ui';
@@ -64,20 +64,21 @@ function QueueCard({ job }: { job: Job }) {
         </View>
       </View>
       <View style={{ padding: 11, gap: 8 }}>
-        {cart.lines.map(({ id, product, quantity, note }) => (
-          <View key={id} style={row}>
+        {cart.lines.map((line) => (
+          <View key={line.id} style={row}>
             <View style={{ flex: 1 }}>
               <Label bold>
-                {product.names[locale] || product.name} × {quantity}
+                {line.product.names[locale] || line.product.name} × {line.quantity}
               </Label>
-              {note ? (
+              {line.modifierSnapshot?.map(m => <Label key={m.groupId + '/' + m.optionId} tone={p.muted} size={14}>{m.groupName}: {m.optionName}</Label>)}
+              {line.note ? (
                 <Label tone={p.muted} size={14}>
-                  {note}
+                  {line.note}
                 </Label>
               ) : null}
             </View>
             <Label bold tone={p.accent}>
-              {money(product.priceLak * quantity)}
+              {money(linePrice(line) * line.quantity)}
             </Label>
           </View>
         ))}

@@ -229,6 +229,10 @@ export function Dashboard({
                 onPress={() => void desk.closing()}
               />
             ) : null}
+            {desk?.owner ? (
+              <Action testID="closed-history-home" secondary icon="history" label={words('closedHistory')}
+                onPress={() => void desk.tickets({ status: 'CLOSED' })} />
+            ) : null}
             {multiple ? (
               <View style={{ borderBottomWidth: 1, borderColor: p.line }}>
                 <Pressable

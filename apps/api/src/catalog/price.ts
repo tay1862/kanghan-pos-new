@@ -1,3 +1,4 @@
+import { modifierGroups, validModifierPrices } from '@kanghan/contracts';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { ApiError, execute, guard, statement } from '../commands';
@@ -17,14 +18,16 @@ export function registerProductEdits(app: Hono<Env>) {
     const cmd = command(c);
     const { db, location } = cmd;
     const result = await execute(cmd, ['OWNER'], ['product.update', id, data], async () => {
-      const old = await statement(db, `SELECT name,price_lak AS priceLak,version FROM products
+      const old = await statement(db, `SELECT name,price_lak AS priceLak,version,modifier_groups_json AS modifiersJson FROM products
         WHERE location_id=? AND id=? AND archived_at IS NULL`, location, id)
-        .first<{ name: string; priceLak: number; version: number }>();
+        .first<{ name: string; priceLak: number; version: number; modifiersJson: string }>();
       if (!old) throw new ApiError('NOT_FOUND', 404);
       if (data.expectedVersion !== old.version || old.version >= Number.MAX_SAFE_INTEGER) {
         throw new ApiError('CATALOG_CONFLICT', 409);
       }
       const body = { id, name: data.name ?? old.name, priceLak: data.priceLak ?? old.priceLak, version: old.version + 1 };
+      if (!validModifierPrices(body.priceLak, modifierGroups.parse(JSON.parse(old.modifiersJson))))
+        throw new ApiError('INVALID_INPUT', 400);
       return {
         writes: [
           statement(db, `UPDATE products SET name=?,price_lak=?,version=?
@@ -32,7 +35,7 @@ export function registerProductEdits(app: Hono<Env>) {
             body.name, body.priceLak, body.version, location, id, old.version),
           guard(cmd, 'changes()=1'),
         ],
-        event: { action: 'product.update', eventType: 'product.updated', entity: id, version: body.version, body, before: old },
+        event: { action: 'product.update', eventType: 'product.updated', entity: id, version: body.version, body, before: { name: old.name, priceLak: old.priceLak, version: old.version } },
       };
     }, async () => new ApiError('CATALOG_CONFLICT', 409));
     return json(c, result);

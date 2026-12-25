@@ -60,7 +60,7 @@ export const stationQueue = z.strictObject({
   station, asOf: z.number().int().nonnegative(),
   counts: z.strictObject({ pending: z.number().int().nonnegative(), preparing: z.number().int().nonnegative() }),
   units: z.array(unit.omit({ stationId: true }).extend({
-    ordinal: version, batchOrdinal: version.optional(), itemId: z.uuid(), batchId: z.uuid(), name: z.string(), note: z.string(),
+    ordinal: version, batchOrdinal: version.optional(), itemId: z.uuid(), batchId: z.uuid(), name: z.string(), note: z.string(), modifierLabels: z.array(z.string()).max(48).optional(),
     ticketId: z.uuid(), ticketNo: version, position: z.string(),
     submittedAt: stamp, startedAt: stamp.nullable(), finishedAt: stamp.nullable(),
   })).max(100),

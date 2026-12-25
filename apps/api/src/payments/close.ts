@@ -47,7 +47,7 @@ export async function closePlan(
     ticketId: row.id,
     status: 'CLOSED',
     version,
-    totalLak: row.subtotal_lak,
+    totalLak: row.subtotal_lak - (summary.discountLak ?? 0),
     acknowledgedPending: pendingCount,
   });
   return {

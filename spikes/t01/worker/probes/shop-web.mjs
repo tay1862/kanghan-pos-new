@@ -33,6 +33,9 @@ try {
   assert.equal(await status, 0);
   const counts = await api.db.prepare('SELECT COUNT(*) AS n FROM payment_entries').first('n');
   assert.equal(counts, 1, 'One recorded payment');
+  assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM full_bill_refunds').first('n'), 1, 'One atomic full refund');
+  assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM sale_receipts').first('n'), 1, 'One original receipt');
+  assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM receipt_print_attempts').first('n'), 1, 'One audited COPY attempt');
 } finally {
   await api?.dispose();
   await rm(dir, { recursive: true, force: true });

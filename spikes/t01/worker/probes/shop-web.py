@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 
 from playwright.sync_api import TimeoutError as BrowserTimeout, expect, sync_playwright
@@ -160,6 +161,38 @@ with sync_playwright() as tools:
     page.reload()
     expect(t('sign-in')).to_be_visible()
     t = cash.get_by_test_id
+    # A role edit must clearly show which station access is revoked as well as
+    # the proposed roles/status. These are separate synthetic accounts only.
+    t('open-admin').click()
+    t('admin-tab-staff').click()
+    t('admin-new').click()
+    t('admin-username').fill('qa_role_review')
+    t('admin-name').fill('QA Role Review NOT A SALE')
+    t('admin-role-staff').click()
+    t('admin-role-production').click()
+    t('admin-assign-kitchen').click()
+    t('admin-password').fill('QA-only-test-secret!6804')
+    t('admin-password-repeat').fill('QA-only-test-secret!6804')
+    t('admin-prepare').click()
+    t('admin-confirm').click()
+    expect(t('admin-success')).to_be_visible()
+    cash.get_by_role('button', name=re.compile('QA Role Review NOT A SALE')).click()
+    expect(t('admin-role-production')).to_have_attribute('role', 'checkbox')
+    expect(t('admin-role-production')).to_have_attribute('aria-checked', 'true')
+    expect(t('admin-role-staff')).to_have_attribute('aria-checked', 'false')
+    t('admin-role-staff').click()
+    t('admin-role-production').click()
+    expect(t('admin-role-staff')).to_have_attribute('aria-checked', 'true')
+    expect(t('admin-role-production')).to_have_attribute('aria-checked', 'false')
+    t('admin-disabled').click()
+    t('admin-prepare').click()
+    review = t('admin-review')
+    for text in ['ກ່ອນແກ້ໄຂ', 'ຫຼັງແກ້ໄຂ', 'ຄົວແລະບາ', 'ຮັບອໍເດີ', 'ບໍ່ມີ', 'ປິດໃຊ້']:
+        expect(review).to_contain_text(text)
+    t('admin-review-cancel').click()
+    t('admin-edit-close').click()
+    t('admin-back').click()
+    print(f'PASS {engine} interactive role/station access controls expose checked state and before/after review.', flush=True)
     t('tickets').click()
     t('ticket-2').click()
     t('checkout').click()
@@ -167,6 +200,16 @@ with sync_playwright() as tools:
     t('lock-ticket').click()
     t('cash-confirm').click()
     t('cash-next').click()
+    # Actual exported web client, not a fixture-only UI mock.
+    t('set-discount').click()
+    t('discount-PERCENT').click()
+    t('input-discount').fill('12.5')
+    t('input-reason').fill('QA promotion')
+    t('review-discount').click()
+    expect(t('cash-confirm')).to_be_visible()
+    t('cash-confirm').click()
+    t('cash-next').click()
+    expect(t('balance')).to_have_text('43,750 ₭')
     t('pay-1').click()
     t('exact-cash').click()
     t('review-payment').click()
@@ -177,8 +220,99 @@ with sync_playwright() as tools:
     t('cash-confirm').click()
     t('confirm-work').click()
     t('cash-next').click()
-    expect(t('balance')).to_have_text('50,000 ₭')
+    expect(t('balance')).to_have_text('43,750 ₭')
+
+    # The real exported web UI opens an escaped, immutable receipt. Stub
+    # platform printing only: the authenticated COPY command goes to D1.
+    with cash.expect_popup() as opened:
+        t('print-receipt').click()
+    print_page = opened.value
+    expect(print_page.locator('body')).to_contain_text('COPY')
+    expect(print_page.locator('body')).to_contain_text('50,000 ₭')
+    expect(print_page.locator('body')).to_contain_text('43,750 ₭')
+    expect(print_page.locator('body')).to_contain_text('ໃບຮັບເງິນ')
+    receipt_text = print_page.locator('header').inner_text()
+    print_page.evaluate('document.fonts.ready')
+    assert print_page.evaluate("Array.from(document.fonts).some(f => f.family === 'KanghanLao' && f.status === 'loaded')")
+    assert 'ໂຕະ 12' in receipt_text
+    print_page.evaluate('window.print = () => { window.__printRequested = true }')
+    with cash.expect_response(lambda r: '/receipt-copy' in r.url) as logged:
+        print_page.locator('#print-receipt-copy').click()
+    assert logged.value.ok
+    assert logged.value.json()['data']['outcome'] == 'UNKNOWN'
+    expect(print_page.locator('#print-receipt-copy')).to_be_enabled()
+    assert print_page.evaluate('window.__printRequested === true')
+    print_page.close()
+    # Full refund after settlement; the original receipt remains 43,750 LAK.
+    t('history').click()
+    t('refund-bill-1').click()
+    t('review-refund').click()
+    expect(t('cash-confirm')).to_have_count(0)
+    t('input-reason').fill('QA full refund NOT A SALE')
+    t('review-refund').click()
+    t('cash-confirm').click()
+    t('cash-next').click()
+    expect(t('balance')).to_have_text('0 ₭')
+    t('history').click()
+    expect(t('refund-bill-1')).to_have_count(0)
+    t('cash-back').click()
+    print(f'PASS {engine} full refund requires reason, reverses exactly once, keeps ticket closed.', flush=True)
+
+    # Complete the remaining kitchen work after the paid close. Then close
+    # the business day and use the Owner history entry point with no open day.
+    portion = ticket.get_by_test_id('portion-row').first
+    transition(station, portion.get_by_test_id('start'), 'start')
+    transition(station, portion.get_by_test_id('ready'), 'ready')
+    cash.bring_to_front()
     t('cash-home').click()
+    t('more-actions').click()
+    t('day-totals').click()
+    t('day-counted').fill('0')
+    expect(t('day-variance')).to_have_text('0 ₭')
+    t('review-day-close').click()
+    expect(t('confirm-day-close')).to_be_disabled()
+    t('day-queues-reconciled').click()
+    t('confirm-day-close').click()
+    t('success').wait_for()
+    t('follow').click()
+    expect(t('day-history')).to_be_visible()
+    t('back').click()
+    t('more-actions').click()
+    t('closed-history-home').click()
+    expect(t('ticket-2')).to_be_visible()
+    t('ticket-2').click()
+    t('checkout').click()
+    with cash.expect_popup() as historical:
+        t('print-receipt').click()
+    archive_page = historical.value
+    expect(archive_page.locator('header')).to_be_visible()
+    assert archive_page.locator('header').inner_text() == receipt_text
+    archive_page.close()
+    print(f'PASS {engine} original Lao receipt preview, audited COPY request, and historical reprint after business day closes.', flush=True)
+    t('cash-home').click()
+    t('more-actions').click()
+    t('day-totals').click()
+    t('sales-load').wait_for()
+    t('sales-load').click()
+    t('sales-export').wait_for()
+    assert cash.get_by_text('50,000 ₭',exact=True).count() >= 1
+    t('sales-aggregate').click()
+    t('sales-load').click()
+    t('sales-export').wait_for()
+    t('sales-dimension-STATION').click()
+    t('sales-load').click()
+    t('sales-export').wait_for()
+    expect(cash.get_by_text('ຄົວ × 2',exact=True)).to_be_visible()
+    with cash.expect_download() as dl:
+        t('sales-export').click()
+    dl_result=dl.value
+    assert dl_result.suggested_filename.startswith('kanghan-sales-')
+    csv=dl_result.path().read_text(encoding='utf-8-sig')
+    assert 'gross_sales_lak' in csv and ',50000,6250,43750,' in csv and ',43750,0,43750,0,0,0,' in csv
+    t('sales-from').fill('2026-99-99')
+    expect(t('sales-load')).to_be_disabled()
+    print('PASS local Chromium sales report date validation, authorized aggregate, station breakdown and actual CSV download.',flush=True)
+    t('back').click()
     t('more-actions').click()
     t('logout').click()
     expect(t('sign-in')).to_be_visible()
@@ -186,4 +320,4 @@ with sync_playwright() as tools:
     assert cash.request.get(origin + '/api/v1/me').status == 401
     check_policy(cash)
     browser.close()
-    print(f'PASS {engine} kitchen, stale tab isolation, single cash payment, closed ticket and sign-out.', flush=True)
+    print(f'PASS {engine} kitchen, stale tab isolation, 12.5% discount, single cash payment, closed ticket and sign-out.', flush=True)

@@ -70,7 +70,7 @@ export function Field({
   label,
   numeric = false,
 }: {
-  name: 'cash' | 'transfer' | 'reference' | 'reason';
+  name: 'cash' | 'transfer' | 'reference' | 'reason' | 'discount';
   label: string;
   numeric?: boolean;
 }) {
@@ -97,7 +97,7 @@ export function Field({
           editable={!s.busy}
           autoCorrect={false}
           autoCapitalize={name === 'reference' ? 'characters' : 'none'}
-          keyboardType={numeric ? 'number-pad' : 'default'}
+          keyboardType={numeric ? (name === 'discount' && s.discountMode === 'PERCENT' ? 'decimal-pad' : 'number-pad') : 'default'}
           placeholder={numeric ? '0' : undefined}
           placeholderTextColor={p.muted}
           maxLength={name === 'reason' ? 250 : name === 'reference' ? 80 : 24}

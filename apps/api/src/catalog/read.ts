@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { cartIds, catalogQuery } from '@kanghan/contracts';
+import { cartIds, catalogQuery, modifierGroups } from '@kanghan/contracts';
 import type { Db } from '../auth/config';
 import { ApiError, statement } from '../commands';
 import { type Env, json, requireRole } from '../http';
@@ -17,12 +17,13 @@ type ProductRow = {
   defaultStationId: string | null;
   routes: string;
   imageUrl?: string | null;
+  modifierGroupsJson: string;
 };
 type Route = { id: string; name: string; active: number; primaryRoute: number };
 
 // Both menu pages and order submission use this exact priority order.
 const products = (images = false) => `SELECT p.id,p.name,p.names_json AS namesJson,p.category_id AS categoryId,c.name AS categoryName,p.price_lak AS priceLak,
-  p.available,p.version,p.primary_station_id AS primaryStationId,c.default_station_id AS defaultStationId,
+  p.available,p.version,p.modifier_groups_json AS modifierGroupsJson,p.primary_station_id AS primaryStationId,c.default_station_id AS defaultStationId,
   ${images ? 'p.image_url AS imageUrl,' : ''}
   (SELECT json_group_array(json_object('id',id,'name',name,'active',enabled,'primaryRoute',is_primary))
     FROM (SELECT s.id,s.name,s.active AND s.archived_at IS NULL AS enabled,r.is_primary
@@ -32,12 +33,13 @@ const products = (images = false) => `SELECT p.id,p.name,p.names_json AS namesJs
   WHERE p.location_id=? AND p.archived_at IS NULL AND c.archived_at IS NULL`;
 
 function resolve(row: ProductRow) {
-  const { routes, namesJson, defaultStationId, ...fields } = row;
+  const { routes, namesJson, defaultStationId, modifierGroupsJson, ...fields } = row;
   const stations = JSON.parse(routes) as Route[];
   const primary = fields.primaryStationId ?? defaultStationId;
   const destination = primary ? stations.find((station) => station.active === 1) : undefined;
   const fallbackStationIds = stations.filter((station) => !station.primaryRoute).map((station) => station.id);
-  const product = { ...fields, names: JSON.parse(namesJson), fallbackStationIds };
+  const groups = modifierGroups.parse(JSON.parse(modifierGroupsJson));
+  const product = { ...fields, names: JSON.parse(namesJson), fallbackStationIds, ...(groups.length ? { modifierGroups: groups } : {}) };
   return { product, destination };
 }
 

@@ -185,6 +185,7 @@ export class OrderQueue {
           !item ||
           !orderable(item) ||
           item.priceLak !== product.priceLak ||
+          JSON.stringify(item.modifierGroups ?? []) !== JSON.stringify(product.modifierGroups ?? []) ||
           item.destinationStationId !== product.destinationStationId
         );
       })

@@ -1,4 +1,4 @@
-import { type SubmitOrder, submitOrderInput } from '@kanghan/contracts';
+import { type SubmitOrder, submitOrderInput, resolveModifiers, modifiedPrice } from '@kanghan/contracts';
 import { orderProducts } from './catalog/read';
 import { ApiError, type Command, type CommandPlan, execute, guard, statement } from './commands';
 import { type C, command, input, json, requireRole, uuid } from './http';
@@ -24,7 +24,7 @@ async function eligibilityError(cmd: Command, id: string, ticket: TicketState | 
   }
 }
 
-async function prepareLines(cmd: Command, items: SubmitOrder['items']) {
+async function prepareLines(cmd: Command, items: SubmitOrder['items'], catalogChanged = false) {
   const ids = [...new Set(items.map(item => item.productId))];
   const products = await orderProducts(cmd.db, cmd.location, ids);
   return items.map((item, itemIndex) => {
@@ -32,9 +32,15 @@ async function prepareLines(cmd: Command, items: SubmitOrder['items']) {
     if (!record?.product.available) throw new ApiError('PRODUCT_UNAVAILABLE', 422, { itemIndex });
     const { product, destination } = record;
     if (!destination) throw new ApiError('ROUTE_UNAVAILABLE', 422, { itemIndex });
-    if (!Number.isSafeInteger(product.priceLak)) throw new ApiError('INVALID_TOTAL', 422, { itemIndex });
+    const modifiers = resolveModifiers(product.modifierGroups ?? [], item.modifiers ?? []);
+    if (!modifiers) {
+      // Retain existing sold-out/routing precedence, but distinguish outdated options from malformed choices.
+      throw catalogChanged ? new ApiError('PRICE_CHANGED', 409) : new ApiError('INVALID_INPUT', 400, { itemIndex });
+    }
+    const unitPriceLak = modifiedPrice(product.priceLak, modifiers);
+    if (unitPriceLak === null) throw new ApiError('INVALID_TOTAL', 422, { itemIndex });
     return {
-      ...item, id: crypto.randomUUID(), name: product.name, unitPriceLak: product.priceLak,
+      ...item, id: crypto.randomUUID(), name: product.name, unitPriceLak, modifierSnapshot: modifiers,
       stationId: destination.id, stationName: destination.name,
       unitIds: Array.from({ length: item.quantity }, () => crypto.randomUUID()),
     };
@@ -49,8 +55,9 @@ async function prepareBatch(cmd: Command, ticketId: string, order: SubmitOrder) 
   const ticket = await ticketState(cmd, ticketId);
   const error = await eligibilityError(cmd, ticketId, ticket, order.expectedVersion, order.queued);
   if (error) throw error;
-  const lines = await prepareLines(cmd, order.items);
-  if (ticket?.catalogVersion !== order.catalogVersion) throw new ApiError('PRICE_CHANGED', 409);
+  const catalogChanged = ticket?.catalogVersion !== order.catalogVersion;
+  const lines = await prepareLines(cmd, order.items, catalogChanged);
+  if (catalogChanged) throw new ApiError('PRICE_CHANGED', 409);
 
   const totalLak = lines.reduce((total, line) => total + line.unitPriceLak * line.quantity, 0);
   if (!Number.isSafeInteger(totalLak)) throw new ApiError('INVALID_TOTAL', 422);
@@ -80,9 +87,9 @@ function orderPlan(cmd: Command, ticketId: string, order: SubmitOrder, batch: Aw
       statement(db, `INSERT INTO order_batches(location_id,id,ticket_id,original_ticket_id,actor_id,command_id,created_at)
         VALUES (?,?,?,?,?,?,?)`, location, batchId, ticketId, ticketId, cmd.actor, cmd.key, cmd.time),
       statement(db, `INSERT INTO order_items(location_id,id,batch_id,product_id,name_snapshot,qty,unit_price_lak,
-          note,station_snapshot,station_name_snapshot)
+          note,station_snapshot,station_name_snapshot,modifier_snapshot)
         SELECT ?,value->>'id',?,value->>'productId',value->>'name',value->>'quantity',value->>'unitPriceLak',
-          value->>'note',value->>'stationId',value->>'stationName' FROM json_each(?)`, location, batchId, snapshot),
+          value->>'note',value->>'stationId',value->>'stationName',value->'modifierSnapshot' FROM json_each(?)`, location, batchId, snapshot),
       statement(db, `INSERT INTO order_item_catalog(location_id,item_id,category_id,category_name,names_json)
         SELECT i.location_id,i.id,c.id,c.name,p.names_json FROM order_items i
         JOIN products p ON p.location_id=i.location_id AND p.id=i.product_id
@@ -109,6 +116,7 @@ function orderPlan(cmd: Command, ticketId: string, order: SubmitOrder, batch: Aw
         WHERE u.ordinal=expected.key+1 AND u.status='PENDING' AND u.station_id=line.value->>'stationId'
           AND i.qty=line.value->>'quantity' AND i.unit_price_lak=line.value->>'unitPriceLak'
           AND i.product_id=line.value->>'productId' AND i.station_snapshot=u.station_id
+          AND json(i.modifier_snapshot)=json(line.value->'modifierSnapshot')
           AND a.base_lak=i.unit_price_lak)=?`, snapshot, location, batchId, ticketId, portionCount),
     ],
     event: {

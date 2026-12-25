@@ -1,8 +1,11 @@
 import { useState } from 'react';
+import type { MenuProduct } from '@kanghan/contracts';
+import { ModifierPicker } from './modifier-picker';
+import { modifierText } from './modifier-labels';
 import { Image, Pressable, ScrollView, View } from 'react-native';
 import { TextInput } from '../native-typography';
 import { Icon, IconButton, type IconName, touch, useColors } from '../ui';
-import { amount, count, orderable } from './basket';
+import { amount, count, orderable, canSendLine, linePrice } from './basket';
 import { Filters, Label, Search, Tap, useDesk } from './components';
 import { money } from './labels';
 
@@ -23,6 +26,7 @@ function Thumbnail({ uri }: { uri?: string | null }) {
 
 export function Catalog() {
   const { p, t, desk, s, locale } = useDesk();
+  const [choosing, choose] = useState<MenuProduct>();
   const products = s.menu;
   if (!products) return null;
   return (
@@ -56,14 +60,14 @@ export function Catalog() {
           const qty = s.cart.lines.reduce((n, l) => (l.product.id === product.id ? n + l.quantity : n), 0);
           const allowed = orderable(product);
           return (
+            <View key={product.id}>
             <Pressable
-              key={product.id}
               testID={`add-${product.id}`}
               accessibilityRole="button"
               accessibilityLabel={`${name} · ${money(product.priceLak)}${qty ? ` · ${qty} ${t('portions')}` : ''}`}
               accessibilityState={{ disabled: !allowed || s.needsReview || s.busy }}
               disabled={!allowed || s.needsReview || s.busy}
-              onPress={() => desk.add(product)}
+              onPress={() => product.modifierGroups?.length ? choose(product) : desk.add(product)}
               style={({ pressed }) => ({
                 minHeight: 57,
                 paddingVertical: 6,
@@ -115,6 +119,9 @@ export function Catalog() {
                 ) : null}
               </View>
             </Pressable>
+            {choosing?.id === product.id ? <ModifierPicker key={product.id + '/' + products.catalogVersion} product={product} locale={locale}
+              confirm={selection => { desk.add(product, false, selection); choose(undefined); }} cancel={() => choose(undefined)}/> : null}
+            </View>
           );
         })}
         {products.nextCursor ? (
@@ -133,11 +140,14 @@ export function Catalog() {
 export function CartLines({ readonly = false }: { readonly?: boolean }) {
   const { s, p, t, desk, locale } = useDesk();
   const [editing, choose] = useState<number>();
+  const [modifierEditing,setModifierEditing] = useState<number>();
+  const mt=modifierText(locale);
   let ordinal = 0;
   if (!s.cart.lines.length) return <Label tone={p.muted}>{t('emptyCart')}</Label>;
   return (
     <View testID="cart-lines">
-      {s.cart.lines.map(({ product, quantity, note, id, previousPrice }, index) => {
+      {s.cart.lines.map((line, index) => {
+        const { product, quantity, note, id, previousPrice } = line;
         const name = product.names[locale] || product.name;
         const first = ordinal + 1;
         ordinal += quantity;
@@ -169,7 +179,7 @@ export function CartLines({ readonly = false }: { readonly?: boolean }) {
                 </Label>
               </View>
               <Label size={15} bold>
-                {money(product.priceLak * quantity)}
+                {money(linePrice(line) * quantity)}
               </Label>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -178,14 +188,15 @@ export function CartLines({ readonly = false }: { readonly?: boolean }) {
               </Label>
               {previousPrice !== undefined ? (
                 <Label size={13} tone={p.warning}>
-                  {money(previousPrice)} → {money(product.priceLak)}
+                  {money(previousPrice)} → {money(linePrice(line))}
                 </Label>
               ) : null}
-              {!orderable(product) ? (
+              {!canSendLine(line) ? (
                 <Label size={13} bold tone={p.alert}>
-                  {t('unavailable')}
+                  {orderable(product) ? mt('invalid') : t('unavailable')}
                 </Label>
               ) : null}
+              {line.modifierSnapshot?.map(m=><Label key={m.groupId + '/' + m.optionId} tone={p.muted} size={14}>{m.groupName}: {m.optionName}</Label>)}
               {note ? (
                 <View style={{ backgroundColor: p.sand, borderRadius: 6, padding: 4 }}>
                   <Label size={14} bold tone={p.warning}>
@@ -213,7 +224,7 @@ export function CartLines({ readonly = false }: { readonly?: boolean }) {
                     label={`${t('plus')} · ${name}`}
                     name="plus"
                     filled
-                    disabled={s.busy || s.needsReview || !orderable(product)}
+                    disabled={s.busy || s.needsReview || !canSendLine(line)}
                     press={() => desk.edit(index, quantity + 1)}
                   />
                   {quantity > 1 ? (
@@ -234,6 +245,7 @@ export function CartLines({ readonly = false }: { readonly?: boolean }) {
                     disabled={s.busy}
                     press={() => choose(tagged ? undefined : id)}
                   />
+                  {(product.modifierGroups?.length || line.modifierSnapshot?.length) ? <Tap id={`edit-modifiers-${index}`} label={mt('select')} icon="note" press={()=>setModifierEditing(modifierEditing===id?undefined:id)}/> : null}
                   <View style={{ flex: 1 }} />
                   <IconButton
                     id={`remove-${index}`}
@@ -243,6 +255,7 @@ export function CartLines({ readonly = false }: { readonly?: boolean }) {
                     press={() => desk.edit(index, 0)}
                   />
                 </View>
+                {modifierEditing===id ? <ModifierPicker product={product} locale={locale} initial={line.modifiers} confirm={selection=>{desk.editModifiers(index,selection);setModifierEditing(undefined)}} cancel={()=>setModifierEditing(undefined)}/> : null}
                 {tagged ? (
                   <View style={{ gap: 4 }}>
                     <TextInput
@@ -370,7 +383,7 @@ export function CartFooter({ compact = false }: { compact?: boolean }) {
   const { cart, ticket, needsReview, busy, problem, page } = s;
   const empty = !cart.lines.length;
   const offline = !!s.cachedAt || problem === 'offline';
-  const canQueue = desk.canQueue && cart.lines.every((line) => orderable(line.product));
+  const canQueue = desk.canQueue && cart.lines.every(canSendLine);
   if (compact)
     return (
       <SummaryBar
@@ -426,7 +439,7 @@ export function CartFooter({ compact = false }: { compact?: boolean }) {
       id="review"
       label={t('review')}
       icon="basket"
-      disabled={empty || !ticket || busy || cart.lines.some((line) => !orderable(line.product))}
+      disabled={empty || !ticket || busy || cart.lines.some((line) => !canSendLine(line))}
       onPress={() => desk.preview('send')}
     />
   );
@@ -440,7 +453,7 @@ export function OrderAlternatives() {
     s.checkDraft ||
     !desk.canQueue ||
     s.problem === 'offline' ||
-    !s.cart.lines.every((line) => orderable(line.product))
+    !s.cart.lines.every(canSendLine)
   )
     return null;
   return <Tap id="queue-review" label={t('queueReview')} icon="queue" press={() => desk.previewQueue()} />;

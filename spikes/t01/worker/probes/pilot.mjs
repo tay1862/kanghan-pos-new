@@ -26,7 +26,7 @@ async function migrateCatalog() {
   const prior = await localApi({ state, bundle: process.argv[2] });
   let fixture, order, before, legacy;
   try {
-    fixture = await notificationFixture(prior, '0017_managed_staff.sql');
+    fixture = await notificationFixture(prior, process.argv[2] ? '0017_managed_staff.sql' : undefined);
     order = await fixture.expect(
       fixture.submit([
         { productId: 'rice', quantity: 2, note: 'ບໍ່ເຜັດ' },
@@ -43,7 +43,7 @@ async function migrateCatalog() {
 
   const api = await localApi({ state });
   try {
-    await api.applyMigration('0018_product_images.sql');
+    if (process.argv[2]) for (const name of api.migrations.filter(n => n > '0017_managed_staff.sql')) await api.applyMigration(name);
     assert.deepEqual(await capture(api.db), before);
     const [owner, staff] = await Promise.all(fixture.accounts.slice(0, 2).map(api.login));
     const read = async (path, cookie = staff) => api.check(await api.send('/api/v1' + path, { cookie }), 200);
@@ -142,7 +142,7 @@ async function provision() {
     for (const name of api.migrations) await api.applyMigration(name);
     const clean = await readFile(new URL('../../../../apps/api/scripts/check-empty-trial.sql', import.meta.url), 'utf8');
     const { results: areas } = await api.db.prepare(clean).all();
-    assert.equal(areas.length, 19);
+    assert.equal(areas.length, 24);
     assert.ok(areas.every(({ records }) => records === 0));
     if (bundle) await api.check(await api.send('/test-fixtures', { method: 'POST' }), 404, 'NOT_FOUND');
     console.log(`PASS: all ${areas.length} operational areas start empty after migrations`);

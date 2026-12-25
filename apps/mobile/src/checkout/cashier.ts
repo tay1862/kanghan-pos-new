@@ -1,12 +1,11 @@
-import { paymentInput, refundInput, splitInput } from '@kanghan/contracts';
-import { quoteTender } from '@kanghan/domain';
+import { discountInput, paymentInput, refundInput, splitInput } from '@kanghan/contracts';
+import { discountTotal, quoteTender } from '@kanghan/domain';
 import { ClientError } from '../api';
 import { OrderIssue } from '../orders/gateway';
 import {
   type Account,
   type CheckoutApi,
   type Change,
-  type Entry,
   type Ledger,
   type Quote,
   type Split,
@@ -20,9 +19,9 @@ import {
 } from './gateway';
 
 type Method = 'CASH' | 'TRANSFER';
-type Form = { cash: string; transfer: string; reference: string; checked: boolean; reason: string };
+type Form = { cash: string; transfer: string; reference: string; checked: boolean; reason: string; discount: string };
 type Review = { change: Change; quote?: Quote; plan?: Split; warning?: number };
-type Stage = 'overview' | 'pay' | 'split' | 'history' | 'refund' | 'review' | 'receipt' | 'reload';
+type Stage = 'overview' | 'pay' | 'discount' | 'split' | 'history' | 'refund' | 'review' | 'receipt' | 'reload';
 export type CashierState = {
   stage: Stage;
   busy: boolean;
@@ -30,6 +29,7 @@ export type CashierState = {
   error?: string;
   form: Form;
   mode: Method | 'MIXED';
+  discountMode: 'FIXED' | 'PERCENT';
   bill: number;
   groups: number[];
   parts: number;
@@ -38,15 +38,15 @@ export type CashierState = {
   receipt?: Receipt;
   action?: Change['kind'];
   history?: Ledger;
-  source?: Entry;
   pending?: { key: string; change: Change };
 };
-const blank = (): Form => ({ cash: '', transfer: '', reference: '', checked: false, reason: '' });
+const blank = (): Form => ({ cash: '', transfer: '', reference: '', checked: false, reason: '', discount: '' });
 const initial = (): CashierState => ({
   stage: 'overview',
   busy: false,
   form: blank(),
   mode: 'CASH',
+  discountMode: 'FIXED',
   bill: 0,
   groups: [],
   parts: 2,
@@ -75,8 +75,14 @@ export function cashPreview(s: CashierState) {
     return;
   }
 }
-export const credit = (entry: Entry, method: Method) =>
-  method === 'CASH' ? entry.refundableCashLak : entry.refundableTransferLak;
+// Aggregate original tender is server-provided and independent of paginated history.
+export function refundableBill(account: Account | undefined, index: number) {
+  const bill = account?.sheet.bills[index];
+  if (account?.sheet.status !== 'CLOSED' || !bill || bill.refundedLak ||
+      !bill.paidLak || bill.paidLak !== bill.subtotalLak ||
+      (bill.originalCashLak ?? 0) + (bill.originalTransferLak ?? 0) !== bill.paidLak) return;
+  return bill;
+}
 const conflict = new Set([
   'BILL_INCONSISTENT',
   'BILL_PROTECTED',
@@ -92,10 +98,12 @@ const conflict = new Set([
   'NOT_FOUND',
   'PRODUCTION_CHANGED',
   'REFUND_EXCEEDS_BALANCE',
+  'REFUND_ALREADY_RECORDED',
+  'REFUND_REQUIRES_CLOSED',
   'IDEMPOTENCY_CONFLICT',
 ]);
 const stageFor = (kind: Change['kind']): Stage =>
-  kind === 'payments' ? 'pay' : kind === 'refunds' ? 'refund' : kind === 'split' ? 'split' : 'overview';
+  kind === 'payments' ? 'pay' : kind === 'refunds' ? 'refund' : kind === 'split' ? 'split' : kind === 'discount' ? 'discount' : 'overview';
 
 export class Cashier {
   private state = initial();
@@ -107,6 +115,22 @@ export class Cashier {
     private leave: (home: boolean) => void,
     private revoked: (code: 'denied' | 'expired') => void,
   ) {}
+  private printKey?: { key: string; receiptId: string };
+  private printBusy = false;
+  async recordReceiptCopy(receiptId: string) {
+    if (this.disposed || this.printBusy || this.blocked ||
+        this.state.account?.ticket.originalReceipt?.receiptId !== receiptId || !this.api.recordReceiptCopy)
+      throw new Error('Receipt copy unavailable');
+    // Preserve the key on an uncertain response. Only a confirmed audit
+    // permits opening the system print dialog; payment is not touched.
+    if (this.printKey?.receiptId !== receiptId) this.printKey = { key: this.uuid(), receiptId };
+    this.printBusy = true;
+    try {
+      await this.api.recordReceiptCopy(receiptId, this.printKey.key);
+      this.printKey = undefined;
+      if (this.disposed) throw new Error('Receipt copy unavailable');
+    } finally { this.printBusy = false; }
+  }
   snapshot = () => this.state;
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -164,7 +188,7 @@ export class Cashier {
     if (s.stage === 'receipt') return void this.open();
     if (s.stage === 'overview' || s.stage === 'reload') return this.leave(false);
     if (s.stage === 'refund') {
-      this.set({ stage: 'history', error: undefined, form: blank(), source: undefined });
+      this.set({ stage: 'history', error: undefined, form: blank() });
       return;
     }
     this.replace({ ...initial(), account: s.account });
@@ -172,7 +196,7 @@ export class Cashier {
   home() {
     if (!this.blocked) this.leave(true);
   }
-  begin(action: 'checkout' | 'reopen' | 'close' | 'split') {
+  begin(action: 'checkout' | 'reopen' | 'close' | 'split' | 'discount') {
     const { account, stage } = this.state;
     if (this.blocked || !account || stage !== 'overview') return;
     const { sheet, ticket } = account;
@@ -180,6 +204,11 @@ export class Cashier {
     if (action === 'close') {
       if (sheet.status !== 'CHECKOUT' || sheet.dueLak !== 0) return;
     } else if (sheet.paidLak) return;
+    if (action === 'discount') {
+      if (sheet.status !== 'CHECKOUT') return;
+      this.set({ stage: 'discount', discountMode: 'FIXED', form: blank(), error: undefined });
+      return;
+    }
     if (action === 'split') {
       if (sheet.bills.length !== 1 || liveUnits(ticket).length < 2) return;
       this.set({
@@ -247,7 +276,8 @@ export class Cashier {
       const plan = await this.api.split(body);
       check(plan.itemSubtotalLak === sheet.itemSubtotalLak);
       checkGroups(plan.groups, split);
-      checkPortions(ticket, plan.groups);
+      check((plan.discountLak ?? 0) === (sheet.discountLak ?? 0));
+      checkPortions(ticket, plan.groups, sheet.discountLak ?? 0);
       this.review({ change: { kind: 'split', body }, plan });
     });
   }
@@ -267,11 +297,41 @@ export class Cashier {
     this.set({ mode, form: blank(), error: undefined });
   }
   edit(patch: Partial<Form>) {
-    if (this.blocked || !['pay', 'refund'].includes(this.state.stage)) return;
+    if (this.blocked || !['pay', 'refund', 'discount'].includes(this.state.stage)) return;
     const form = { ...this.state.form, ...patch };
     if (patch.reference !== undefined || patch.transfer !== undefined || patch.cash !== undefined)
       form.checked = false;
     this.set({ form, error: undefined });
+  }
+  selectDiscount(mode: CashierState['discountMode']) {
+    if (this.blocked || this.state.stage !== 'discount') return;
+    this.set({ discountMode: mode, form: { ...this.state.form, discount: '' }, error: undefined });
+  }
+  previewDiscount() {
+    const { stage, account, form, discountMode } = this.state;
+    if (this.blocked || stage !== 'discount' || !account || account.sheet.paidLak) return;
+    const digits = form.discount.trim().replace(/[໐-໙๐-๙]/g, (c) => String(c.charCodeAt(0) % 16));
+    // Explicit zero removes a previous discount; empty or invalid input never does.
+    const valid = discountMode === 'FIXED'
+      ? /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(digits)
+      : /^\d{1,3}(?:\.\d{1,2})?$/.test(digits);
+    if (!valid) return this.set({ error: 'INVALID_DISCOUNT' });
+    const percent = digits.split('.');
+    const value = discountMode === 'FIXED'
+      ? Number(digits.replaceAll(',', ''))
+      : Number(percent[0]) * 100 + Number((percent[1] ?? '').padEnd(2, '0'));
+    if (!form.reason.trim()) return this.set({ error: 'DISCOUNT_REASON' });
+    const parsed = discountInput.safeParse({
+      expectedVersion: account.sheet.version, reason: form.reason,
+      ...(discountMode === 'FIXED' ? { mode: 'FIXED', amountLak: value } : { mode: 'PERCENT', basisPoints: value }),
+    });
+    if (!parsed.success) return this.set({ error: 'INVALID_DISCOUNT' });
+    try {
+      discountTotal(account.sheet.itemSubtotalLak, parsed.data);
+      this.review({ change: { kind: 'discount', body: parsed.data } });
+    } catch {
+      this.set({ error: 'INVALID_DISCOUNT' });
+    }
   }
   async previewPayment() {
     const s = this.state;
@@ -334,38 +394,26 @@ export class Cashier {
       });
     });
   }
-  refund(source: Entry, method: Method) {
-    const { stage, history, account } = this.state;
-    if (
-      this.blocked ||
-      stage !== 'history' ||
-      !history?.entries.includes(source) ||
-      source.kind !== 'PAYMENT' ||
-      !credit(source, method) ||
-      !account
-    )
-      return;
-    const bill = account.sheet.bills.findIndex((b) => b.billId === source.billId);
-    if (bill < 0) return;
-    this.set({ stage: 'refund', source, bill, form: blank(), mode: method, error: undefined });
+  refund(index: number) {
+    const { stage, account } = this.state;
+    if (this.blocked || stage !== 'history' || !refundableBill(account,index)) return;
+    this.set({ stage:'refund', bill:index, form:blank(), error:undefined });
   }
   previewRefund() {
-    const { form, source, mode, account, stage } = this.state;
-    if (this.blocked || stage !== 'refund' || !account || !source || mode === 'MIXED') return;
-    const amountLak = amount(mode === 'CASH' ? form.cash : form.transfer);
-    if (!amountLak || amountLak > credit(source, mode)) return this.set({ error: 'CREDIT' });
+    const { form, account, stage, bill: index } = this.state;
+    const bill = refundableBill(account,index);
+    if (this.blocked || stage !== 'refund' || !account || !bill) return;
     if (!form.reason.trim()) return this.set({ error: 'REASON' });
-    if (mode === 'TRANSFER' && !form.checked) return this.set({ error: 'VERIFY' });
+    if (bill.originalTransferLak && (!form.checked || !form.reference.trim()))
+      return this.set({ error: 'VERIFY' });
     const parsed = refundInput.safeParse({
       expectedVersion: account.sheet.version,
-      paymentId: source.entryId,
-      method: mode,
-      amountLak,
+      billId: bill.billId,
       reason: form.reason,
-      ...(mode === 'TRANSFER' ? { reference: form.reference, verifiedByOwner: form.checked } : {}),
+      ...(bill.originalTransferLak ? { reference:form.reference,verifiedByOwner:form.checked } : {}),
     });
-    if (!parsed.success) return this.set({ error: mode === 'TRANSFER' ? 'REFERENCE' : 'REASON' });
-    this.review({ change: { kind: 'refunds', body: parsed.data } });
+    if (!parsed.success) return this.set({error:bill.originalTransferLak?'REFERENCE':'REASON'});
+    this.review({ change:{kind:'refunds',body:parsed.data} });
   }
   private review(review: Review) {
     this.set({ stage: 'review', review, error: undefined });
@@ -379,7 +427,7 @@ export class Cashier {
     if (!this.disposed && !this.state.busy && this.state.pending) await this.send(this.state.pending);
   }
   private verify(receipt: Receipt, change: Change) {
-    const { account, source, review } = this.state;
+    const { account, review } = this.state;
     check(!!account && receipt.ticketId === account.ticket.id && receipt.version === account.sheet.version + 1);
     const { sheet, ticket } = account;
     switch (change.kind) {
@@ -388,37 +436,37 @@ export class Cashier {
         checkQuote(sheet, change.body, { ...receipt, version: sheet.version });
         break;
       case 'refunds': {
-        check('refundableLak' in receipt && !!source);
-        const { paymentId, amountLak, method } = change.body;
-        const delta = sheet.status === 'CLOSED' ? 0 : amountLak;
-        check(
-          receipt.paymentId === paymentId &&
-            receipt.method === method &&
-            receipt.amountLak === amountLak &&
-            receipt.billId === source.billId &&
-            receipt.status === sheet.status &&
-            receipt.ticketDueLak === sheet.dueLak + delta &&
-            receipt.billDueLak === sheet.bills[this.state.bill].dueLak + delta &&
-            receipt.refundableLak === credit(source, method) - amountLak,
-        );
+        const bill = refundableBill(account, this.state.bill);
+        check('postingBusinessDayId' in receipt && !!bill);
+        check(receipt.billId === change.body.billId && receipt.billId === bill.billId &&
+          receipt.status === 'CLOSED' && receipt.cashLak === (bill.originalCashLak ?? 0) &&
+          receipt.transferLak === (bill.originalTransferLak ?? 0) && receipt.amountLak === bill.paidLak &&
+          receipt.ticketDueLak === 0 && receipt.billDueLak === 0);
         break;
       }
       case 'close':
         check(
           'totalLak' in receipt &&
-            receipt.totalLak === sheet.itemSubtotalLak &&
+            receipt.totalLak === sheet.itemSubtotalLak - (sheet.discountLak ?? 0) &&
             receipt.acknowledgedPending === (review?.warning ?? 0),
         );
         break;
-      default:
+      default: {
         check(
           'bills' in receipt &&
             receipt.itemSubtotalLak === sheet.itemSubtotalLak &&
             receipt.status === (change.kind === 'reopen' ? 'OPEN' : 'CHECKOUT'),
         );
-        checkPortions(ticket, receipt.bills);
-        if (change.kind === 'split') checkGroups(receipt.bills, change.body.groups);
+        const expectedDiscount = change.kind === 'discount' ? discountTotal(sheet.itemSubtotalLak, change.body)
+          : change.kind === 'reopen' ? 0 : sheet.discountLak ?? 0;
+        check((receipt.discountLak ?? 0) === expectedDiscount);
+        checkPortions(ticket, receipt.bills, expectedDiscount);
+        if (change.kind === 'discount') {
+          checkGroups(receipt.bills, sheet.bills.map((b) => b.unitIds));
+          check(receipt.bills.every((b, i) => b.billId === sheet.bills[i].billId));
+        } else if (change.kind === 'split') checkGroups(receipt.bills, change.body.groups);
         else check(receipt.bills.length === 1);
+      }
     }
   }
   private async send(pending: { key: string; change: Change }) {

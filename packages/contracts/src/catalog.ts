@@ -1,3 +1,4 @@
+import { modifierGroups } from './modifiers.ts';
 import { z } from 'zod';
 
 const key = z.string().min(1).max(80);
@@ -32,6 +33,7 @@ export const menuProduct = z.object({
   primaryStationId: key.nullable().optional(),
   fallbackStationIds: z.array(key).optional(),
   imageUrl: productImage.nullable().optional(),
+  modifierGroups: modifierGroups.optional(),
   categoryId: key,
   categoryName: z.string(),
   priceLak: z.number().int().nonnegative(),
