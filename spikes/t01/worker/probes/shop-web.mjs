@@ -4,24 +4,30 @@ import { spawn } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { localApi, loopbackTls } from './local-api.mjs';
 import { notificationFixture } from './notification-fixture.mjs';
 
+const args = process.argv.slice(2);
+assert.ok(args.length === 0 || args.length === 2, 'Supply both a local Worker bundle and a web assets directory');
+const [workerFile, webPath] = args;
+const bundle = workerFile ? resolve(workerFile) : undefined;
+const assets = webPath
+  ? resolve(webPath)
+  : fileURLToPath(new URL('../../../../apps/mobile/dist-web/', import.meta.url));
 const dir = await mkdtemp(join(tmpdir(), 'kanghan-web-'));
 const state = join(dir, 'db');
 let api;
 try {
-  api = await localApi({ state });
+  api = await localApi({ state, bundle });
   const { accounts } = await notificationFixture(api);
   await api.dispose();
   api = undefined;
-  const assets = fileURLToPath(new URL('../../../../apps/mobile/dist-web/', import.meta.url));
   const tls = await loopbackTls(dir);
   const key = new X509Certificate(tls.cert).publicKey.export({ type: 'spki', format: 'der' });
   const certificatePin = createHash('sha256').update(key).digest('base64');
-  api = await localApi({ state, assets, realtime: true, tls });
+  api = await localApi({ state, assets, bundle, realtime: true, tls });
   const child = spawn('python3', [fileURLToPath(new URL('shop-web.py', import.meta.url))], {
     stdio: ['pipe', 'inherit', 'inherit'],
   });
@@ -39,6 +45,13 @@ try {
   assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM bill_receipts').first('n'), 1, 'One original bill receipt');
   assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM refund_credit_receipts').first('n'), 1, 'One linked refund credit');
   assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM financial_document_print_attempts').first('n'), 1, 'One audited credit COPY attempt');
+  const shadow = await api.db.prepare("SELECT id,status FROM tickets WHERE position='PILOT-QA 01'").first();
+  assert.equal(shadow?.status, 'CANCELLED', 'Unpaid shadow ticket retired at day close');
+  assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM payment_ledger WHERE ticket_id=?').bind(shadow.id).first('n'), 0);
+  assert.equal(await api.db.prepare('SELECT COUNT(*) n FROM sale_receipts WHERE ticket_id=?').bind(shadow.id).first('n'), 0);
+  assert.equal(await api.db.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action='order.void' AND reason=?")
+    .bind('QA paper pilot copy only').first('n'), 1);
+  console.log('PASS shadow ticket retirement preserved its void audit with zero sales, payments or issued receipts');
 } finally {
   await api?.dispose();
   await rm(dir, { recursive: true, force: true });

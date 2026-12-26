@@ -3,13 +3,22 @@ import os
 import re
 import sys
 
+from time import perf_counter
+from urllib.parse import urlsplit
+
 from playwright.sync_api import TimeoutError as BrowserTimeout, expect, sync_playwright
 
 expect.set_options(timeout=16000)
 origin, accounts, certificate_pin = json.load(sys.stdin)
 owner, staff, kitchen, _ = accounts
 engine = os.environ.get('KANGHAN_WEB_ENGINE', 'chromium')
+expect_chime = os.environ.get('KANGHAN_EXPECT_KITCHEN_CHIME', '1') == '1'
 sign_in = '/api/v1/auth/sign-in/username'
+timings = {}
+
+
+def elapsed(label, began):
+    timings[label] = round((perf_counter() - began) * 1000)
 
 
 def start(context):
@@ -140,12 +149,18 @@ with sync_playwright() as tools:
     login(station, kitchen)
     station.get_by_test_id('open-kitchen').click()
     assert station.evaluate('window.kitchenCueStarts') == 0
-    station.get_by_test_id('kitchen-chime').click()
-    station.wait_for_function('window.kitchenCueStarts === 1')
+    if expect_chime:
+        station.get_by_test_id('kitchen-chime').click()
+        station.wait_for_function('window.kitchenCueStarts === 1')
+    else:
+        expect(station.get_by_test_id('kitchen-chime')).to_have_count(0)
     t('new').click()
     t('position').fill('ໂຕະ 12')
     t('guests').fill('2')
+    began = perf_counter()
     t('save').click()
+    expect(t('follow')).to_be_visible()
+    elapsed('open_table', began)
     t('follow').click()
     t('add-rice').click()
     t('add-rice').click()
@@ -155,8 +170,13 @@ with sync_playwright() as tools:
     t('note-mild-0').click()
     t('note-done-0').click()
     t('review').click()
+    began = perf_counter()
     t('confirm').click()
     t('success').wait_for()
+    elapsed('order_ack', began)
+    ticket = station.get_by_test_id('batch').filter(has_text='ໂຕະ 12')
+    expect(ticket.get_by_test_id('portion-row')).to_have_count(2)
+    elapsed('order_visible_in_kitchen', began)
     t('follow').click()
     expect(t('portion').first).to_contain_text('ບໍ່ເຜັດ')
     expect(t('portion').nth(1)).not_to_contain_text('ບໍ່ເຜັດ')
@@ -164,16 +184,17 @@ with sync_playwright() as tools:
     check_policy(page)
     print(f'PASS {engine} install metadata, secure credentials, staff reload, order notes and IndexedDB.', flush=True)
 
-    ticket = station.get_by_test_id('batch').filter(has_text='ໂຕະ 12')
-    expect(ticket.get_by_test_id('portion-row')).to_have_count(2)
-    station.wait_for_function('window.kitchenCueStarts === 2', timeout=22000)
-    station.get_by_test_id('station-refresh').click()
-    expect(ticket.get_by_test_id('portion-row')).to_have_count(2)
-    assert station.evaluate('window.kitchenCueStarts') == 2
-    print(f'PASS {engine} opted-in kitchen sound requests one cue for a new order and none for a refresh.', flush=True)
+    if expect_chime:
+        station.wait_for_function('window.kitchenCueStarts === 2', timeout=22000)
+        station.get_by_test_id('station-refresh').click()
+        expect(ticket.get_by_test_id('portion-row')).to_have_count(2)
+        assert station.evaluate('window.kitchenCueStarts') == 2
+        print(f'PASS {engine} opted-in kitchen sound requests one cue for a new order and none for a refresh.', flush=True)
     portion = ticket.get_by_test_id('portion-row').filter(has_text='ບໍ່ເຜັດ')
     for action in ['start', 'ready']:
+        began = perf_counter()
         transition(station, portion.get_by_test_id(action), action)
+        elapsed(f'kitchen_{action}', began)
     expect(ticket.get_by_test_id('portion-row')).to_have_count(1)
     expect(portion).to_have_count(0)
     check_policy(station)
@@ -240,28 +261,45 @@ with sync_playwright() as tools:
     t('cash-next').click()
     expect(t('balance')).to_have_text('43,750 ₭')
     t('pay-1').click()
-    t('exact-cash').click()
+    began = perf_counter()
+    t('cash-50000').click()
+    expect(t('local-change')).to_contain_text('6,250 ₭')
+    elapsed('cash_change_on_screen', began)
+    began = perf_counter()
     t('review-payment').click()
+    expect(t('cash-confirm')).to_be_visible()
+    elapsed('server_checks_tender', began)
+    began = perf_counter()
     t('cash-confirm').click()
-    expect(t('paid-change')).to_contain_text('0 ₭')
+    expect(t('paid-change')).to_contain_text('6,250 ₭')
+    elapsed('test_payment_ack', began)
     t('cash-next').click()
     t('close-ticket').click()
     t('cash-confirm').click()
+    began = perf_counter()
     t('confirm-work').click()
+    t('cash-success').wait_for()
+    elapsed('test_close_ack', began)
     t('cash-next').click()
     expect(t('balance')).to_have_text('43,750 ₭')
 
     # The real exported web UI opens an escaped, immutable receipt. Stub
     # platform printing only: the authenticated COPY command goes to D1.
+    font_responses = []
+    staff_context.on('response', lambda response: font_responses.append((urlsplit(response.url).path, response.status))
+                     if response.url.startswith(origin + '/') and response.url.endswith('.ttf') else None)
     with cash.expect_popup() as opened:
         t('print-receipt').click()
     print_page = opened.value
+    print_page.bring_to_front()
     expect(print_page.locator('body')).to_contain_text('COPY')
     expect(print_page.locator('body')).to_contain_text('50,000 ₭')
     expect(print_page.locator('body')).to_contain_text('43,750 ₭')
     expect(print_page.locator('body')).to_contain_text('ໃບຮັບເງິນ')
     receipt_text = print_page.locator('header').inner_text()
-    print_page.evaluate('document.fonts.ready')
+    assert print_page.evaluate("""() => Promise.race([
+      document.fonts.ready.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 12000))
+    ])"""), (print_page.evaluate('Array.from(document.fonts, font => [font.family, font.status])'), font_responses)
     assert print_page.evaluate("Array.from(document.fonts).some(f => f.family === 'KanghanLao' && f.status === 'loaded')")
     assert 'ໂຕະ 12' in receipt_text
     print_page.evaluate('window.print = () => { window.__printRequested = true }')
@@ -319,6 +357,29 @@ with sync_playwright() as tools:
     transition(station, portion.get_by_test_id('ready'), 'ready')
     cash.bring_to_front()
     t('cash-home').click()
+
+    # A paper-only shadow order can be checked on the kitchen screen and then
+    # removed from the live queue while still pending, with an explicit reason.
+    t('new').click()
+    t('position').fill('PILOT-QA 01')
+    t('save').click()
+    t('follow').click()
+    t('add-rice').click()
+    t('cart').click()
+    t('review').click()
+    t('confirm').click()
+    t('success').wait_for()
+    t('follow').click()
+    shadow_batch = station.get_by_test_id('batch').filter(has_text='PILOT-QA 01')
+    expect(shadow_batch.get_by_test_id('start')).to_have_count(1)
+    t('void-0').click()
+    t('reason').fill('QA paper pilot copy only')
+    t('void-preview').click()
+    t('confirm').click()
+    t('success').wait_for()
+    expect(shadow_batch).to_have_count(0)
+    t('home').click()
+
     t('more-actions').click()
     t('day-totals').click()
     t('day-counted').fill('0')
@@ -374,4 +435,5 @@ with sync_playwright() as tools:
     assert cash.request.get(origin + '/api/v1/me').status == 401
     check_policy(cash)
     browser.close()
+    print('TIMINGS ' + json.dumps({'engine': engine, 'ms': timings}, separators=(',', ':')), flush=True)
     print(f'PASS {engine} kitchen, stale tab isolation, 12.5% discount, single cash payment, closed ticket and sign-out.', flush=True)

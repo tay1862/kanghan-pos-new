@@ -37,7 +37,7 @@ function latency(samples) {
   return { requests: samples.length, p50Ms: percentile(0.5), p95Ms: percentile(0.95), p99Ms: percentile(0.99) };
 }
 
-const api = await localApi({ realtime: true });
+const api = await localApi({ realtime: true, bundle: process.argv[2] });
 try {
   const { owner, staff, kitchen, bar, get, expect, create, accounts, sql, snapshot } = await notificationFixture(api);
   const staffSessions = [staff, ...(await Promise.all(Array.from({ length: 3 }, () => api.login(accounts[1]))))];
