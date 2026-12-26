@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { type Locale, copy } from '../copy';
 import { Label, Panel, Tap } from '../orders/components';
+import { printerScope } from '../printer/bluetooth';
 import type { Home, Session } from '../session';
 import { Action, IconButton, PageHeader, useColors } from '../ui';
 import type { Cashier } from './cashier';
@@ -79,7 +80,7 @@ export function Checkout({ cashier, session, home, locale, select }: Props) {
   }, [cashier]);
   const locked = s.busy || !!s.pending;
   return (
-    <TillContext.Provider value={{ cashier, s, locale }}>
+    <TillContext.Provider value={{ cashier, s, locale, printerScope: printerScope(home) }}>
       <View style={{ flex: 1, backgroundColor: p.canvas }}>
         <PageHeader
           title={t('title')}

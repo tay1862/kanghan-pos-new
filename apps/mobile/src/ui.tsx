@@ -83,6 +83,8 @@ const paths = {
   bill: 'M5 22V2l3.5 2L12 2l3.5 2L19 2v20l-3.5-2L12 22l-3.5-2L5 22ZM9 9h6m-6 5h4',
   menu: 'M5 6h14M5 12h14M5 18h14',
   bell: 'M5 16h14l-1.5-3V9a5.5 5.5 0 0 0-11 0v4L5 16ZM10 20q2 2 4 0',
+  soundOn: 'M3 9h4l5-4v14l-5-4H3zM16 9q4 3 0 6M19 6q7 6 0 12',
+  soundOff: 'M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5',
   down: 'M6 9l6 6 6-6',
   globe: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c4 5 4 13 0 18-4-5-4-13 0-18Z',
   more: 'M5 12h.01m7 0h.01m7 0h.01',

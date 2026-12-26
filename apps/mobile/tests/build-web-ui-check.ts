@@ -17,6 +17,25 @@ const build = await Bun.build({
         builder.onResolve({ filter: /^react-native-svg$/ }, () => ({
           path: join(import.meta.dir, 'svg-web.ts'),
         }));
+        builder.onResolve({ filter: /^\.\/receipt-print$/ }, () => ({
+          path: join(import.meta.dir, '../src/checkout/receipt-print.web.tsx'),
+        }));
+        builder.onResolve({ filter: /^expo-(crypto|asset)$/ }, ({ path }) => ({
+          path, namespace: 'test-expo',
+        }));
+        builder.onLoad({ filter: /.*/, namespace: 'test-expo' }, ({ path }) => ({
+          contents: path === 'expo-crypto'
+            ? 'export const randomUUID = () => window.makeId();'
+            : 'export const Asset = { fromModule: uri => ({ uri }) };',
+          loader: 'js',
+        }));
+        builder.onResolve({ filter: /\.ttf$/ }, ({ path, resolveDir }) => ({
+          path: Bun.resolveSync(path, resolveDir), namespace: 'test-font',
+        }));
+        builder.onLoad({ filter: /.*/, namespace: 'test-font' }, async ({ path }) => {
+          const data = Buffer.from(await Bun.file(path).arrayBuffer()).toString('base64');
+          return { contents: `export default "data:font/ttf;base64,${data}";`, loader: 'js' };
+        });
       },
     },
   ],

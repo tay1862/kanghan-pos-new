@@ -21,6 +21,7 @@ export type Bindings = {
   PUSH_TOKEN_KEY?: string;
   PUSH_SEND_ENABLED?: string;
   EXPO_PUSH_ACCESS_TOKEN?: string;
+  FINANCIAL_WRITES_ENABLED?: string;
   BETTER_AUTH_SECRET?: string;
   BETTER_AUTH_URL?: string;
 };

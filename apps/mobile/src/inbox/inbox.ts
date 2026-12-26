@@ -15,6 +15,7 @@ export type InboxState = {
   live: boolean;
   offline: boolean;
   storageFailed: boolean;
+  latestNewOrder?: number;
 };
 
 function empty(): InboxState {
@@ -98,6 +99,9 @@ export class Inbox {
   }
   private async accept(feed: Feed) {
     if (this.disposed) return;
+    const order = feed.inbox.notifications.find(row => row.type === 'order.submitted' && row.readAt === null);
+    const latestNewOrder = Math.max(this.state.latestNewOrder ?? 0, order?.sequence ?? 0);
+    if (latestNewOrder !== this.state.latestNewOrder) this.set({ latestNewOrder });
     const { unreadOnly, history, updating, reading } = this.state;
     if (updating || reading) {
       // The explicit request owns the list until its response arrives.

@@ -61,7 +61,7 @@ export function printAction(props: PrintReceiptProps, web = false) {
   return { id: 'print-receipt', label: action };
 }
 
-export function receiptHtml(props: PrintReceiptProps, fontStyles = '') {
+export function receiptHtml(props: PrintReceiptProps, fontStyles = '', thermal = false) {
   const { account, locale } = props, { sheet, ticket } = account;
   if (sheet.status !== 'CLOSED' || sheet.dueLak !== 0 || sheet.ticketId !== ticket.id)
     throw new Error('Print requires a closed ticket');
@@ -92,8 +92,8 @@ export function receiptHtml(props: PrintReceiptProps, fontStyles = '') {
       (receipt.priorRefundLak ? row(t('returned'),-receipt.priorRefundLak) : '') + row(t('net'),receipt.totalLak,true);
   return `<!doctype html><html lang="${locale}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${headline} ${number(receipt.ticketNo)}</title>
 <style>${fontStyles}
-  @page { margin: 3mm; }
-  body { box-sizing:border-box; max-width: 72mm; margin: auto; font: 11px KanghanLao,KanghanThai,sans-serif; color: #000; background:#fff; }
+  @page { margin: ${thermal ? 2 : 3}mm; }
+  body { box-sizing:border-box; max-width: ${thermal ? 'none' : '72mm'}; margin: auto; font: 11px KanghanLao,KanghanThai,sans-serif; color: #000; background:#fff; }
   header { text-align: center; border-bottom: 1px solid; padding: 2mm 0; overflow-wrap:anywhere; }
   h1 { font-size: 15px; margin: 0 0 1mm; }
   p { margin: 0; }

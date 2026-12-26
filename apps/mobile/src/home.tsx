@@ -9,6 +9,8 @@ import { Text } from './native-typography';
 import { Label, Search } from './orders/components';
 import type { Tickets } from './orders/gateway';
 import { money, number, problemText, translator } from './orders/labels';
+import { printerScope } from './printer/bluetooth';
+import { PrinterSettings } from './printer/settings';
 import type { Home, Session } from './session';
 import {
   Action,
@@ -232,6 +234,9 @@ export function Dashboard({
             {desk?.owner ? (
               <Action testID="closed-history-home" secondary icon="history" label={words('closedHistory')}
                 onPress={() => void desk.tickets({ status: 'CLOSED' })} />
+            ) : null}
+            {active.role === 'OWNER' ? (
+              <PrinterSettings key={printerScope(home)} scope={printerScope(home)} locale={locale} />
             ) : null}
             {multiple ? (
               <View style={{ borderBottomWidth: 1, borderColor: p.line }}>

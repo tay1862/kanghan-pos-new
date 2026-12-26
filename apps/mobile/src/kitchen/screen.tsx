@@ -15,6 +15,7 @@ import type { Home, Session } from '../session';
 import { Action, BottomBar, Icon, IconButton, PageHeader } from '../ui';
 import type { Board } from './board';
 import { Cards, Queue } from './cards';
+import { ChimeControl } from './chime-control';
 import { StationContext, useStation } from './context';
 import { clock } from './labels';
 import { Products, StockEdit } from './stock';
@@ -368,16 +369,20 @@ function Surface({ home, session, locale, select }: Omit<Props, 'board'>) {
             ) : (
               <View />
             )}
-            {s.busy ? (
-              <ActivityIndicator color={p.accent} style={{ width: 48, height: 48 }} />
-            ) : (
-              <IconButton
-                id="station-refresh"
-                name="refresh"
-                label={c.refresh}
-                press={() => void board.refresh()}
-              />
-            )}
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <ChimeControl key={JSON.stringify([home.identity.userId, home.active.locationId, home.active.role])}
+                inbox={session.inbox} locale={locale} />
+              {s.busy ? (
+                <ActivityIndicator color={p.accent} style={{ width: 48, height: 48 }} />
+              ) : (
+                <IconButton
+                  id="station-refresh"
+                  name="refresh"
+                  label={c.refresh}
+                  press={() => void board.refresh()}
+                />
+              )}
+            </View>
           </View>
         </View>
       ) : null}

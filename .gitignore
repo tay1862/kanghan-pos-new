@@ -5,6 +5,10 @@ dist/
 dist-web/
 ios/
 android/
+# Keep local Expo module sources; the app's generated native projects stay ignored.
+!/apps/mobile/modules/*/android/
+/apps/mobile/modules/*/android/build/
+/apps/mobile/modules/*/android/.gradle/
 *.local
 .env
 .env.*

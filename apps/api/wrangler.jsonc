@@ -13,7 +13,7 @@
       "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "LocationRealtime" }] },
       "workers_dev": false,
       "preview_urls": false,
-      "vars": { "BETTER_AUTH_URL": "http://localhost:8787" },
+      "vars": { "BETTER_AUTH_URL": "http://localhost:8787", "FINANCIAL_WRITES_ENABLED": "true" },
       "secrets": { "required": ["BETTER_AUTH_SECRET"] },
       "d1_databases": [
         {

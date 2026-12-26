@@ -3,13 +3,14 @@ import { Administration } from './admin/screen';
 import { Notifications } from './inbox/screen';
 import { Kitchen } from './kitchen/screen';
 import { Workspace } from './orders/workspace';
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, ScrollView, View, useColorScheme } from 'react-native';
 import { copy, type Locale } from './copy';
 import { fontLicense } from './font-license';
 import { Dashboard } from './home';
 import { Login } from './login';
 import { Text } from './native-typography';
+import { clearPrinterConfiguration } from './printer/bluetooth';
 import type { Session } from './session';
 import { Action, Colors, Icon, Language, Top, dark, light } from './ui';
 
@@ -61,6 +62,9 @@ export function App({ session, active = true, onLocaleChange }: AppProps) {
   const t = copy[locale],
     p = useColorScheme() === 'dark' ? dark : light;
   const screen = useSyncExternalStore(session.subscribe, session.snapshot);
+  useEffect(() => {
+    if (screen.page === 'login' || screen.page === 'erase') clearPrinterConfiguration();
+  }, [screen.page]);
   // Remove fields and business data from the tree while inactive. Keep the user's language.
   if (!active) return null;
   const select = (next: Locale) => {

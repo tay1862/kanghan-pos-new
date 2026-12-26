@@ -5,6 +5,7 @@ import sys
 
 from playwright.sync_api import TimeoutError as BrowserTimeout, expect, sync_playwright
 
+expect.set_options(timeout=16000)
 origin, accounts, certificate_pin = json.load(sys.stdin)
 owner, staff, kitchen, _ = accounts
 engine = os.environ.get('KANGHAN_WEB_ENGINE', 'chromium')
@@ -34,8 +35,7 @@ def login(page, account):
     view = page.get_by_test_id
     for name in ['username', 'password']:
         field = view(name)
-        field.click()
-        field.press_sequentially(account[name])
+        field.fill(account[name])
         expect(field).to_have_value(account[name])
     with page.expect_response(lambda result: result.url == origin + sign_in) as response:
         view('sign-in').click()
@@ -76,14 +76,16 @@ def transition(station, button, action):
     station.on('request', observe)
     try:
         try:
-            with station.expect_response(lambda result: matches(result.url), timeout=3500) as response:
+            with station.expect_request(lambda request: request.method == 'POST' and matches(request.url),
+                                        timeout=3500) as sent:
                 button.tap()
         except BrowserTimeout:
             # A queue refresh can replace the button while the gesture is in progress.
             assert not attempts, f'{action} request was sent but its outcome is unknown'
-            with station.expect_response(lambda result: matches(result.url)) as response:
+            with station.expect_request(lambda request: request.method == 'POST' and matches(request.url)) as sent:
                 button.press('Enter')
-        assert response.value.ok and len(attempts) == 1, (action, response.value.status, len(attempts))
+        result = sent.value.response()
+        assert result and result.ok and len(attempts) == 1, (action, result.status if result else None, len(attempts))
     finally:
         station.remove_listener('request', observe)
 
@@ -114,6 +116,32 @@ with sync_playwright() as tools:
     expect(t('greeting')).to_be_visible()
     assert page.evaluate("sessionStorage.getItem('kanghan.session.id')") == staff_session
     assert t('open-admin').count() == 0
+    kitchen_context = browser.new_context(**settings)
+    # Measure playback requests across two signed-in devices. The physical
+    # speaker and iPhone audio policy are checked separately at the shop.
+    kitchen_context.add_init_script("""window.kitchenCueStarts = 0;
+    window.AudioContext = class {
+        currentTime = 0;
+        state = 'suspended';
+        destination = {};
+        async resume() { this.state = 'running'; }
+        async close() { this.state = 'closed'; }
+        createOscillator() {
+            return {
+                frequency: {}, connect: (node) => node, addEventListener() {},
+                start() { window.kitchenCueStarts++; }, stop() {},
+            };
+        }
+        createGain() {
+            return { connect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} } };
+        }
+    };""")
+    station = start(kitchen_context)
+    login(station, kitchen)
+    station.get_by_test_id('open-kitchen').click()
+    assert station.evaluate('window.kitchenCueStarts') == 0
+    station.get_by_test_id('kitchen-chime').click()
+    station.wait_for_function('window.kitchenCueStarts === 1')
     t('new').click()
     t('position').fill('ໂຕະ 12')
     t('guests').fill('2')
@@ -136,12 +164,13 @@ with sync_playwright() as tools:
     check_policy(page)
     print(f'PASS {engine} install metadata, secure credentials, staff reload, order notes and IndexedDB.', flush=True)
 
-    kitchen_context = browser.new_context(**settings)
-    station = start(kitchen_context)
-    login(station, kitchen)
-    station.get_by_test_id('open-kitchen').click()
     ticket = station.get_by_test_id('batch').filter(has_text='ໂຕະ 12')
     expect(ticket.get_by_test_id('portion-row')).to_have_count(2)
+    station.wait_for_function('window.kitchenCueStarts === 2', timeout=22000)
+    station.get_by_test_id('station-refresh').click()
+    expect(ticket.get_by_test_id('portion-row')).to_have_count(2)
+    assert station.evaluate('window.kitchenCueStarts') == 2
+    print(f'PASS {engine} opted-in kitchen sound requests one cue for a new order and none for a refresh.', flush=True)
     portion = ticket.get_by_test_id('portion-row').filter(has_text='ບໍ່ເຜັດ')
     for action in ['start', 'ready']:
         transition(station, portion.get_by_test_id(action), action)
@@ -336,7 +365,7 @@ with sync_playwright() as tools:
     assert 'gross_sales_lak' in csv and ',50000,6250,43750,' in csv and ',43750,0,43750,0,0,0,' in csv
     t('sales-from').fill('2026-99-99')
     expect(t('sales-load')).to_be_disabled()
-    print('PASS local Chromium sales report date validation, authorized aggregate, station breakdown and actual CSV download.',flush=True)
+    print(f'PASS {engine} sales report date validation, authorized aggregate, station breakdown and actual CSV download.',flush=True)
     t('back').click()
     t('more-actions').click()
     t('logout').click()

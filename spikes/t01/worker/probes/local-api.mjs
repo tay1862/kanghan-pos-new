@@ -22,7 +22,7 @@ export async function loopbackTls(dir) {
   return { key, cert, port };
 }
 
-export async function localApi({ bundle = new URL('dist/local/local-test-worker.js', app), state, realtime, tls, pushKey, assets } = {}) {
+export async function localApi({ bundle = new URL('dist/local/local-test-worker.js', app), state, realtime, tls, pushKey, assets, financialWrites = 'true' } = {}) {
   const migrations = (await readdir(new URL('migrations/', app))).filter(name => name.endsWith('.sql')).sort();
   const mf = new Miniflare(await convertV4MiniflareOptions({
     modules: true,
@@ -37,6 +37,7 @@ export async function localApi({ bundle = new URL('dist/local/local-test-worker.
     } } : {}),
     ...(state ? { resourcePersistencePath: state } : {}),
     bindings: { BETTER_AUTH_SECRET: randomUUID() + randomUUID(), BETTER_AUTH_URL: tls?.port ? `https://127.0.0.1:${tls.port}` : 'http://localhost',
+      ...(financialWrites === null ? {} : { FINANCIAL_WRITES_ENABLED: financialWrites }),
       ...(pushKey ? { PUSH_TOKEN_KEY: pushKey } : {}) },
   }));
   const db = await mf.getD1Database('DB');

@@ -8,7 +8,9 @@ import { Icon, useColors } from '../ui';
 import type { Cashier, CashierState } from './cashier';
 import { cashText, errorText } from './labels';
 
-export const TillContext = createContext<{ cashier: Cashier; s: CashierState; locale: Locale } | null>(null);
+export const TillContext = createContext<{
+  cashier: Cashier; s: CashierState; locale: Locale; printerScope: string;
+} | null>(null);
 export function useTill() {
   const ctx = useContext(TillContext),
     p = useColors();

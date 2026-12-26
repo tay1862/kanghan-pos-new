@@ -123,6 +123,11 @@ const labels = {
   ],
   PRODUCTION_CHANGED: ['ຄິວຄົວປ່ຽນແລ້ວ ກວດອີກຄັ້ງ', 'คิวเปลี่ยนแล้ว ตรวจสอบอีกครั้ง', 'Kitchen work changed. Review again.'],
   DAY_CLOSED: ['ປິດມື້ຂາຍແລ້ວ', 'ปิดวันขายแล้ว', 'This business day has closed.'],
+  FINANCIAL_WRITES_DISABLED: [
+    'ສາຂານີ້ພັກການຮັບເງິນ, ຄືນເງິນ ແລະອອກໃບຮັບເງິນ.',
+    'สาขานี้พักการรับเงิน คืนเงิน และออกใบรับเงิน',
+    'Payments, refunds and receipt issuance are paused at this location.',
+  ],
   stale: ['ຂໍ້ມູນບິນປ່ຽນແລ້ວ ໃຫ້ໂຫຼດຍອດຄືນ', 'ข้อมูลบิลเปลี่ยน กรุณาโหลดใหม่', 'Ticket changed. Refresh before continuing.'],
   failed: [
     'ກວດສອບຍອດບໍ່ໄດ້ ກະລຸນາໂຫຼດຄືນ',

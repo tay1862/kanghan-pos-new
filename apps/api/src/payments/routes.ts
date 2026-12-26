@@ -13,6 +13,11 @@ import { paymentPlan, quote, refundPlan } from './ledger';
 import { account, history } from './state';
 
 const base = '/api/v1/tickets/:id';
+function requireFinancialWrites(c: C) {
+  if (c.env.FINANCIAL_WRITES_ENABLED !== 'true')
+    throw new ApiError('FINANCIAL_WRITES_DISABLED', 409);
+}
+
 function owner(c: C) {
   requireRole(c, 'OWNER');
   const ticket = uuid.safeParse(c.req.param('id'));
@@ -48,6 +53,7 @@ export function registerPayments(app: Hono<Env>) {
   });
   app.post(`${base}/payments/preview`, async (c) => {
     const { id, reader } = owner(c);
+    requireFinancialWrites(c);
     const data = await input(c, paymentInput);
     const state = await account(reader, id, data.expectedVersion);
     return json(c, (await quote(reader, state, data)).preview);
@@ -63,6 +69,8 @@ export function registerPayments(app: Hono<Env>) {
             ? { action, data: await input(c, refundInput) }
             : { action, data: await input(c, closeTicketInput) };
       const plan = async () => {
+        // Already-committed keys can still be replayed by execute after a pause.
+        requireFinancialWrites(c);
         const state = await account(cmd, id, change.data.expectedVersion, change.action === 'refunds');
         if (change.action === 'payments') return paymentPlan(cmd, state, change.data);
         if (change.action === 'refunds') return refundPlan(cmd, state, change.data);
